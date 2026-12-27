@@ -116,6 +116,7 @@ pub struct Model {
     pub choices: HashMap<String, crate::bot::Preset>,
     pub capabilities: HashMap<String, helmr_protocol::Capabilities>,
     pub catalogs: HashMap<String, HashMap<String, crate::models::Catalog>>,
+    pub completions: crate::chat::completion::Cache,
     pub providers: Vec<String>,
     pub drafts: HashMap<String, String>,
     pub files: HashMap<String, Vec<String>>,
@@ -156,6 +157,7 @@ impl Model {
             options: HashMap::new(),
             capabilities: HashMap::new(),
             catalogs: HashMap::new(),
+            completions: Default::default(),
             providers: Vec::new(),
             drafts: HashMap::new(),
             files: HashMap::new(),
@@ -501,6 +503,7 @@ impl Model {
                     self.online = false;
                     self.connection_error = Some(message.clone());
                     self.catalogs.clear();
+                    self.completions = Default::default();
                     if self.saving_bot {
                         self.saving_bot = false;
                         self.bot_error = "连接中断，请核对保存结果".into();
@@ -522,6 +525,10 @@ impl Model {
                         continue;
                     }
                     let v = r.result.unwrap_or_default();
+                    if let Cmd::Complete { cwd, source } = cmd {
+                        self.completions.receive(&cwd, &source, v, r.error);
+                        continue;
+                    }
                     if matches!(
                         cmd,
                         Cmd::Bots {}
@@ -572,6 +579,7 @@ impl Model {
                     }
                     match cmd {
                         Cmd::Providers {} => {
+                            self.completions.enabled = v["completions"] == true;
                             let mut prior = std::mem::take(&mut self.catalogs);
                             self.catalogs = v["providers"]
                                 .as_array()

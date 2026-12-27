@@ -1,3 +1,4 @@
+pub(crate) mod completion;
 mod controls;
 mod steps;
 mod turns;
@@ -13,6 +14,7 @@ pub struct Chat {
     cache: HashMap<(String, String), (u64, bool, Document)>,
     media: crate::media::Media,
     input: Option<Response>,
+    menu: completion::Menu,
     pub bots: crate::bot::Panel,
     controls: controls::Controls,
     composing: bool,
@@ -287,11 +289,25 @@ impl Chat {
         let ime = !ui.input().preedit.is_empty();
         let typing = self.composing || ime;
         self.composing = ime;
+        // A committed candidate and its Enter key can arrive in the same frame.
+        if typing
+            && !modal
+            && self
+                .input
+                .as_ref()
+                .is_some_and(|r| ui.key_pressed_on(r, Key::Enter))
+        {
+            ui.take_key(Key::Enter);
+        }
         let option_enter = ui
             .input()
             .shortcuts
             .iter()
             .any(|k| k.mods.alt && k.key == Key::Enter.into());
+        let accept = !modal
+            && !typing
+            && !option_enter
+            && self.input.as_ref().is_some_and(|r| self.menu.keys(ui, r));
         let entered = !modal
             && !typing
             && (if working {
@@ -340,9 +356,9 @@ impl Chat {
                     } else if working {
                         "先写下下一条消息，当前任务结束后再发送…"
                     } else if fresh {
-                        "描述任务，或提出任何问题…"
+                        "描述任务，@ 引用文件，/ 选择命令或技能"
                     } else {
-                        "继续对话…"
+                        "继续对话，@ 引用文件，/ 选择命令或技能"
                     };
                     let r = ui.column().w_fill().px(space::XS).children(|ui| {
                         ui.with_theme(t.with_font_size(m.prefs.settings.body_size), |ui| {
@@ -361,6 +377,9 @@ impl Chat {
                         m.focus = false;
                     }
                     let pasted = r.pasted();
+                    if self.input.is_some_and(|previous| previous.id() != r.id()) {
+                        self.menu = Default::default();
+                    }
                     self.input = Some(r);
                     if entered
                         && m.online
@@ -374,6 +393,12 @@ impl Chat {
                         });
                     }
                     let can_send = ready && (!draft.trim().is_empty() || has_input);
+                    if modal || typing || entered || !m.online || (fresh && m.pending.contains(""))
+                    {
+                        self.menu = Default::default();
+                    } else {
+                        self.menu.show(ui, m, &r, accept);
+                    }
                     if pasted && !modal {
                         self.media.paste(ui, m);
                     }
