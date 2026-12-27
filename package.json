@@ -1,0 +1,13 @@
+{
+  "name": "helmr",
+  "private": true,
+  "packageManager": "pnpm@11.15.1",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "dev:landing": "pnpm --filter @helmr/landing dev",
+    "build:landing": "pnpm --filter @helmr/landing build",
+    "preview:landing": "pnpm --filter @helmr/landing preview"
+  }
+}

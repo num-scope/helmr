@@ -7,10 +7,10 @@
     <meta name="theme-color" content="#060e2c">
     <title>Helmr · 多智能体编程桌面应用</title>
     <meta name="description" content="在 Helmr 的同一个窗口中使用 Codex、Claude Code、Pi 和 Grok。按项目和 Git 工作树组织对话，跟进本机和 SSH 远程主机上的任务。">
-    <link rel="icon" href="assets/helmr.svg">
-    <link rel="preload" as="image" href="assets/hero-garden.webp">
-    <link rel="stylesheet" href="styles.css">
-    <script src="landing.js" defer></script>
+    <link rel="icon" href="/assets/helmr.svg">
+    <link rel="preload" as="image" href="/assets/hero-garden.webp">
+    <link rel="stylesheet" href="/src/styles.css">
+    <script type="module" src="/src/main.js"></script>
   </head>
   <body id="top">
     <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="symbols" aria-hidden="true">
@@ -27,7 +27,7 @@
 
     <header class="site-header glass">
       <a class="brand" href="#top" aria-label="Helmr 首页">
-        <img src="assets/helmr.svg" width="27" height="27" alt="">Helmr
+        <img src="/assets/helmr.svg" width="27" height="27" alt="">Helmr
       </a>
       <nav id="nav" aria-label="主导航">
         <a href="#features">功能概览</a>
@@ -55,16 +55,16 @@
           </div>
         </div>
         <a class="shot" href="assets/spaces.webp" aria-label="放大查看 Helmr 空间视图">
-          <img src="assets/spaces.webp" width="2080" height="1296" fetchpriority="high"
+          <img src="/assets/spaces.webp" width="2080" height="1296" fetchpriority="high"
                alt="Helmr 空间视图，左侧按项目和工作树排列多个智能体会话，右侧是新对话和模型选择入口">
         </a>
         <div class="providers" data-reveal>
           <p>继续使用你熟悉的编程智能体</p>
           <ul>
-            <li><img src="assets/codex.webp" width="26" height="26" alt="">Codex</li>
-            <li><img src="assets/claude.webp" width="26" height="26" alt="">Claude Code</li>
-            <li><img src="assets/pi.webp" width="26" height="26" alt="">Pi</li>
-            <li><img src="assets/grok.webp" width="26" height="26" alt="">Grok</li>
+            <li><img src="/assets/codex.webp" width="26" height="26" alt="">Codex</li>
+            <li><img src="/assets/claude.webp" width="26" height="26" alt="">Claude Code</li>
+            <li><img src="/assets/pi.webp" width="26" height="26" alt="">Pi</li>
+            <li><img src="/assets/grok.webp" width="26" height="26" alt="">Grok</li>
           </ul>
         </div>
       </section>
@@ -132,7 +132,7 @@
             </ul>
           </div>
           <a class="shot" href="assets/agents.webp" aria-label="放大查看智能体视图">
-            <img src="assets/agents.webp" loading="lazy" width="2080" height="1296"
+            <img src="/assets/agents.webp" loading="lazy" width="2080" height="1296"
                  alt="智能体视图按状态列出各项目的任务，右侧展示快速搜索功能的开发对话和测试结果">
           </a>
         </article>
@@ -143,14 +143,14 @@
             <p>把每天的依赖检查交给机器人。只要执行主机上的后台服务还在运行，关掉 Helmr 窗口后，它也会按时工作。下次打开应用，就能查看结果。</p>
           </div>
           <a class="shot" href="assets/bots.webp" aria-label="放大查看机器人管理界面">
-            <img src="assets/bots.webp" loading="lazy" width="1520" height="1072"
+            <img src="/assets/bots.webp" loading="lazy" width="1520" height="1072"
                  alt="管理机器人窗口，按开发和文档分组，显示每个机器人的项目、智能体和运行间隔">
           </a>
         </article>
       </section>
 
       <section class="section" id="start" data-reveal>
-        <img src="assets/helmr.svg" width="52" height="52" alt="">
+        <img src="/assets/helmr.svg" width="52" height="52" alt="">
         <h2>开始使用 Helmr</h2>
         <p>在 macOS 上从源码构建。将 <a href="https://github.com/num-scope/helmr">helmr</a> 和
           <a href="https://github.com/num-scope/helmr-core">helmr-core</a> 放在同一父目录下，再按指南准备 Rust 工具链并打包应用。</p>
@@ -196,7 +196,7 @@
     <footer class="glass" id="footer">
       <div class="footer-about">
         <a class="brand" href="#top" aria-label="Helmr 首页">
-          <img src="assets/helmr.svg" width="27" height="27" alt="">Helmr
+          <img src="/assets/helmr.svg" width="27" height="27" alt="">Helmr
         </a>
         <p>面向多项目开发的原生桌面应用，<br>集中管理本机和远程主机上的智能体。</p>
         <a class="organization" href="https://github.com/num-scope">
@@ -242,7 +242,7 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></svg>
       </button>
       <div class="preview-scroll" tabindex="0" role="group" aria-label="截图">
-        <img src="assets/spaces.webp" alt="">
+        <img src="/assets/spaces.webp" alt="">
       </div>
       <p>左右滑动查看完整界面</p>
     </dialog>

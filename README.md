@@ -41,12 +41,20 @@ open target/release/Helmr.app
 
 ## 产品落地页
 
-[apps/landing](./apps/landing) 是独立的静态站点，无需构建。直接打开 `apps/landing/index.html`，或在仓库根目录启动本地预览。
+[apps/landing](./apps/landing) 使用 pnpm 工作区和 Vite。开发落地页需要 Node.js 22.19 或更高版本和 pnpm 11.15.1。桌面应用的开发与打包仍使用上面的 Rust 脚本。
+
+在仓库根目录安装依赖并启动[开发服务器](http://localhost:5174/)。
 
 ```sh
-python3 -m http.server 4174 --bind 127.0.0.1 --directory apps/landing
+pnpm install
+pnpm dev:landing
 ```
 
-访问 [本地预览](http://127.0.0.1:4174/)。部署时将 `apps/landing` 作为站点根目录，保留目录内的相对路径。
+构建并[预览生产版本](http://127.0.0.1:4174/)。部署时发布 `apps/landing/dist` 目录。
+
+```sh
+pnpm build:landing
+pnpm preview:landing
+```
 
 首屏云景来自同组织的 [Pix 落地页](https://github.com/num-scope/pix/tree/main/apps/landing)，产品截图由 Helmr 使用示例数据渲染。
