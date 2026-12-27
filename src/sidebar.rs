@@ -26,6 +26,7 @@ enum AgentSection {
 pub struct Navigation {
     pub quick: crate::quick::Palette,
     folded: HashSet<(Option<usize>, AgentSection)>,
+    folded_projects: HashSet<String>,
     filter: Option<usize>,
     all_pending: bool,
     shown_project: String,
@@ -58,6 +59,19 @@ pub(crate) fn row_actions(ui: &mut Ui, label: &str, reveal: bool) -> cpui::Respo
         .opacity(if reveal { 1. } else { 0. })
         .hover(|s| s.opacity(1.))
         .children(|ui| crate::icon_button(ui, I::More, label))
+}
+
+fn fold_button(ui: &mut Ui, expandable: bool, folded: bool) -> bool {
+    ui.row().w(d::SMALL_CONTROL).mr(-space::SM).children(|ui| {
+        if !expandable {
+            return false;
+        }
+        if folded {
+            icon(ui, I::ChevronRight, "展开")
+        } else {
+            icon(ui, I::ChevronDown, "收起")
+        }
+    })
 }
 
 fn project_menu(
@@ -966,10 +980,15 @@ impl Navigation {
         let mut switch = None;
         let mut command = None;
         let mut hovered_project = None;
+        let mut toggle = None;
         let mut checkout = None;
         let w = &m.prefs.workspace;
         let projects = w.visible_projects();
         let active_root = w.root(&m.prefs.folder);
+        if follow {
+            self.folded_projects.remove(active_root);
+            self.folded_projects.remove(&m.prefs.folder);
+        }
         // A restored checkout may already have sessions before its first full Git scan.
         let mut children = HashMap::<&str, Vec<_>>::new();
         for (cwd, link) in &w.worktrees {
@@ -1042,10 +1061,12 @@ impl Navigation {
                     }
                     was_pinned = pinned;
                     let active = project.folder == active_root;
-                    let level = activity.levels.get(project.folder.as_str()).copied();
                     let target = &project.folder;
+                    let expandable =
+                        activity.has_sessions(target) || children.contains_key(target.as_str());
+                    let folded = self.folded_projects.contains(target);
                     let selected = target == &m.prefs.folder;
-                    let highlight = selected && current_agent.is_none();
+                    let highlight = (active && folded) || (selected && current_agent.is_none());
                     let mut options = |ui: &mut Ui| {
                         if let Some(action) = project_menu(ui, m, project, None, &self.git) {
                             command = Some((action, project.clone(), target.clone()));
@@ -1056,13 +1077,15 @@ impl Navigation {
                         .row()
                         .w_fill()
                         .h(d::ROW)
-                        .pl(space::MD)
                         .gap(space::SM)
                         .items_center()
                         .rounded(radius::ROW)
                         .bg(t.accent.alpha(if highlight { 0.11 } else { 0. }))
                         .hover(|s| s.bg(t.accent.alpha(if highlight { 0.13 } else { 0.06 })))
                         .children_with_response(|ui| {
+                            if fold_button(ui, expandable, folded) {
+                                toggle = Some(target);
+                            }
                             if m.prefs.settings.colors {
                                 ui.icon(if active { I::FolderOpen } else { I::Folder })
                                     .size(d::ICON)
@@ -1086,10 +1109,10 @@ impl Navigation {
                                     .size(d::STATUS_ICON)
                                     .text_color(t.muted_foreground);
                             }
-                            if let Some(level) = level {
-                                compact_status(ui, level);
-                            }
                             let menu = row_actions(ui, "项目操作", reveal);
+                            if folded {
+                                activity.summary(ui, target);
+                            }
                             ui.dropdown_menu(&menu)
                                 .side(cpui::Side::Right)
                                 .children(&mut options)
@@ -1102,15 +1125,19 @@ impl Navigation {
                     if highlight && follow {
                         ui.scroll_into_view(&r);
                     }
-                    if click(ui, &r) && !selected {
+                    if click(ui, &r) && toggle.is_none() && !selected {
                         switch = Some(project.folder.clone());
+                    }
+                    if folded {
+                        continue;
                     }
                     activity.rows(ui, m, target, 1, follow);
                     if let Some(trees) = children.get_mut(project.folder.as_str()) {
                         trees.sort_unstable_by_key(|(cwd, tree)| tree.map_or(*cwd, |t| &t.path));
                         for &(cwd, tree) in trees.iter() {
                             let current = *cwd == m.prefs.folder;
-                            let highlight = current && current_agent.is_none();
+                            let folded = self.folded_projects.contains(cwd);
+                            let highlight = current && (folded || current_agent.is_none());
                             let entry = nested.get(cwd.as_str()).copied();
                             let owner = entry.unwrap_or(project);
                             ui.key(cwd, |ui| {
@@ -1130,7 +1157,7 @@ impl Navigation {
                                     .row()
                                     .w_fill()
                                     .h(d::ROW)
-                                    .pl(space::MD + d::PROJECT_INDENT)
+                                    .pl(d::PROJECT_INDENT)
                                     .gap(space::SM)
                                     .items_center()
                                     .rounded(radius::ROW)
@@ -1140,6 +1167,9 @@ impl Navigation {
                                     })
                                     .children_with_response(|ui| {
                                         activity::draw_guides(ui, 1);
+                                        if fold_button(ui, activity.has_sessions(cwd), folded) {
+                                            toggle = Some(cwd);
+                                        }
                                         ui.icon(if tree.is_some_and(|t| t.locked) {
                                             I::Lock
                                         } else {
@@ -1169,10 +1199,10 @@ impl Navigation {
                                                 .size(d::STATUS_ICON)
                                                 .text_color(t.muted_foreground);
                                         }
-                                        if let Some(&level) = activity.levels.get(cwd.as_str()) {
-                                            compact_status(ui, level);
-                                        }
                                         let more = row_actions(ui, "工作树操作", reveal);
+                                        if folded {
+                                            activity.summary(ui, cwd);
+                                        }
                                         ui.dropdown_menu(&more)
                                             .side(cpui::Side::Right)
                                             .children(&mut menu)
@@ -1185,7 +1215,7 @@ impl Navigation {
                                 if highlight && follow {
                                     ui.scroll_into_view(&row);
                                 }
-                                if click(ui, &row) && !current {
+                                if click(ui, &row) && toggle.is_none() && !current {
                                     if let Some(tree) = tree {
                                         checkout = Some(tree.clone());
                                     } else if m.online {
@@ -1193,12 +1223,20 @@ impl Navigation {
                                     }
                                 }
                             });
-                            activity.rows(ui, m, cwd, 2, follow);
+                            if !folded {
+                                activity.rows(ui, m, cwd, 2, follow);
+                            }
                         }
                     }
                 }
             }
         });
+        if let Some(folder) = toggle {
+            if !self.folded_projects.remove(folder) {
+                self.folded_projects.insert(folder.clone());
+            }
+            ui.request_repaint();
+        }
         if self.hovered_project.as_ref() != hovered_project {
             self.hovered_project = hovered_project.cloned();
             ui.request_repaint();

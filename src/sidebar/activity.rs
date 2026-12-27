@@ -20,7 +20,7 @@ pub(super) fn draw_guides(ui: &mut Ui, depth: i32) {
     for n in 0..depth {
         ui.column()
             .absolute()
-            .left(space::MD + d::ICON / 2 + n * d::PROJECT_INDENT)
+            .left(d::SMALL_CONTROL / 2 + n * d::PROJECT_INDENT)
             .inset_y(0)
             .w(1)
             .bg(color)
@@ -62,6 +62,18 @@ impl<'a> SpaceActivity<'a> {
         activity
     }
 
+    pub fn has_sessions(&self, folder: &str) -> bool {
+        self.sessions.contains_key(folder)
+    }
+
+    pub fn summary(&self, ui: &mut Ui, folder: &str) {
+        if let Some(&level) = self.levels.get(folder) {
+            ui.row()
+                .pr(space::SM)
+                .children(|ui| compact_status(ui, level));
+        }
+    }
+
     pub fn rows(&mut self, ui: &mut Ui, m: &Model, folder: &str, depth: i32, follow: bool) {
         let Some(sessions) = self.sessions.get(folder) else {
             return;
@@ -76,7 +88,7 @@ impl<'a> SpaceActivity<'a> {
                     .row()
                     .w_fill()
                     .h(d::ROW)
-                    .pl(space::MD + d::PROJECT_INDENT * depth)
+                    .pl(d::SMALL_CONTROL + d::PROJECT_INDENT * depth)
                     .pr(space::SM)
                     .gap(space::SM)
                     .items_center()
