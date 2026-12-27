@@ -6,8 +6,10 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "dev:landing": "pnpm --filter @helmr/landing dev",
-    "build:landing": "pnpm --filter @helmr/landing build",
+    "dev:landing": "pnpm --parallel --filter @helmr/landing --filter @helmr/docs run dev",
+    "build:landing": "pnpm --filter @helmr/landing build && pnpm build:docs && node -e \"require('node:fs').cpSync('apps/docs/out', 'apps/landing/dist/docs', { recursive: true })\"",
+    "dev:docs": "pnpm --filter @helmr/docs dev",
+    "build:docs": "pnpm --filter @helmr/docs build",
     "preview:landing": "pnpm --filter @helmr/landing preview"
   }
 }

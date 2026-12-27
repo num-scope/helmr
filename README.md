@@ -90,22 +90,26 @@ open target/release/Helmr.app
 
 首次打开应用时，Helmr 会自动连接本机后台服务。若服务尚未运行，应用会自动启动它。
 
-## 产品落地页
+## 产品落地页与使用文档
 
-[apps/landing](./apps/landing) 使用 pnpm 工作区和 Vite。开发落地页需要 Node.js 22.19 或更高版本和 pnpm 11.15.1。桌面应用的开发与打包仍使用上面的 Rust 脚本。
+[落地页](./apps/landing) 使用 Vite，[使用文档](./apps/docs) 使用 [Fumadocs](https://github.com/fuma-nama/fumadocs) 和 Next.js。两个站点共用 pnpm 工作区，需要 Node.js 22.19 或更高版本和 pnpm 11.15.1。桌面应用的开发与打包仍使用上面的 Rust 脚本。
 
-在仓库根目录安装依赖并启动[开发服务器](http://localhost:5174/)。
+在仓库根目录安装依赖并启动开发服务器。打开[落地页](http://localhost:5174/)，点击顶部「使用文档」进入[文档首页](http://localhost:5174/docs/)。
 
 ```sh
 pnpm install
 pnpm dev:landing
 ```
 
-构建并[预览生产版本](http://127.0.0.1:4174/)。部署时发布 `apps/landing/dist` 目录。
+编辑 [MDX 文档](./apps/docs/content/docs) 后可直接预览。新增页面时，在 [meta.json](./apps/docs/content/docs/meta.json) 中设置分组和顺序。静态搜索索引会随文档一起生成。
+
+在仓库根目录构建并[预览生产版本](http://127.0.0.1:4174/)。
 
 ```sh
 pnpm build:landing
 pnpm preview:landing
 ```
+
+将 `apps/landing/dist` 完整发布到站点根目录即可。首页位于 `/`，文档位于 `/docs/`，无需运行 Next.js 服务。单独构建文档可运行 `pnpm build:docs`，把 `apps/docs/out` 的内容发布到 `/docs/`。
 
 首屏云景来自同组织的 [Pix 落地页](https://github.com/num-scope/pix/tree/main/apps/landing)，产品截图由 Helmr 使用示例数据渲染。

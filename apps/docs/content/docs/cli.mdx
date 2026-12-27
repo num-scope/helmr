@@ -1,0 +1,88 @@
+---
+title: 命令行工具
+description: 定位 helmr-core 和 helmrctl，检查主机能力、管理会话并让新后台生效。
+icon: Terminal
+---
+
+## 找到两个 CLI
+
+`helmr-core` 用于启动、停止和检查本机后台。`helmrctl` 通过后台查询智能体、管理会话，也可以操作 SSH 主机。两者不会自动加入 `PATH`。
+
+如果你把 Helmr 装在「应用程序」目录，请在终端设置下面的路径。应用放在其他位置时，替换成实际的 `Helmr.app` 路径。
+
+```sh
+bin="/Applications/Helmr.app/Contents/MacOS"
+```
+
+如果你刚按[安装与更新](./install.mdx)打包，还没有移动应用，在 `helmr` 仓库根目录执行以下命令。
+
+```sh
+bin="$PWD/target/release/Helmr.app/Contents/MacOS"
+```
+
+开发时也可以在 `helmr` 仓库根目录单独构建两个 CLI，直接使用 `helmr-core` 的编译产物。
+
+```sh
+(cd ../helmr-core && cargo build --release --locked -p helmr-daemon -p helmr-cli)
+bin="$(cd ../helmr-core/target/release && pwd)"
+```
+
+选择上面一种方式设置 `bin`，再在同一终端中运行后续命令。打开新终端后需要重新设置。
+
+## 查看主机和会话
+
+```sh
+"$bin/helmrctl" --help
+"$bin/helmrctl" providers
+"$bin/helmrctl" models codex "$PWD"
+"$bin/helmrctl" sessions
+```
+
+`providers` 显示可用智能体和能力。`models` 的最后一个参数是项目目录，示例使用当前目录。`sessions` 返回会话摘要，可根据 `id` 找到具体会话。
+
+## 检查并重启后台
+
+遇到「请更新此主机上的 Helmr 后台」时，先确认应用和后台程序已更新。开发版和正式版默认共用后台，重新编译或打开新窗口后，旧进程可能仍在运行。
+
+```sh
+"$bin/helmr-core" status
+```
+
+记录进程号 `pid` 和运行数量 `running`。若提示 `daemon not running`，直接执行下面的启动命令，跳过 `stop`。
+
+<Callout type="warn" title="先处理正在运行的任务">
+  停止后台会中断任务。请等任务结束，保存草稿，退出连接该后台的桌面端，确认 `running` 为 `0` 且没有需要保留的活动会话，再执行停止操作。
+</Callout>
+
+```sh
+"$bin/helmr-core" stop
+"$bin/helmr-core" daemon --detach
+"$bin/helmr-core" status
+"$bin/helmrctl" providers
+```
+
+确认 `pid` 已变化，且 `providers` 的输出包含 `"completions":true`，再打开 Helmr。即使两个构建显示相同版本号，进程实际提供的能力也可能不同。
+
+## 发送任务并跟进结果
+
+下面的命令会在当前目录创建 Codex 会话。请在项目根目录运行，并将后续命令中的 `SESSION_ID` 换成创建结果里的 `id`。
+
+```sh
+"$bin/helmrctl" create codex "$PWD"
+"$bin/helmrctl" send SESSION_ID "只读检查这个项目，列出启动入口"
+"$bin/helmrctl" watch SESSION_ID
+```
+
+按 <kbd>Ctrl C</kbd> 退出监听，任务仍由后台执行。要中断当前任务，需要用当前会话 ID 和对应的 `active_turn_id` 执行 `helmrctl interrupt SESSION_ID TURN_ID`。
+
+## 查询远端
+
+将 `build-server` 换成 SSH 别名，路径使用远端主机上的绝对路径。
+
+```sh
+"$bin/helmrctl" --host build-server status
+"$bin/helmrctl" --host build-server providers
+"$bin/helmrctl" --host build-server models codex /home/developer/web
+```
+
+若需要远端安装确认，请在桌面端[管理主机](./remote.mdx)。`helmr-core stop` 只作用于运行该命令的主机。

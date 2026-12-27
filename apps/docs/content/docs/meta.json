@@ -1,0 +1,8 @@
+{
+  "title": "使用文档",
+  "pages": [
+    "---入门---", "index", "install", "models",
+    "---日常使用---", "projects", "chat", "agents", "bots", "remote",
+    "---参考---", "shortcuts", "cli", "troubleshooting"
+  ]
+}

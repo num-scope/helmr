@@ -1,0 +1,53 @@
+---
+title: 安装与更新
+description: 在 macOS 上构建桌面应用，确认本机后台已就绪。
+icon: Download
+---
+
+## 准备源码
+
+将 Helmr 和 helmr-core 放在同一个父目录下。
+
+在 Mac 上安装 Xcode 命令行工具和 [Rustup](https://rustup.rs/)。如果已经装好，可以跳过对应步骤。在终端执行 `xcode-select --install` 后，等安装完成再继续。
+
+```sh
+git clone https://github.com/num-scope/helmr.git
+git clone https://github.com/num-scope/helmr-core.git
+cd helmr
+rustup show active-toolchain
+```
+
+两个仓库通过相对路径关联。进入 `helmr` 后，`../helmr-core/Cargo.toml` 应当存在。项目用 `rust-toolchain.toml` 指定 Rust 版本。
+
+## 构建并打开应用
+
+打包脚本会一起构建桌面端、两个命令行工具，以及供 macOS 和 Linux 远程主机使用的后台程序。即使你暂时只用本机，完整打包也需要下面四个编译目标。
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin \
+  aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+./scripts/package-macos.sh
+open target/release/Helmr.app
+```
+
+首次打开 Helmr 会连接或启动本机后台。打开「空间」后，可以按[第一次对话](./index.mdx)添加项目。模型列表为空时，先[检查智能体配置](./models.mdx)。
+
+## 更新应用与后台
+
+更新两个仓库的源码后，再运行打包脚本。如果使用的是安装到「应用程序」目录的副本，记得用新构建替换旧副本。
+
+<Callout type="warn" title="退出窗口后，后台仍然可能在运行">
+  正在进行的任务和定时任务由后台管理，未发送的草稿只保留在桌面应用中。退出前请保存草稿，重启后台前请等待任务完成。
+</Callout>
+
+若新界面提示需要更新后台，请按[检查并重启后台](./cli.mdx#检查并重启后台)操作。远程项目使用远端主机上的后台。
+
+## 开发模式
+
+修改 Helmr 源码时，可从 `helmr` 根目录启动带重载的开发版。若缺少文件监听工具，先运行 `cargo install cargo-watch --locked`。
+
+```sh
+./scripts/dev-macos.sh
+```
+
+编译成功后，开发版会自动重开窗口。草稿、待发送附件和打开的对话框会暂缓重载。开发版与正式版默认连接同一个本机后台。

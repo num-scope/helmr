@@ -1,0 +1,48 @@
+---
+title: 连接 SSH 主机
+description: 用本机 Helmr 管理远端项目，让智能体直接在代码所在的主机上工作。
+icon: Server
+---
+
+## 在终端检查连接
+
+以 SSH 别名 `build-server` 为例。请替换成自己的主机别名。端口等选项可以写在本机的 `~/.ssh/config` 中。
+
+```text
+Host build-server
+    HostName dev.example.com
+    User developer
+    Port 22
+```
+
+先用常规 SSH 连接，核对主机身份并完成登录配置。Helmr 使用非交互连接，下面的检查应当无需输入密码就能输出远端用户和目录。
+
+```sh
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes build-server 'whoami && pwd'
+```
+
+## 添加主机
+
+1. 点击侧栏左下角的主机切换入口，选择「添加主机」。
+2. 从 SSH 配置别名列表选择，或直接输入 `user@host`。端口请在 SSH 配置里指定。
+3. 选择这台主机。若提示安装 `helmr-core`，核对目标主机和平台，确认后再安装。
+4. 连接成功后，在「空间」中添加远端目录，例如 `/home/developer/web`。
+
+正式版应用携带 macOS 和 Linux 的 ARM64、x86_64 后台安装包。若开发版提示缺少安装包，可从[完整打包的应用](./install.mdx)连接，或在远端用源码构建后台。
+
+## 识别任务在哪台主机运行
+
+发送前检查输入框下方的主机和项目。模型列表、文件候选和技能均来自执行主机。例如输入 `@README` 会搜索远端项目，输入 `/` 会读取远端智能体提供的命令和技能。
+
+要回到本机，打开主机菜单并选择「此电脑」。从「管理主机」移除一台主机会断开连接，保留 SSH 配置和远端任务。
+
+## 远端能力与本机不同
+
+用[命令行工具](./cli.mdx)分别查询两台主机。以下命令假设已经按该页设置了 `bin` 变量。
+
+```sh
+"$bin/helmrctl" providers
+"$bin/helmrctl" --host build-server providers
+```
+
+只有远端缺少 `completions` 时，要更新远端后台。本机后台重启不会替换远端的进程。
