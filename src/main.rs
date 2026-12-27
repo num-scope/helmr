@@ -1,0 +1,487 @@
+mod actions;
+mod agent;
+mod bot;
+mod chat;
+use helmr_client as client;
+mod design;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod dev;
+mod drafts;
+use helmr_protocol::git;
+mod machines;
+mod markdown;
+mod media;
+mod models;
+mod notifications;
+mod quick;
+mod settings;
+mod sidebar;
+mod state;
+mod workspace;
+mod worktree;
+
+use cpui::{App, Appearance, Color, CursorIcon, IconName as I, Options, Response, Theme, Ui};
+use design::{self as d, Typography, radius, space};
+use helmr_protocol::{Status, Summary};
+use state::{Model, Prefs};
+
+const ACCENTS: [(&str, u32, u32); 6] = [
+    ("鸢尾", 0x6252c2, 0xbab1ff),
+    ("海蓝", 0x1663b8, 0x86bbff),
+    ("松绿", 0x00785d, 0x73d7b4),
+    ("琥珀", 0x995508, 0xf8bd71),
+    ("莓红", 0xb03d62, 0xff9fbc),
+    ("石墨", 0x465065, 0xc6ccd8),
+];
+fn theme(dark: bool, accent: usize) -> Theme {
+    let base = if dark { Theme::dark() } else { Theme::light() };
+    let (_, light, night) = ACCENTS[accent % ACCENTS.len()];
+    let mut t = base.with_accent(Color::hex(if dark { night } else { light }));
+    t.background = Color::hex(if dark { 0x191a1e } else { 0xffffff });
+    t.foreground = Color::hex(if dark { 0xf2f2f2 } else { 0x222426 });
+    t.muted = Color::hex(if dark { 0x25262b } else { 0xf3f4f5 });
+    t.muted_foreground = Color::hex(if dark { 0xa7aaaf } else { 0x72767b });
+    t.border = Color::hex(if dark { 0x303136 } else { 0xe5e6e7 });
+    t.border_strong = Color::hex(if dark { 0x44454b } else { 0xd8dadd });
+    d::apply(&mut t);
+    t
+}
+
+fn main() -> Result<(), cpui::Error> {
+    #[cfg(target_os = "macos")]
+    let _notification_delegate = notifications::macos::install();
+    let prefs = Prefs::load();
+    let appearance = match prefs.dark {
+        None => Appearance::System,
+        Some(true) => Appearance::Dark,
+        Some(false) => Appearance::Light,
+    };
+    let options = Options::new("Helmr")
+        .size(1240, 800)
+        .zoom(prefs.settings.zoom.clamp(85, 125) as f32 / 100.)
+        .min_size(740, 500)
+        .integrated_title_bar(true)
+        .themes(
+            theme(false, prefs.settings.accent),
+            theme(true, prefs.settings.accent),
+        )
+        .appearance(appearance)
+        .locale(cpui::Locale::zh_cn());
+    cpui::run(
+        options,
+        Desktop {
+            initial: Some(prefs),
+            ..Default::default()
+        },
+    )?;
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    dev::finish();
+    Ok(())
+}
+
+#[derive(Default)]
+struct Desktop {
+    initial: Option<Prefs>,
+    inactive: std::collections::HashMap<String, Model>,
+    model: Option<Model>,
+    chat: chat::Chat,
+    nav: sidebar::Navigation,
+    settings: settings::Panel,
+    notifications: notifications::Center,
+}
+
+fn group(s: &Summary, p: &Prefs) -> usize {
+    match s.status {
+        Status::Closed => 5,
+        Status::Failed => 2,
+        Status::Blocked => 0,
+        Status::Working => 1,
+        Status::Idle
+            if s.last_completed_seq.unwrap_or(0) > p.read.get(&s.id).copied().unwrap_or(0) =>
+        {
+            3
+        }
+        _ => 4,
+    }
+}
+
+fn icon(ui: &mut Ui, i: I, label: &str) -> bool {
+    icon_button(ui, i, label).clicked()
+}
+
+fn icon_button(ui: &mut Ui, i: I, label: &str) -> Response {
+    // CPUI sizes button glyphs two pixels above the control font.
+    let mut theme = ui.theme();
+    theme.font_size_sm = (d::ICON - 2) as f32;
+    ui.with_theme(theme, |ui| {
+        ui.button(label)
+            .icon(i)
+            .icon_only()
+            .small()
+            .ghost()
+            .tooltip(label)
+            .response()
+    })
+}
+fn click(ui: &mut Ui, r: &Response) -> bool {
+    if r.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    r.clicked()
+}
+fn provider_name(id: &str) -> &str {
+    match id {
+        "codex" => "Codex",
+        "claude" | "claude-code" => "Claude Code",
+        "pi" => "Pi",
+        "grok" => "Grok",
+        "fake" => "Fake",
+        "" => "选择智能体",
+        other => other,
+    }
+}
+fn session_title(s: &Summary) -> &str {
+    let title = s
+        .title
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('#')
+        .trim();
+    if title.is_empty() { "新对话" } else { title }
+}
+
+fn folder(path: &str) -> &str {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|p| p.to_str())
+        .unwrap_or(path)
+}
+
+fn compact_path(path: &str) -> String {
+    if let Ok(home) = std::env::var("HOME")
+        && let Ok(suffix) = std::path::Path::new(path).strip_prefix(home)
+    {
+        return format!("~/{}", suffix.display());
+    }
+    path.to_owned()
+}
+
+fn brand(ui: &mut Ui, size: i32) {
+    ui.canvas(size, size).paint(|p| {
+        let scale = p.size().0 / 100.;
+        for (index, row) in include_str!("../assets/mark.txt").lines().enumerate() {
+            let mut path = cpui::Path::new();
+            let mut points = row
+                .split_whitespace()
+                .map(|n| n.parse::<f32>().unwrap() * scale);
+            path.move_to(points.next().unwrap(), points.next().unwrap());
+            while let (Some(x), Some(y)) = (points.next(), points.next()) {
+                path.line_to(x, y);
+            }
+            path.close();
+            p.fill_path(
+                &path,
+                cpui::FillRule::NonZero,
+                if index == 0 {
+                    p.theme().foreground
+                } else {
+                    Color::hex(if p.theme().is_dark() {
+                        ACCENTS[0].2
+                    } else {
+                        ACCENTS[0].1
+                    })
+                },
+            );
+        }
+    });
+}
+
+fn chat_panel(
+    ui: &mut Ui,
+    m: &mut Model,
+    nav: &mut sidebar::Navigation,
+    chat: &mut chat::Chat,
+    modal: bool,
+) {
+    let t = ui.theme();
+    ui.column()
+        .fill()
+        .pr(space::SM)
+        .pb(space::SM)
+        .children(|ui| {
+            let first_tab_active = sidebar::tabs(ui, m);
+            ui.column()
+                .fill()
+                .bg(t.background)
+                .rounded(radius::PANEL)
+                .rounded_tl(if first_tab_active { 0 } else { radius::PANEL })
+                .children(|ui| {
+                    if m.install_request.is_some() || m.installing {
+                        machines::setup(ui, m);
+                    } else if m.prefs.folder.is_empty() && m.prefs.selected.is_empty() {
+                        ui.column()
+                            .fill()
+                            .justify_center()
+                            .items_center()
+                            .gap(space::LG)
+                            .children(|ui| {
+                                brand(ui, d::WELCOME_MARK);
+                                let remote = !m.prefs.host.is_empty();
+                                if remote && !m.online {
+                                    ui.text(if m.connection_error.is_none() {
+                                        "正在连接远程主机"
+                                    } else {
+                                        "无法连接远程主机"
+                                    })
+                                    .type_style(d::DISPLAY)
+                                    .font_semibold();
+                                    if let Some(error) = &m.connection_error {
+                                        ui.text(error).type_style(d::CAPTION).muted();
+                                        if ui.button("重新连接").outline().clicked() {
+                                            m.next_host = Some(m.prefs.host.clone());
+                                        }
+                                    }
+                                    if ui.button("返回此电脑").ghost().clicked() {
+                                        m.next_host = Some(String::new());
+                                    }
+                                } else {
+                                    ui.text("添加一个项目")
+                                        .type_style(d::DISPLAY)
+                                        .font_semibold();
+                                    if ui
+                                        .button(if remote {
+                                            "输入远程绝对路径"
+                                        } else {
+                                            "选择项目目录"
+                                        })
+                                        .icon(I::FolderPlus)
+                                        .primary()
+                                        .clicked()
+                                    {
+                                        nav.add_project(ui, m);
+                                    }
+                                }
+                            });
+                    } else {
+                        chat.show(ui, m, modal, &mut nav.git);
+                    }
+                });
+        });
+}
+
+fn connect(ui: &mut Ui, prefs: Prefs) -> Model {
+    let wake = ui.waker();
+    Model::new(
+        client::Client::start(prefs.host.clone(), move || {
+            wake.wake();
+        }),
+        prefs,
+    )
+}
+
+impl App for Desktop {
+    fn ui(&mut self, ui: &mut Ui) {
+        ui.set_toast_position(cpui::ToastPosition::TopCenter);
+        if self.model.is_none() {
+            let prefs = self.initial.take().unwrap();
+            self.model = Some(connect(ui, prefs));
+        }
+        let m = self.model.as_mut().unwrap();
+        m.poll();
+        if ui.window() == settings::window() {
+            self.notifications.dispatch(ui, m, false);
+            self.settings.show(
+                ui,
+                m,
+                &mut self.nav,
+                &self.inactive,
+                &mut self.notifications,
+            );
+            if let Some(local) = self.inactive.get_mut("")
+                && (local.prefs.settings != m.prefs.settings || local.prefs.dark != m.prefs.dark)
+            {
+                local.prefs.settings = m.prefs.settings.clone();
+                local.prefs.dark = m.prefs.dark;
+                local.prefs.save();
+                local.flush_workspace();
+            }
+            m.flush_workspace();
+            return;
+        }
+        if (!m.online || !m.pending.contains(""))
+            && let Some(host) = m.next_host.take()
+            && (host.is_empty() || helmr_client::valid_host(&host))
+        {
+            if host != m.prefs.host {
+                let mut other = self
+                    .inactive
+                    .remove(&host)
+                    .unwrap_or_else(|| connect(ui, Prefs::load_host(&host)));
+                other.prefs.settings = m.prefs.settings.clone();
+                other.prefs.dark = m.prefs.dark;
+                let previous = std::mem::replace(m, other);
+                self.inactive.insert(previous.prefs.host.clone(), previous);
+                self.nav = Default::default();
+                self.chat = Default::default();
+            }
+            if !m.online && m.connection_error.take().is_some() {
+                m.error.clear();
+                let wake = ui.waker();
+                m.client = client::Client::start(host, move || wake.wake());
+            }
+        }
+        self.inactive
+            .retain(|host, _| host.is_empty() || m.prefs.settings.hosts.contains(host));
+        for idle in self.inactive.values_mut() {
+            if idle.prefs.settings != m.prefs.settings || idle.prefs.dark != m.prefs.dark {
+                idle.prefs.settings = m.prefs.settings.clone();
+                idle.prefs.dark = m.prefs.dark;
+                if idle.prefs.host.is_empty() {
+                    idle.prefs.save();
+                }
+            }
+            idle.poll();
+            if idle.prefs.host.is_empty() {
+                m.prefs
+                    .settings
+                    .hosts
+                    .clone_from(&idle.prefs.settings.hosts);
+            }
+            self.notifications.dispatch(ui, idle, false);
+        }
+        self.notifications.dispatch(ui, m, true);
+        self.nav.git.update(ui, m);
+        let t = ui.theme();
+        let preferences = ui.is_window_open(settings::window());
+        let modal = preferences
+            || [
+                quick::DIALOG,
+                "close",
+                "discard-draft",
+                "project",
+                "space",
+                "space-manager",
+                machines::MANAGE,
+                machines::ADD,
+                machines::REMOVE,
+                "enable-bots",
+                "remove",
+                worktree::DIALOG,
+                bot::DIALOG,
+            ]
+            .iter()
+            .any(|k| ui.is_dialog_open(*k));
+        if !modal && ui.input().preedit.is_empty() {
+            if actions::pressed(ui, m, 1) || actions::pressed(ui, m, 9) {
+                self.nav.quick.open(ui);
+            }
+            if actions::pressed(ui, m, 0) {
+                m.new_chat();
+            }
+            if actions::pressed(ui, m, 2) {
+                m.prefs.collapsed = !m.prefs.collapsed;
+                m.prefs.save();
+            }
+            if actions::pressed(ui, m, 3) {
+                self.nav.cycle_view(m);
+            }
+            for (i, action) in [
+                (4, actions::Project::Copy),
+                (5, actions::Project::Folder),
+                (6, actions::Project::WinC),
+            ] {
+                if actions::pressed(ui, m, i) {
+                    action.run(ui, &m.prefs.folder, !m.prefs.host.is_empty());
+                }
+            }
+            if actions::pressed(ui, m, 7) {
+                self.nav.git.open(ui, m);
+            }
+            if actions::pressed(ui, m, 8) && m.bots_enabled && m.prefs.settings.show_bots {
+                self.nav.open_bots = true;
+            }
+        }
+
+        let chrome = Color::hex(if t.is_dark() { 0x101115 } else { 0xf5f5f7 });
+        let width = if m.prefs.collapsed {
+            d::SIDEBAR_COLLAPSED
+        } else {
+            (ui.window_size().0 as i32 - d::CHAT_MIN).clamp(d::SIDEBAR_MIN, d::SIDEBAR_WIDTH)
+        };
+        ui.row().fill().gap(0).bg(chrome).children(|ui| {
+            ui.column().w(width).h_fill().children(|ui| {
+                self.nav
+                    .show(ui, m, width as f32, &mut self.settings, &mut self.inactive)
+            });
+            chat_panel(ui, m, &mut self.nav, &mut self.chat, modal);
+        });
+        if std::mem::take(&mut self.nav.open_bots) {
+            self.chat.bots.open(ui);
+        }
+        if preferences {
+            self.settings.backdrop(ui);
+        }
+        if self.nav.quick.dialog(
+            ui,
+            m,
+            &mut self.inactive,
+            &mut self.nav.git,
+            &mut self.chat.bots,
+        ) {
+            self.nav.reveal_selection();
+        }
+        self.nav.dialogs(ui, m);
+        self.nav.machines.dialogs(ui, m, &self.inactive);
+        self.nav.git.dialog(ui, m);
+        self.chat.bots.dialog(ui, m);
+        ui.dialog("discard-draft")
+            .title("丢弃未发送的草稿？")
+            .children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .justify_end()
+                    .gap(space::SM)
+                    .children(|ui| {
+                        if ui.button("保留").ghost().clicked() {
+                            ui.close_dialog("discard-draft");
+                        }
+                        if d::confirm_removal(ui, "丢弃草稿", false) {
+                            m.discard_draft();
+                            ui.close_dialog("discard-draft");
+                        }
+                    });
+            });
+        ui.dialog("close").title("结束这场对话？").children(|ui| {
+            ui.text("运行中的任务将停止，无法继续发送消息。切换到其他对话后，将无法在应用中重新打开这场对话。")
+                .w_fill();
+            ui.row().w_fill().justify_end().gap(space::SM).children(|ui| {
+                if ui.button("取消").ghost().clicked() {
+                    ui.close_dialog("close");
+                }
+                if d::confirm_removal(ui, "结束会话", false) {
+                    m.close();
+                    ui.close_dialog("close");
+                }
+            });
+        });
+        m.flush_workspace();
+        if let Some(local) = self.inactive.get_mut("")
+            && local.prefs.settings.hosts != m.prefs.settings.hosts
+        {
+            local
+                .prefs
+                .settings
+                .hosts
+                .clone_from(&m.prefs.settings.hosts);
+            local.prefs.save();
+            local.flush_workspace();
+        }
+        #[cfg(all(debug_assertions, target_os = "macos"))]
+        dev::reload(
+            ui,
+            modal,
+            std::iter::once(&*m).chain(self.inactive.values()),
+        );
+    }
+}

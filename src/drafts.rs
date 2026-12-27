@@ -1,0 +1,164 @@
+//! Blank tabs live in the desktop until the first message creates a session.
+use crate::{Model, bot::Preset};
+
+pub struct DraftTab {
+    pub id: String,
+    pub number: u64,
+    initial_model: Option<Preset>,
+}
+
+impl DraftTab {
+    pub fn choice<'a>(&'a self, m: &'a Model) -> Option<&'a Preset> {
+        m.choices.get(&self.id).or(self.initial_model.as_ref())
+    }
+}
+
+#[derive(Default)]
+pub struct DraftTabs {
+    pub entries: Vec<DraftTab>,
+    current: usize,
+    next: u64,
+}
+
+impl DraftTabs {
+    fn add(&mut self) {
+        self.next += 1;
+        self.current = self.entries.len();
+        self.entries.push(DraftTab {
+            id: uuid::Uuid::new_v4().to_string(),
+            number: self.next,
+            initial_model: None,
+        });
+    }
+
+    fn pop_current(&mut self) -> Option<String> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let key = self.entries.remove(self.current).id;
+        self.current = self.current.min(self.entries.len().saturating_sub(1));
+        if self.entries.is_empty() {
+            self.next = 0;
+        }
+        Some(key)
+    }
+}
+
+impl Model {
+    pub fn ensure_draft(&mut self) {
+        if self.prefs.selected.is_empty() && !self.prefs.folder.is_empty() {
+            let tabs = self
+                .draft_tabs
+                .entry(self.prefs.folder.clone())
+                .or_default();
+            if tabs.entries.is_empty() {
+                tabs.add();
+            }
+            if self.online
+                && self.choice().is_none()
+                && let Some(model) = self.first_model()
+                && let Some(tabs) = self.draft_tabs.get_mut(&self.prefs.folder)
+            {
+                tabs.entries[tabs.current].initial_model = Some(model);
+            }
+        }
+    }
+
+    pub fn choice(&self) -> Option<&Preset> {
+        if !self.prefs.selected.is_empty() {
+            return None;
+        }
+        let tabs = self.draft_tabs.get(&self.prefs.folder)?;
+        tabs.entries.get(tabs.current)?.choice(self)
+    }
+
+    pub fn compose_key(&self) -> &str {
+        if !self.prefs.selected.is_empty() {
+            return &self.prefs.selected;
+        }
+        self.draft_tabs
+            .get(&self.prefs.folder)
+            .and_then(|tabs| tabs.entries.get(tabs.current))
+            .map_or("", |tab| &tab.id)
+    }
+
+    pub fn new_chat(&mut self) {
+        if self.pending.contains("") || self.prefs.folder.is_empty() {
+            return;
+        }
+        self.draft_tabs
+            .entry(self.prefs.folder.clone())
+            .or_default()
+            .add();
+        self.select(String::new());
+    }
+
+    pub fn select_draft(&mut self, id: &str) {
+        if !self.pending.contains("")
+            && let Some(tabs) = self.draft_tabs.get_mut(&self.prefs.folder)
+            && let Some(index) = tabs.entries.iter().position(|t| t.id == id)
+        {
+            tabs.current = index;
+            self.select(String::new());
+        }
+    }
+
+    pub fn has_content(&self, key: &str) -> bool {
+        self.drafts
+            .get(key)
+            .is_some_and(|text| !text.trim().is_empty())
+            || self.files.get(key).is_some_and(|paths| !paths.is_empty())
+    }
+
+    pub fn discard_draft(&mut self) {
+        if !self.prefs.selected.is_empty() || self.pending.contains("") {
+            return;
+        }
+        if let Some(tabs) = self.draft_tabs.get_mut(&self.prefs.folder)
+            && let Some(id) = tabs.pop_current()
+        {
+            self.options.remove(&id);
+            self.choices.remove(&id);
+            self.home_drafts.remove(&id);
+            self.drafts.remove(&id);
+            self.files.remove(&id);
+            if tabs.entries.is_empty()
+                && let Some(session) = self
+                    .summaries
+                    .values()
+                    .filter(|s| {
+                        s.cwd == self.prefs.folder && s.status != helmr_protocol::Status::Closed
+                    })
+                    .max_by_key(|s| s.updated_at)
+            {
+                self.select(session.id.clone());
+                return;
+            }
+            self.select(String::new());
+        }
+    }
+
+    // A create request locks the current draft through acknowledgement or recovery.
+    pub fn bind_draft(&mut self, session: &str) {
+        let Some(key) = self
+            .draft_tabs
+            .get_mut(&self.prefs.folder)
+            .and_then(DraftTabs::pop_current)
+        else {
+            return;
+        };
+        self.options.remove(&key);
+        self.home_drafts.remove(&key);
+        if let Some(bot) = self.choices.remove(&key)
+            && !bot.name.is_empty()
+        {
+            self.prefs.bot_names.insert(session.to_owned(), bot.name);
+        }
+        if let Some(text) = self.drafts.remove(&key) {
+            self.drafts.insert(session.to_owned(), text);
+        }
+        if let Some(files) = self.files.remove(&key) {
+            self.files.insert(session.to_owned(), files);
+        }
+    }
+}

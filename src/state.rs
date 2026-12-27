@@ -1,0 +1,766 @@
+mod registry;
+use crate::client::{Client, Update};
+use helmr_protocol::{Command as Cmd, Item, Kind, MAX_TEXT, Session, Snapshot, Status, Summary};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
+use uuid::Uuid;
+
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    #[serde(skip)]
+    pub(crate) changed: std::cell::Cell<bool>,
+    pub(crate) cache_revision: Option<u64>,
+    #[serde(skip)]
+    pub host: String,
+    pub workspace: crate::workspace::Workspace,
+    pub settings: crate::workspace::Settings,
+    pub dark: Option<bool>,
+    pub collapsed: bool,
+    pub folder: String,
+    pub bots: Vec<crate::bot::Preset>,
+    pub favorites: Vec<(String, String, helmr_protocol::ModelSource)>,
+    pub bot_names: HashMap<String, String>,
+    pub read: HashMap<String, u64>,
+    pub selected: String,
+}
+impl Prefs {
+    fn config(host: &str) -> String {
+        if host.is_empty() {
+            "desktop.json".into()
+        } else {
+            let encoded = host
+                .as_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            format!("desktop-ssh-{encoded}.json")
+        }
+    }
+
+    pub fn load() -> Self {
+        Self::load_host("")
+    }
+    pub fn load_host(host: &str) -> Self {
+        let mut prefs: Self = helmr_protocol::home()
+            .and_then(|h| std::fs::read(h.join(Self::config(host))).ok())
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default();
+        prefs.host = host.to_owned();
+        if host.is_empty()
+            && prefs.workspace.spaces.is_empty()
+            && !std::path::Path::new(&prefs.folder).is_dir()
+        {
+            let cwd = std::env::current_dir()
+                .ok()
+                .filter(|p| p.parent().is_some())
+                .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                .unwrap_or_default();
+            prefs.folder = cwd.to_string_lossy().into_owned();
+        }
+        prefs.init_workspace();
+        prefs
+    }
+    pub fn save(&self) {
+        self.changed.set(true);
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        if let Some(home) = helmr_protocol::home() {
+            let tmp = home.join(format!(".desktop-{}", id()));
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+                && file.write_all(&serde_json::to_vec(self).unwrap()).is_ok()
+            {
+                let _ = std::fs::rename(tmp, home.join(Self::config(&self.host)));
+            }
+        }
+    }
+}
+
+pub use helmr_client::Timeline;
+
+pub struct Model {
+    registry: registry::Sync,
+    pub next_host: Option<String>,
+    pub git_results: HashMap<String, Result<crate::git::Loaded, String>>,
+    pub notices: Vec<crate::notifications::Notice>,
+    pub available_trees: HashMap<String, String>,
+    pub listings_pending: usize,
+    pub draft_tabs: HashMap<String, crate::drafts::DraftTabs>,
+    pub client: Client,
+    pub prefs: Prefs,
+    pub online: bool,
+    pub install_request: Option<helmr_client::InstallRequest>,
+    pub installing: bool,
+    pub connection_error: Option<String>,
+    pub error: String,
+    pub summaries: HashMap<String, Summary>,
+    pub tab_order: HashMap<String, u64>,
+    pub timelines: HashMap<String, Timeline>,
+    pub bots: Vec<crate::bot::Preset>,
+    pub bots_enabled: bool,
+    pub saving_bot: bool,
+    pub bot_error: String,
+    pub home_drafts: HashMap<String, String>,
+    pub bot_pick: Option<crate::bot::Intent>,
+    pub options: HashMap<String, helmr_protocol::TurnOptions>,
+    pub choices: HashMap<String, crate::bot::Preset>,
+    pub capabilities: HashMap<String, helmr_protocol::Capabilities>,
+    pub catalogs: HashMap<String, HashMap<String, crate::models::Catalog>>,
+    pub providers: Vec<String>,
+    pub drafts: HashMap<String, String>,
+    pub files: HashMap<String, Vec<String>>,
+    pub answers: HashMap<String, String>,
+    pub focus: bool,
+    pub pending: HashSet<String>,
+    pub expanded: HashSet<String>,
+    uncertain: HashMap<String, (String, String)>,
+}
+
+impl Model {
+    pub fn new(client: Client, prefs: Prefs) -> Self {
+        Self {
+            registry: Default::default(),
+            next_host: None,
+            git_results: HashMap::new(),
+            notices: Vec::new(),
+            available_trees: HashMap::new(),
+            listings_pending: 0,
+            draft_tabs: HashMap::new(),
+            client,
+            prefs,
+            online: false,
+            install_request: None,
+            installing: false,
+            connection_error: None,
+            error: String::new(),
+            summaries: HashMap::new(),
+            tab_order: HashMap::new(),
+            timelines: HashMap::new(),
+            bots: Vec::new(),
+            bots_enabled: false,
+            saving_bot: false,
+            bot_error: String::new(),
+            home_drafts: HashMap::new(),
+            bot_pick: None,
+            choices: HashMap::new(),
+            options: HashMap::new(),
+            capabilities: HashMap::new(),
+            catalogs: HashMap::new(),
+            providers: Vec::new(),
+            drafts: HashMap::new(),
+            files: HashMap::new(),
+            answers: HashMap::new(),
+            focus: true,
+            pending: HashSet::new(),
+            expanded: HashSet::new(),
+            uncertain: HashMap::new(),
+        }
+    }
+    pub fn submit(&mut self, cmd: Cmd) -> bool {
+        let upload = !self.prefs.host.is_empty()
+            && matches!(&cmd,Cmd::Send{attachments,..} if !attachments.is_empty());
+        if self.online
+            && (if upload {
+                self.client.send_with_upload(cmd)
+            } else {
+                self.client.send(cmd)
+            })
+        {
+            true
+        } else {
+            self.error = "暂时无法提交，请检查后台连接".into();
+            false
+        }
+    }
+    fn list_agents(&mut self, status: Status, cursor: Option<String>) {
+        self.submit(Cmd::List {
+            watch: true,
+            cursor,
+            status: Some(status),
+            cwd: None,
+            limit: Some(100),
+        });
+    }
+
+    pub fn select(&mut self, key: String) {
+        if self.pending.contains("") {
+            return;
+        }
+        self.error.clear();
+        if self.online && !self.prefs.selected.is_empty() {
+            self.submit(Cmd::Unsubscribe {
+                session: self.prefs.selected.clone(),
+            });
+        }
+        if let Some(s) = self.summaries.get(&key) {
+            let folder = s.cwd.clone();
+            self.remember_folder(folder);
+        }
+        if !self.prefs.folder.is_empty() {
+            self.prefs
+                .workspace
+                .last
+                .insert(self.prefs.folder.clone(), key.clone());
+        }
+        self.prefs.selected = key;
+        self.ensure_draft();
+        self.prefs.save();
+        self.focus = true;
+        self.subscribe(false);
+    }
+    fn subscribe(&mut self, reset: bool) {
+        let session = self.prefs.selected.clone();
+        if session.is_empty() || !self.online {
+            return;
+        }
+        let t = self.timelines.entry(session.clone()).or_default();
+        let command = t.subscribe(session, reset);
+        self.submit(command);
+    }
+
+    pub fn history(&mut self) {
+        let session = self.prefs.selected.clone();
+        if let Some(t) = self.timelines.get_mut(&session)
+            && !t.loading
+            && let Some(before) = t.before
+        {
+            t.loading = true;
+            if !self.submit(Cmd::History {
+                session: session.clone(),
+                before,
+                limit: 32,
+            }) {
+                self.timelines.get_mut(&session).unwrap().loading = false;
+            }
+        }
+    }
+
+    pub fn send(&mut self, queue: bool) {
+        let key = self.prefs.selected.clone();
+        let text = self
+            .drafts
+            .get(self.compose_key())
+            .cloned()
+            .unwrap_or_default();
+        let file_key = self.file_key();
+        let attachments = self.files.get(&file_key).cloned().unwrap_or_default();
+        if queue && key.is_empty()
+            || (text.trim().is_empty() && attachments.is_empty())
+            || self.pending.contains(&key)
+        {
+            return;
+        }
+        if !attachments.is_empty() && !self.can_attach() {
+            self.error = "当前智能体不支持附件".into();
+            return;
+        }
+        if text.len() > MAX_TEXT {
+            self.error = "输入超过 64 KiB，请分段发送".into();
+            return;
+        }
+        if key.is_empty() {
+            if self
+                .prefs
+                .workspace
+                .worktrees
+                .contains_key(&self.prefs.folder)
+                && !self.available_trees.contains_key(&self.prefs.folder)
+            {
+                self.error = "工作树尚未就绪，请在侧栏刷新并确认目录".into();
+                return;
+            }
+            if self.prefs.host.is_empty() && !std::path::Path::new(&self.prefs.folder).is_dir() {
+                self.error = "请先选择有效的项目目录".into();
+                return;
+            }
+            let Some(choice) = self.choice().cloned() else {
+                self.error = "请先选择模型".into();
+                return;
+            };
+            if let Err(reason) = crate::bot::check(&choice, self) {
+                self.error = reason.into();
+                return;
+            }
+
+            let configured = match self.draft_model(&choice) {
+                Ok(model) => model,
+                Err(reason) => {
+                    self.error = reason.into();
+                    return;
+                }
+            };
+            let settings = self
+                .options
+                .get(self.compose_key())
+                .filter(|opt| {
+                    configured.is_some_and(|m| m.id == opt.model && m.source == opt.source)
+                })
+                .map(|opt| opt.settings.clone());
+            let configured = configured.filter(|_| choice.id.is_empty());
+            let op_id = id();
+            if self.submit(Cmd::Create {
+                op_id: op_id.clone(),
+                provider: choice.provider,
+                settings,
+                cwd: self.prefs.folder.clone(),
+                bot: (!choice.id.is_empty()).then(|| helmr_protocol::BotRef {
+                    id: choice.id.clone(),
+                    revision: choice.revision,
+                    home: self.home_drafts.get(self.compose_key()) == Some(&choice.id),
+                }),
+                model: configured.map(|m| m.id.clone()),
+                model_source: configured.map(|m| m.source.clone()),
+                instructions: (choice.id.is_empty() && !choice.instructions.is_empty())
+                    .then_some(choice.instructions),
+            }) {
+                self.pending.insert(key.clone());
+                self.uncertain.insert(op_id, (key, text));
+            }
+        } else if let Some(s) = self.summaries.get(&key) {
+            let turn_id = if queue {
+                if !matches!(s.status, Status::Working | Status::Blocked)
+                    || !self
+                        .timelines
+                        .get(&key)
+                        .is_some_and(|t| t.synced && t.can_queue)
+                    || s.active_turn_id.is_none()
+                {
+                    return;
+                }
+                s.active_turn_id.clone()
+            } else {
+                if s.status != Status::Idle {
+                    return;
+                }
+                None
+            };
+            let op_id = id();
+            if self.submit(Cmd::Send {
+                session: key.clone(),
+                turn: if queue {
+                    None
+                } else {
+                    self.options.get(&key).cloned().map(Box::new)
+                },
+                op_id: op_id.clone(),
+                mode: if queue { "queue" } else { "start" }.into(),
+                turn_id,
+                text: text.clone(),
+                attachments,
+            }) {
+                self.pending.insert(key.clone());
+                self.uncertain.insert(op_id, (key, text));
+            }
+        }
+    }
+
+    pub fn cancel_queued(&mut self, item_id: String) {
+        if self.submit(Cmd::CancelQueued {
+            session: self.prefs.selected.clone(),
+            op_id: id(),
+            item_id: item_id.clone(),
+        }) {
+            self.pending.insert(item_id);
+        }
+    }
+
+    pub fn interrupt(&mut self) {
+        let session = self.prefs.selected.clone();
+        if let Some(turn_id) = self
+            .summaries
+            .get(&session)
+            .and_then(|s| s.active_turn_id.clone())
+        {
+            self.submit(Cmd::Interrupt {
+                session,
+                turn_id,
+                op_id: id(),
+            });
+        }
+    }
+    pub fn close(&mut self) {
+        self.submit(Cmd::Close {
+            session: self.prefs.selected.clone(),
+            op_id: id(),
+        });
+    }
+    pub fn resume(&mut self) {
+        self.submit(Cmd::Resume {
+            session: self.prefs.selected.clone(),
+            op_id: id(),
+        });
+    }
+
+    pub fn answer(&mut self, item: &Item, decision: &str) {
+        let session = item.session.clone();
+        let Some(turn_id) = item.turn_id.clone() else {
+            return;
+        };
+        let action_id = item.id.clone();
+        if self.pending.contains(&action_id) {
+            return;
+        }
+        let cmd = if item.kind == Kind::Approval {
+            Cmd::Approve {
+                session,
+                turn_id,
+                action_id: action_id.clone(),
+                op_id: id(),
+                decision: decision.into(),
+            }
+        } else {
+            let mut answers = serde_json::Map::new();
+            for q in item.meta["questions"].as_array().into_iter().flatten() {
+                let Some(k) = q["id"].as_str() else {
+                    return;
+                };
+                let key = format!("{action_id}/{k}");
+                let Some(text) = self.answers.get(&key).filter(|t| !t.trim().is_empty()) else {
+                    return;
+                };
+                answers.insert(k.into(), serde_json::json!({"answers":[text]}));
+            }
+            Cmd::Answer {
+                session,
+                turn_id,
+                action_id: action_id.clone(),
+                op_id: id(),
+                answers: answers.into(),
+            }
+        };
+        if self.submit(cmd) {
+            self.pending.insert(action_id);
+        }
+    }
+
+    fn summary(&mut self, s: Summary) {
+        if self.summaries.get(&s.id).is_none_or(|old| old.seq <= s.seq) {
+            if self.prefs.workspace.ensure(&s.cwd) {
+                self.prefs.save();
+            }
+            if s.status == Status::Closed {
+                self.tab_order.remove(&s.id);
+            } else {
+                self.tab_order.entry(s.id.clone()).or_insert(s.updated_at);
+            }
+            self.summaries.insert(s.id.clone(), s);
+        }
+    }
+
+    pub fn poll(&mut self) {
+        for _ in 0..256 {
+            let Ok(update) = self.client.inbox.try_recv() else {
+                break;
+            };
+            match update {
+                Update::InstallRequired(request) => {
+                    self.install_request = Some(request);
+                    self.installing = false;
+                    self.online = false;
+                    self.connection_error = None;
+                    self.error.clear();
+                }
+                Update::Connected => {
+                    self.install_request = None;
+                    self.installing = false;
+                    self.online = true;
+                    self.connection_error = None;
+                    self.error.clear();
+                    self.watch_workspace();
+                    self.submit(Cmd::Providers {});
+                    self.submit(Cmd::Bots {});
+                    self.summaries.retain(|id, _| *id == self.prefs.selected);
+                    self.listings_pending = 0;
+                    for status in [
+                        Status::Blocked,
+                        Status::Working,
+                        Status::Failed,
+                        Status::Idle,
+                    ] {
+                        self.listings_pending += 1;
+                        self.list_agents(status, None);
+                    }
+                    self.subscribe(false);
+                    for op_id in self.uncertain.keys().cloned().collect::<Vec<_>>() {
+                        self.submit(Cmd::Operation { op_id });
+                    }
+                }
+                Update::Offline(message) => {
+                    self.install_request = None;
+                    self.installing = false;
+                    self.online = false;
+                    self.connection_error = Some(message.clone());
+                    self.catalogs.clear();
+                    if self.saving_bot {
+                        self.saving_bot = false;
+                        self.bot_error = "连接中断，请核对保存结果".into();
+                    }
+                    self.error = message;
+                    self.pending.clear();
+                    for (key, _) in self.uncertain.values() {
+                        self.pending.insert(key.clone());
+                    }
+                    for t in self.timelines.values_mut() {
+                        t.synced = false;
+                        t.loading = false;
+                    }
+                }
+                Update::Reply(cmd, r) => {
+                    let cmd = *cmd;
+                    if matches!(cmd, Cmd::WorkspaceGet { .. } | Cmd::WorkspaceSave { .. }) {
+                        self.workspace_reply(cmd, r);
+                        continue;
+                    }
+                    let v = r.result.unwrap_or_default();
+                    if matches!(
+                        cmd,
+                        Cmd::Bots {}
+                            | Cmd::BotEnable { .. }
+                            | Cmd::BotSave { .. }
+                            | Cmd::BotDelete { .. }
+                    ) {
+                        if !matches!(cmd, Cmd::Bots {}) {
+                            self.saving_bot = false;
+                        }
+                        if let Some(e) = r.error {
+                            self.bot_error = e.message;
+                        } else if let Ok(list) = serde_json::from_value(v["bots"].clone()) {
+                            self.bots = list;
+                            self.bots_enabled = v["enabled"].as_bool().unwrap_or(true);
+                        }
+                        continue;
+                    }
+                    if let Cmd::Models { provider, cwd } = cmd {
+                        if let Some(catalog) = self
+                            .catalogs
+                            .get_mut(&provider)
+                            .and_then(|c| c.get_mut(cwd.as_deref().unwrap_or_default()))
+                        {
+                            catalog.loading = false;
+                            catalog.models =
+                                serde_json::from_value(v["models"].clone()).unwrap_or_default();
+                            catalog.error = r.error.map(|e| e.message).or_else(|| {
+                                catalog
+                                    .models
+                                    .is_empty()
+                                    .then(|| "智能体配置中没有可用模型".into())
+                            });
+                        }
+                        continue;
+                    }
+                    if let Cmd::Git { ticket, .. } = cmd {
+                        let res = if let Some(e) = r.error {
+                            Err(e.message)
+                        } else {
+                            serde_json::from_value(v).map_err(|e| e.to_string())
+                        };
+                        self.git_results.insert(ticket, res);
+                        continue;
+                    }
+                    if let Some(e) = &r.error {
+                        self.error = format!("{} · {}", e.message, e.code);
+                    }
+                    match cmd {
+                        Cmd::Providers {} => {
+                            let mut prior = std::mem::take(&mut self.catalogs);
+                            self.catalogs = v["providers"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|p| {
+                                    p["available"] == true && p["configured_models"] == true
+                                })
+                                .filter_map(|p| {
+                                    let id = p["id"].as_str()?;
+                                    Some((id.to_owned(), prior.remove(id).unwrap_or_default()))
+                                })
+                                .collect();
+                            self.capabilities = v["providers"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|p| p["available"] == true)
+                                .filter_map(|p| {
+                                    Some((
+                                        p["id"].as_str()?.to_owned(),
+                                        serde_json::from_value(p["capabilities"].clone()).ok()?,
+                                    ))
+                                })
+                                .collect();
+                            self.providers = v["providers"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|p| p["available"] == true)
+                                .filter_map(|p| p["id"].as_str().map(str::to_owned))
+                                .collect();
+                        }
+                        Cmd::List {
+                            status: Some(status),
+                            cursor,
+                            ..
+                        } => {
+                            for s in v["sessions"].as_array().into_iter().flatten() {
+                                if let Ok(s) = serde_json::from_value(s.clone()) {
+                                    self.summary(s);
+                                }
+                            }
+                            if let Some(next) = v["cursor"].as_str()
+                                && Some(next) != cursor.as_deref()
+                            {
+                                self.list_agents(status, Some(next.to_owned()));
+                            } else if r.error.is_none()
+                                && v["sessions"].is_array()
+                                && v["cursor"].is_null()
+                            {
+                                self.listings_pending = self.listings_pending.saturating_sub(1);
+                            }
+                        }
+                        Cmd::Create { op_id, .. } => {
+                            self.uncertain.remove(&op_id);
+                            self.pending.remove("");
+                            if r.error
+                                .as_ref()
+                                .is_some_and(|e| e.code == "model_not_configured")
+                                && let Some(agent) =
+                                    self.choice().map(|choice| choice.provider.clone())
+                            {
+                                self.request_models(&agent, &self.prefs.folder.clone());
+                            }
+                            if let Ok(info) = serde_json::from_value::<Session>(v) {
+                                let key = info.summary.id.clone();
+                                self.bind_draft(&key);
+                                self.summary(info.summary);
+                                self.select(key);
+                                self.send(false);
+                            }
+                        }
+                        Cmd::Subscribe { session, .. } => {
+                            if !r.ok {
+                                if self.prefs.selected == session {
+                                    self.prefs.selected.clear();
+                                    self.ensure_draft();
+                                }
+                                continue;
+                            }
+                            let t = self.timelines.entry(session).or_default();
+                            t.subscribed(&v);
+                        }
+                        Cmd::History { session, .. } => {
+                            let t = self.timelines.entry(session).or_default();
+                            t.history(r.ok.then_some(v));
+                        }
+                        Cmd::Operation { op_id } | Cmd::Send { op_id, .. } => {
+                            if let Some((key, text)) = self.uncertain.remove(&op_id) {
+                                self.pending.remove(&key);
+                                if key.is_empty() {
+                                    if let Ok(info) =
+                                        serde_json::from_value::<Session>(v["result"].clone())
+                                    {
+                                        let session = info.summary.id.clone();
+                                        self.bind_draft(&session);
+                                        self.summary(info.summary);
+                                        self.select(session);
+                                        self.error = "会话已恢复，请确认草稿后发送".into();
+                                    }
+                                } else if r.ok && v["status"] != "not_found" {
+                                    self.options.remove(&key);
+                                    self.files.remove(&key);
+                                    if self.drafts.get(&key) == Some(&text) {
+                                        self.drafts.remove(&key);
+                                    }
+                                }
+                            }
+                        }
+                        Cmd::CancelQueued { item_id, .. } => {
+                            self.pending.remove(&item_id);
+                        }
+                        Cmd::Approve { action_id, .. } | Cmd::Answer { action_id, .. } => {
+                            self.pending.remove(&action_id);
+                            if r.ok {
+                                self.answers.retain(|k, _| !k.starts_with(&action_id));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Update::Event(name, d) => match name.as_str() {
+                    "workspace.changed" => self.receive_workspace(d, false),
+                    "bot.changed" => {
+                        self.submit(Cmd::Bots {});
+                    }
+                    "session.changed" => {
+                        if let Ok(s) = serde_json::from_value::<Summary>(d["summary"].clone()) {
+                            let settings = &self.prefs.settings;
+                            if self.listings_pending == 0
+                                && let Some(old) = self.summaries.get(&s.id)
+                                && s.seq > old.seq
+                                && s.status != old.status
+                            {
+                                let reason = match s.status {
+                                    Status::Blocked if settings.notify_blocked => {
+                                        Some("需要审批或回答")
+                                    }
+                                    Status::Failed if settings.notify_failed => Some("运行异常"),
+                                    Status::Idle
+                                        if settings.notify_done
+                                            && s.last_completed_seq != old.last_completed_seq =>
+                                    {
+                                        Some("任务完成")
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(reason) = reason {
+                                    let machine = if self.prefs.host.is_empty() {
+                                        "此电脑"
+                                    } else {
+                                        &self.prefs.host
+                                    };
+                                    self.notices.push(crate::notifications::Notice {
+                                        session: Some(s.id.clone()),
+                                        title: reason,
+                                        body: format!(
+                                            "{} · {}",
+                                            machine,
+                                            self.prefs.workspace.agent_label(&s.cwd)
+                                        ),
+                                    });
+                                }
+                            }
+                            self.summary(s);
+                        }
+                    }
+                    "session.snapshot" => {
+                        if let Ok(snap) = serde_json::from_value::<Snapshot>(d) {
+                            let (key, summary, timeline) = Timeline::snapshot(snap);
+                            self.summary(summary);
+                            self.timelines.insert(key, timeline);
+                        }
+                    }
+                    _ => {
+                        let Some(key) = d["session"].as_str() else {
+                            continue;
+                        };
+                        if let Some(t) = self.timelines.get_mut(key)
+                            && t.apply(&name, &d).is_none()
+                            && key == self.prefs.selected
+                        {
+                            self.subscribe(true);
+                        }
+                    }
+                },
+            }
+        }
+        self.flush_workspace();
+    }
+}
