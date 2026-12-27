@@ -38,3 +38,15 @@ open target/release/Helmr.app
 ```
 
 首次打开应用时，Helmr 会自动连接本机后台服务。若服务尚未运行，应用会自动启动它。
+
+## 产品落地页
+
+[apps/landing](./apps/landing) 是独立的静态站点，无需构建。直接打开 `apps/landing/index.html`，或在仓库根目录启动本地预览。
+
+```sh
+python3 -m http.server 4174 --bind 127.0.0.1 --directory apps/landing
+```
+
+访问 [本地预览](http://127.0.0.1:4174/)。部署时将 `apps/landing` 作为站点根目录，保留目录内的相对路径。
+
+首屏云景来自同组织的 [Pix 落地页](https://github.com/num-scope/pix/tree/main/apps/landing)，产品截图由 Helmr 使用示例数据渲染。

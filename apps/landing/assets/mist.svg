@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" width="800" height="300">
+  <filter id="mist" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".005 .009" numOctaves="5" seed="8"/>
+    <feColorMatrix values="0 0 0 0 .72
+                           0 0 0 0 .78
+                           0 0 0 0 .96
+                           .7 0 0 0 -.20"/>
+  </filter>
+  <rect width="100%" height="100%" filter="url(#mist)"/>
+</svg>
