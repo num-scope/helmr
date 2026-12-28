@@ -84,6 +84,8 @@ impl Project {
         }
         let mut launch = Command::new(if cfg!(target_os = "macos") {
             "/usr/bin/open"
+        } else if cfg!(windows) {
+            "explorer.exe"
         } else {
             "xdg-open"
         });
@@ -94,7 +96,11 @@ impl Project {
             }
             launch.args(["-b", WINC_ID]);
         }
-        if !launch.arg(path).status().is_ok_and(|s| s.success()) {
+        if !launch
+            .arg(path)
+            .status()
+            .is_ok_and(|s| cfg!(windows) || s.success())
+        {
             ui.toast("打开失败，请检查应用是否已安装");
         }
     }

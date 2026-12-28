@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod actions;
 mod agent;
 mod bot;
@@ -159,7 +161,7 @@ fn folder(path: &str) -> &str {
 }
 
 fn compact_path(path: &str) -> String {
-    if let Ok(home) = std::env::var("HOME")
+    if let Some(home) = std::env::home_dir()
         && let Ok(suffix) = std::path::Path::new(path).strip_prefix(home)
     {
         return format!("~/{}", suffix.display());

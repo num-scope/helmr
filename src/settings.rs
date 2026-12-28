@@ -449,7 +449,14 @@ fn general(ui: &mut Ui, m: &mut Model) {
                     .small()
                     .children(|g| {
                         g.item(false, "Enter");
-                        g.item(true, "⌘ Enter");
+                        g.item(
+                            true,
+                            if cfg!(target_os = "macos") {
+                                "⌘ Enter"
+                            } else {
+                                "Ctrl Enter"
+                            },
+                        );
                     });
             });
         });

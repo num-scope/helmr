@@ -2,10 +2,7 @@ mod registry;
 use crate::client::{Client, Update};
 use helmr_protocol::{Command as Cmd, Item, Kind, MAX_TEXT, Session, Snapshot, Status, Summary};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-};
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 fn id() -> String {
@@ -83,7 +80,7 @@ impl Prefs {
             let cwd = std::env::current_dir()
                 .ok()
                 .filter(|p| p.parent().is_some())
-                .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                .or_else(std::env::home_dir)
                 .unwrap_or_default();
             prefs.folder = cwd.to_string_lossy().into_owned();
         }
@@ -92,13 +89,12 @@ impl Prefs {
     }
     pub fn save(&self) {
         self.changed.set(true);
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        use std::io::Write;
         if let Some(home) = helmr_protocol::home() {
             let tmp = home.join(format!(".desktop-{}", id()));
-            if let Ok(mut file) = std::fs::OpenOptions::new()
+            if let Ok(mut file) = helmr_protocol::private_file()
                 .write(true)
                 .create_new(true)
-                .mode(0o600)
                 .open(&tmp)
                 && file.write_all(&serde_json::to_vec(self).unwrap()).is_ok()
             {

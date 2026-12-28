@@ -6,7 +6,6 @@ use crate::{
 };
 use cpui::{Bitmap, Ui};
 use helmr_protocol::{MAX_ATTACHMENTS, image_path};
-use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::{HashMap, HashSet},
     io::{Read, Write},
@@ -40,10 +39,9 @@ fn clipboard_file(image: cpui::ClipboardImage) -> Option<PathBuf> {
     let folder = helmr_protocol::home()?.join("attachments");
     std::fs::create_dir_all(&folder).ok()?;
     let path = folder.join(format!("粘贴图片-{}.png", uuid::Uuid::new_v4()));
-    let mut file = std::fs::OpenOptions::new()
+    let mut file = helmr_protocol::private_file()
         .create_new(true)
         .write(true)
-        .mode(0o600)
         .open(&path)
         .ok()?;
     file.write_all(image.png()).ok()?;
@@ -264,6 +262,8 @@ impl Media {
         if http(target) {
             let command = if cfg!(target_os = "macos") {
                 "open"
+            } else if cfg!(windows) {
+                "explorer.exe"
             } else {
                 "xdg-open"
             };
@@ -284,7 +284,11 @@ impl Media {
                     .arg("-R")
                     .arg(&path)
                     .spawn();
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(windows)]
+                let status = std::process::Command::new("explorer.exe")
+                    .arg(path.parent().unwrap_or(&path))
+                    .spawn();
+                #[cfg(target_os = "linux")]
                 let status = std::process::Command::new("xdg-open")
                     .arg(path.parent().unwrap_or(&path))
                     .spawn();
@@ -317,7 +321,21 @@ impl Media {
                 path = base;
             }
         }
-        if path.contains(':') || path.is_empty() {
+        if cfg!(windows)
+            && !self.remote
+            && target.starts_with("file:///")
+            && path.as_bytes().get(2) == Some(&b':')
+        {
+            path = &path[1..];
+        }
+        let drive = cfg!(windows)
+            && !self.remote
+            && path.as_bytes().get(1) == Some(&b':')
+            && Path::new(path).is_absolute();
+        if path.is_empty()
+            || path.starts_with(r"\\")
+            || path[if drive { 2 } else { 0 }..].contains(':')
+        {
             return None;
         }
         Some(self.cwd.join(path).components().collect())

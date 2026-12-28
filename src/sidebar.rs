@@ -631,7 +631,9 @@ impl Navigation {
             return;
         }
         let dir = if m.prefs.folder.is_empty() {
-            std::env::var("HOME").unwrap_or_default()
+            std::env::home_dir()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
         } else {
             m.prefs.folder.clone()
         };
