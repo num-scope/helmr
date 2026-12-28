@@ -19,6 +19,11 @@ jobs:
       core: ${{ steps.resolve.outputs.sha }}
       publish: ${{ steps.resolve.outputs.publish }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: Cargo.lock
+          sparse-checkout-cone-mode: false
       - name: Resolve one core commit for all targets
         id: resolve
         shell: bash
@@ -29,13 +34,17 @@ jobs:
         run: |
           set -euo pipefail
           repo=num-scope/helmr-core
+          pin=$(python3 -c 'import tomllib; print("v"+next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"] == "helmr-client"))')
+          [[ "$pin" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
-            ref="$GITHUB_REF_NAME"
-            [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            gh api "repos/$repo/git/ref/tags/$ref" --silent
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            gh api "repos/$repo/git/ref/tags/$pin" --silent
+            ref="$pin"
             echo "publish=true" >> "$GITHUB_OUTPUT"
           elif [[ -n "$REQUEST" ]]; then
             ref="$REQUEST"
+          elif [[ "$BRANCH" == main ]] && git ls-remote --exit-code --tags "https://github.com/$repo.git" "refs/tags/$pin" >/dev/null; then
+            ref="$pin"
           elif git ls-remote --exit-code --heads "https://github.com/$repo.git" "refs/heads/$BRANCH" >/dev/null; then
             ref="$BRANCH"
           else
@@ -87,6 +96,11 @@ jobs:
         working-directory: helmr-core
         timeout-minutes: 2
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/smoke.py
+
+      - name: Test signing and applying a Core release
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: python3 helmr-core/scripts/update-smoke.py helmr/scripts/sign-core.mjs
 
   resources:
     if: github.event_name == 'workflow_dispatch' || needs.source.outputs.publish == 'true'

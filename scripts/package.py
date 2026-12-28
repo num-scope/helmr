@@ -37,8 +37,8 @@ def main():
     if not channel.startswith({"darwin": "osx", "linux": "linux", "win32": "win"}[sys.platform]):
         sys.exit("Use a native runner for each OS")
     release = version(ROOT, "helmr")
-    if release != version(CORE, "helmr-daemon") or release != version(CORE, "helmr-cli"):
-        sys.exit("Desktop, daemon and CLI versions must match")
+    if version(CORE, "helmr-daemon") != version(CORE, "helmr-cli"):
+        sys.exit("Core and its CLI must match")
     if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ["GITHUB_REF_NAME"] != f"v{release}":
         sys.exit("Release tag must match the Cargo version")
     for root in (CORE, ROOT):

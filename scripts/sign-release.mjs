@@ -1,17 +1,11 @@
-import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { signedFeed } from './release-key.mjs'
 
 const tag = process.env.GITHUB_REF_NAME
 if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('Expected vMAJOR.MINOR.PATCH')
-const key = createPrivateKey(process.env.HELMR_UPDATE_SIGNING_KEY)
-const pub = createPublicKey(key)
-if (key.asymmetricKeyType !== 'ed25519' ||
-    pub.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64') !== process.env.HELMR_UPDATE_PUBLIC_KEY) {
-  throw new Error('Signing key does not match the public key embedded in the desktop')
-}
-
 const output = 'target/publish'
 const checksums = []
 await mkdir(output, { recursive: true })
@@ -44,9 +38,6 @@ for (const channel of ['win-x64', 'linux-x64', 'osx-arm64', 'osx-x64']) {
     await copyFile(join(dir, file), join(output, file))
     checksums.push(await digest(join(output, file)) + '  ' + file)
   }
-  const payload = Buffer.from('helmr-v1\n' + channel + '\n' + feed)
-  const signature = sign(null, payload, key)
-  if (!verify(null, payload, pub, signature)) throw new Error('Invalid release signature')
-  await writeFile(join(output, channel + '.json'), JSON.stringify({ feed, signature: signature.toString('base64') }))
+  await writeFile(join(output, channel + '.json'), signedFeed('helmr-v1', channel, feed))
 }
 await writeFile(join(output, 'SHA256SUMS'), checksums.join('\n') + '\n')

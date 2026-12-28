@@ -1,0 +1,80 @@
+name: Core updates
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # A scheduled run uses main. Only a release tag may access the signing environment.
+  discover:
+    if: github.repository == 'num-scope/helmr' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the signer from the latest desktop release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HELMR_UPDATE_URL: ${{ vars.HELMR_UPDATE_URL || 'https://helmr.wu-clan.cc/updates' }}
+        run: |
+          set -euo pipefail
+          desktop=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')
+          core=$(gh api repos/num-scope/helmr-core/releases --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')
+          if [[ -z "$desktop" || -z "$core" ]]; then
+            echo "Waiting for the first desktop and Core releases"
+            exit 0
+          fi
+          [[ "$desktop" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$core" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          status=$(curl -sS --retry 3 -o current.json -w '%{http_code}' "$HELMR_UPDATE_URL/core/latest/core-linux-x86_64.json")
+          if [[ "$status" == 200 ]]; then
+            current=$(jq -er '.feed | fromjson | .version' current.json)
+            if [[ "v$current" == "$core" ]]; then exit 0; fi
+          elif [[ "$status" != 404 ]]; then
+            exit 1
+          fi
+          gh workflow run core-updates.yml --repo "$GITHUB_REPOSITORY" --ref "$desktop"
+
+  sign:
+    if: github.repository == 'num-scope/helmr' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    concurrency: helmr-core-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the latest stable Core release
+        id: core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          export CORE_TAG
+          CORE_TAG=$(gh api repos/num-scope/helmr-core/releases/latest --jq .tag_name)
+          bash scripts/verify-core.sh
+          echo "tag=$CORE_TAG" >> "$GITHUB_OUTPUT"
+      - name: Sign the verified Core feeds
+        env:
+          CORE_TAG: ${{ steps.core.outputs.tag }}
+          HELMR_UPDATE_PUBLIC_KEY: ${{ vars.HELMR_UPDATE_PUBLIC_KEY }}
+          HELMR_UPDATE_SIGNING_KEY: ${{ secrets.HELMR_UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-core.mjs
+      - name: Publish the signed Core feeds
+        env:
+          CORE_TAG: ${{ steps.core.outputs.tag }}
+          HELMR_UPDATE_URL: ${{ vars.HELMR_UPDATE_URL || 'https://helmr.wu-clan.cc/updates' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: bash scripts/publish-core.sh
