@@ -8,6 +8,31 @@ icon: Terminal
 
 `helmr-core` 用于启动、停止和检查本机后台。`helmrctl` 通过后台查询智能体、管理会话，也可以操作 SSH 主机。两者不会自动加入 `PATH`。
 
+### Windows
+
+默认安装时，在 PowerShell 中运行以下命令。使用便携版时，将 `$bin` 改为解压后的 `current` 目录。
+
+```powershell
+$bin = Join-Path $env:LOCALAPPDATA "Helmr\current"
+& "$bin\helmr-core.exe" status
+& "$bin\helmrctl.exe" sessions
+```
+
+后面的示例使用 Shell 语法。在 PowerShell 中，按上面的写法调用程序，参数保持不变。
+
+### Linux
+
+在 AppImage 所在目录中解压到临时目录，使用其中的 CLI。应用更新后，请用新文件重新解压。
+
+```sh
+app="$PWD/Helmr-linux-x64.AppImage"
+dir="$(mktemp -d)"
+(cd "$dir" && "$app" --appimage-extract >/dev/null)
+bin="$dir/squashfs-root/usr/bin"
+```
+
+### macOS
+
 如果你把 Helmr 装在「应用程序」目录，请在终端设置下面的路径。应用放在其他位置时，替换成实际的 `Helmr.app` 路径。
 
 ```sh
@@ -19,6 +44,8 @@ bin="/Applications/Helmr.app/Contents/MacOS"
 ```sh
 bin="$PWD/target/release/Helmr.app/Contents/MacOS"
 ```
+
+### 从源码构建
 
 开发时也可以在 `helmr` 仓库根目录单独构建两个 CLI，直接使用 `helmr-core` 的编译产物。
 
@@ -61,7 +88,7 @@ bin="$(cd ../helmr-core/target/release && pwd)"
 "$bin/helmrctl" providers
 ```
 
-确认 `pid` 已变化，且 `providers` 的输出包含 `"completions":true`，再打开 Helmr。即使两个构建显示相同版本号，进程实际提供的能力也可能不同。
+确认 `pid` 已变化，且 `providers` 的输出包含 `"completions":true`，再打开 Helmr。使用 `/resume` 需要 `"native_history":true`，Codex 上下文压缩需要 `"codex_commands":true`。即使两个构建显示相同版本号，进程实际提供的能力也可能不同。
 
 ## 发送任务并跟进结果
 
