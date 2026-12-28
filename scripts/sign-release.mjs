@@ -4,7 +4,7 @@ import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { signedFeed } from './release-key.mjs'
 
-const tag = process.env.RELEASE_TAG
+const tag = process.env.GITHUB_REF_NAME
 if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('Expected vMAJOR.MINOR.PATCH')
 const output = 'target/publish'
 const checksums = []

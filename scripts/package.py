@@ -39,7 +39,7 @@ def main():
     release = version(ROOT, "helmr")
     if version(CORE, "helmr-daemon") != version(CORE, "helmr-cli"):
         sys.exit("Core and its CLI must match")
-    if os.environ.get("RELEASE_TAG") and os.environ["RELEASE_TAG"] != f"v{release}":
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ["GITHUB_REF_NAME"] != f"v{release}":
         sys.exit("Release tag must match the Cargo version")
     for root in (CORE, ROOT):
         subprocess.run(["cargo", "build", "--release", "--locked", "--target", target], cwd=root, check=True)

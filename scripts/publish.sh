@@ -3,7 +3,7 @@
 set -euo pipefail
 source "$(dirname "$0")/verify-upload.sh"
 cd target/publish
-tag=${RELEASE_TAG:?}
+tag=${GITHUB_REF_NAME:?}
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 sha256sum -c SHA256SUMS
 latest=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')

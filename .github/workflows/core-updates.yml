@@ -30,12 +30,6 @@ jobs:
             exit 0
           fi
           [[ "$desktop" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$core" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          # A packaging fix can supersede the workflow without moving the product tag.
-          tools=$(git ls-remote --refs --tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$desktop-ci.*" |
-            cut -d/ -f3 | sort -V | tail -1)
-          if [[ "$tools" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-ci\.[0-9]+$ ]]; then
-            desktop="$tools"
-          fi
           status=$(curl -sS --retry 3 -o current.json -w '%{http_code}' "$HELMR_UPDATE_URL/core/latest/core-linux-x86_64.json")
           if [[ "$status" == 200 ]]; then
             current=$(jq -er '.feed | fromjson | .version' current.json)
@@ -68,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-ci\.[0-9]+)?$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           export CORE_TAG
           CORE_TAG=$(gh api repos/num-scope/helmr-core/releases/latest --jq .tag_name)
           bash scripts/verify-core.sh
