@@ -9,16 +9,18 @@ enum Section {
     Appearance,
     Keys,
     Alerts,
+    Updates,
     Machines,
     Bots,
 }
 
 impl Section {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::General,
         Self::Appearance,
         Self::Keys,
         Self::Alerts,
+        Self::Updates,
         Self::Bots,
         Self::Machines,
     ];
@@ -29,6 +31,7 @@ impl Section {
             Self::Appearance => "外观",
             Self::Keys => "快捷键",
             Self::Alerts => "通知",
+            Self::Updates => "更新",
             Self::Machines => "主机",
             Self::Bots => crate::workspace::View::Bots.name(),
         }
@@ -39,7 +42,10 @@ impl Section {
             return true;
         }
         let terms = match self {
-            Self::General => "对话 发送消息 换行 enter 更新 版本 检查升级",
+            Self::General => "对话 发送消息 换行 enter",
+            Self::Updates => {
+                "版本 桌面端 后台 helmr core 更新方式 自动更新 仅通知 检查更新 立即检查 升级 更新日志"
+            }
             Self::Appearance => {
                 "主题 配色 强调色 文字字号 跟随系统 浅色 深色 界面缩放 放大 缩小 显示项目颜色"
             }
@@ -84,7 +90,7 @@ fn settings_theme(mut t: Theme) -> Theme {
     t
 }
 
-fn block(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+pub(crate) fn block(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     let t = ui.theme();
     ui.column()
         .w_fill()
@@ -125,7 +131,7 @@ fn switch(ui: &mut Ui, on: &mut bool, label: &str) {
     });
 }
 
-fn heading(ui: &mut Ui, title: &str) {
+pub(crate) fn heading(ui: &mut Ui, title: &str) {
     ui.row().w_fill().pt(space::XL).children(|ui| {
         ui.text(title).font_semibold().type_style(d::CONTROL);
     });
@@ -293,6 +299,7 @@ impl Panel {
                                         Section::Appearance => I::Sun,
                                         Section::Keys => I::Keyboard,
                                         Section::Alerts => I::Bell,
+                                        Section::Updates => I::Refresh,
                                         Section::Bots => I::MessageSquare,
                                         Section::Machines => I::Server,
                                     };
@@ -374,6 +381,7 @@ impl Panel {
                                 Section::Keys | Section::Machines => None,
                                 Section::Appearance => Some("主题与配色"),
                                 Section::Alerts => Some("系统通知"),
+                                Section::Updates => Some("更新方式"),
                                 Section::Bots => Some(if m.prefs.host.is_empty() {
                                     "此电脑"
                                 } else {
@@ -384,10 +392,15 @@ impl Panel {
                                 ui.text(title).font_semibold().type_style(d::CONTROL);
                             }
                             match self.section {
-                                Section::General => {
-                                    general(ui, m);
-                                    ui.separator();
-                                    self.updates.show(ui);
+                                Section::General => general(ui, m),
+                                Section::Updates => {
+                                    let local = if m.prefs.host.is_empty() {
+                                        Some(&*m)
+                                    } else {
+                                        peers.get("")
+                                    };
+                                    let version = local.and_then(|m| m.client.server_version());
+                                    self.updates.show(ui, version.as_deref());
                                 }
                                 Section::Appearance => appearance(ui, m),
                                 Section::Keys => self.shortcuts(ui, m),

@@ -1,0 +1,144 @@
+use super::{Mode, PERIOD, Ui};
+use helmr_client::updates::{BUNDLED_VERSION, CoreStatus};
+use std::{
+    process::Command,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Action {
+    Status,
+    Check,
+    Install,
+}
+
+fn run(action: Action) -> Result<CoreStatus, String> {
+    let mut cmd = Command::new(helmr_client::core_path().ok_or("找不到本机后台")?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.arg("update");
+    match action {
+        Action::Status => {
+            cmd.arg("--status");
+        }
+        Action::Check => {
+            cmd.arg("--check");
+        }
+        Action::Install => {}
+    }
+    let output = cmd.output().map_err(|_| "无法启动 Core 更新程序")?;
+    if !output.status.success() {
+        let msg = String::from_utf8_lossy(&output.stderr);
+        return Err(msg
+            .trim()
+            .trim_start_matches("Error: ")
+            .chars()
+            .take(160)
+            .collect());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| "无法读取 Core 版本".to_owned())
+}
+
+#[derive(Default)]
+pub(super) struct Core {
+    pub mode: Mode,
+    pub status: Option<CoreStatus>,
+    pub error: Option<String>,
+    worker: Option<(Action, mpsc::Receiver<Result<CoreStatus, String>>)>,
+    next: Option<Instant>,
+    refreshed: Option<Instant>,
+}
+
+impl Core {
+    pub fn enabled(&self) -> bool {
+        super::PUBLIC_KEY.is_some()
+            && std::env::var_os("HELMR_CORE").is_none()
+            && self.status.as_ref().is_none_or(|s| s.enabled)
+    }
+
+    pub fn action(&self) -> Option<Action> {
+        self.worker.as_ref().map(|(action, _)| *action)
+    }
+
+    pub fn version<'a>(&'a self, running: Option<&'a str>) -> &'a str {
+        running
+            .or_else(|| {
+                self.status
+                    .as_ref()
+                    .map(|s| s.running.as_deref().unwrap_or(&s.installed))
+            })
+            .unwrap_or(BUNDLED_VERSION)
+    }
+
+    pub fn available(&self) -> Option<&str> {
+        self.status.as_ref()?.available.as_deref()
+    }
+
+    pub fn start(&mut self, ui: &Ui, action: Action) {
+        if self.worker.is_some() || !self.enabled() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.worker = Some((action, rx));
+        if action != Action::Status {
+            self.error = None;
+        }
+        let wake = ui.waker();
+        std::thread::spawn(move || {
+            let _ = tx.send(run(action));
+            wake.wake();
+        });
+    }
+
+    pub fn tick(&mut self, ui: &mut Ui) {
+        if !self.enabled() {
+            return;
+        }
+        let now = Instant::now();
+        if let Some((action, worker)) = &self.worker {
+            let result = match worker.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => Err("Core 更新进程中断".into()),
+                Ok(result) => result,
+            };
+            let action = *action;
+            self.worker = None;
+            self.refreshed = Some(now);
+            match result {
+                Ok(status) => {
+                    if let Some(v) = &status.available
+                        && self.mode != Mode::Off
+                        && self.available() != Some(v)
+                    {
+                        ui.toast(format!("Core {v} 可用，可在「设置 → 更新」中安装"));
+                    }
+                    if action != Action::Status || self.status.is_none() {
+                        self.error = None;
+                    }
+                    self.status = Some(status);
+                }
+                Err(err) => self.error = Some(err),
+            }
+        }
+        // Read the holder's cached offer only. It owns automatic Core network checks.
+        let next = self.next.get_or_insert(now + Duration::from_secs(45));
+        if now >= *next {
+            *next = now + PERIOD;
+            self.start(ui, Action::Status);
+        }
+        ui.request_repaint_after(self.next.unwrap().saturating_duration_since(now));
+    }
+
+    pub fn refresh(&mut self, ui: &Ui) {
+        if self
+            .refreshed
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            self.start(ui, Action::Status);
+        }
+    }
+}

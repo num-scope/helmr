@@ -2,10 +2,11 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cpui::Ui;
 use ed25519_dalek::{Signature, VerifyingKey};
+use helmr_client::updates::{Component, Mode};
 use std::{
     path::Path,
     sync::mpsc,
-    time::{Duration, Instant},
+    time::{Duration, SystemTime},
 };
 use velopack::{
     Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed,
@@ -13,9 +14,12 @@ use velopack::{
     sources::{HttpSource, UpdateSource},
 };
 
+mod core;
+mod view;
+
 const ENDPOINT: Option<&str> = option_env!("HELMR_UPDATE_URL");
 const PUBLIC_KEY: Option<&str> = option_env!("HELMR_UPDATE_PUBLIC_KEY");
-const PERIOD: Duration = Duration::from_secs(6 * 3600);
+const PERIOD: Duration = Duration::from_secs(24 * 3600);
 
 struct SignedSource {
     base: String,
@@ -92,9 +96,13 @@ impl UpdateSource for SignedSource {
     }
 }
 
-type Package = (UpdateManager, Box<UpdateInfo>);
+struct Package {
+    manager: UpdateManager,
+    info: Box<UpdateInfo>,
+    downloaded: bool,
+}
 
-fn download() -> Result<Option<Package>, &'static str> {
+fn check(download: bool) -> Result<Option<Package>, &'static str> {
     let key = PUBLIC_KEY
         .and_then(|v| STANDARD.decode(v).ok())
         .and_then(|b| VerifyingKey::from_bytes(b.as_slice().try_into().ok()?).ok())
@@ -114,17 +122,23 @@ fn download() -> Result<Option<Package>, &'static str> {
     })?;
     match status {
         UpdateCheck::UpdateAvailable(info) => {
-            manager
-                .download_updates(&info, None)
-                .map_err(|_| "下载或校验失败，请重试")?;
-            Ok(Some((manager, info)))
+            if download {
+                manager
+                    .download_updates(&info, None)
+                    .map_err(|_| "下载或校验失败，请重试")?;
+            }
+            Ok(Some(Package {
+                manager,
+                info,
+                downloaded: download,
+            }))
         }
         UpdateCheck::NoUpdateAvailable => Ok(None),
         UpdateCheck::RemoteIsEmpty => Err("尚未发布适用于当前系统的版本"),
     }
 }
 
-fn install((manager, info): &Package) -> Result<(), &'static str> {
+fn install(Package { manager, info, .. }: &Package) -> Result<(), &'static str> {
     use sha2::{Digest, Sha256};
     use velopack::locator::{LocationContext, auto_locate_app_manifest};
 
@@ -158,60 +172,110 @@ fn install((manager, info): &Package) -> Result<(), &'static str> {
         .map_err(|_| "更新程序启动失败，请重试")
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Check,
+    Download,
+    Install,
+}
+
+struct Worker {
+    action: Action,
+    result: mpsc::Receiver<Result<Option<Package>, &'static str>>,
+}
+
 #[derive(Default)]
 pub struct Updates {
-    next: Option<Instant>,
-    worker: Option<mpsc::Receiver<Result<Option<Package>, &'static str>>>,
+    mode: Mode,
+    core: core::Core,
+    initialized: bool,
+    next: Option<SystemTime>,
+    checked: Option<SystemTime>,
+    worker: Option<Worker>,
     package: Option<Package>,
-    status: Option<&'static str>,
+    error: Option<&'static str>,
     pub unsaved: bool,
 }
 
 impl Updates {
     pub fn tick(&mut self, ui: &mut Ui) {
-        if ENDPOINT.is_none() || PUBLIC_KEY.is_none() {
+        if PUBLIC_KEY.is_none() {
             return;
         }
-        if let Some(rx) = &self.worker {
-            let result = match rx.try_recv() {
+        if !self.initialized {
+            if let Some(home) = helmr_protocol::home() {
+                self.mode = Component::Desktop.mode(&home);
+                self.core.mode = Component::Core.mode(&home);
+            }
+            self.initialized = true;
+        }
+        self.core.tick(ui);
+        if ENDPOINT.is_none() {
+            return;
+        }
+        let now = SystemTime::now();
+        if let Some(worker) = &self.worker {
+            let result = match worker.result.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(_) => Err("更新进程中断"),
                 Ok(r) => r,
             };
+            let action = worker.action;
             self.worker = None;
             match result {
-                Ok(Some(package)) => {
-                    ui.toast(format!(
-                        "Helmr {} 已下载，可在设置中重启更新",
-                        package.1.TargetFullRelease.Version
-                    ));
-                    self.package = Some(package);
-                    self.status = None;
+                Ok(package) if action != Action::Install => {
+                    self.checked = Some(now);
+                    if let Some(new) = &package {
+                        let version = &new.info.TargetFullRelease.Version;
+                        let previous = self
+                            .package
+                            .as_ref()
+                            .filter(|p| p.info.TargetFullRelease.Version == *version);
+                        if previous.is_none_or(|p| !p.downloaded && new.downloaded) {
+                            let state = if new.downloaded {
+                                "已下载，可在「设置 → 更新」中重启安装"
+                            } else {
+                                "可用，可在「设置 → 更新」中下载"
+                            };
+                            ui.toast(format!("Helmr {version} {state}"));
+                        }
+                        if new.downloaded || previous.is_none_or(|p| !p.downloaded) {
+                            self.package = package;
+                        }
+                    } else {
+                        self.package = None;
+                    }
                 }
-                Ok(None) => self.status = Some("已是最新版本"),
-                Err(message) => self.status = Some(message),
+                Ok(_) => {}
+                Err(message) => self.error = Some(message),
             }
         }
-        if self.package.is_some() {
+        if self.mode == Mode::Off {
             return;
         }
-        let now = Instant::now();
+        // Shared by all windows. Opening Settings must never start a second check.
         if self.next.is_none_or(|next| next <= now) {
-            self.next = Some(now + PERIOD);
-            self.start(ui, false);
+            self.start(ui, Action::Check);
         }
-        ui.request_repaint_after(self.next.unwrap().saturating_duration_since(now));
+        if let Some(next) = self.next {
+            ui.request_repaint_after(next.duration_since(now).unwrap_or_default());
+        }
     }
 
-    fn start(&mut self, ui: &mut Ui, apply: bool) {
-        let package = apply.then(|| self.package.take().unwrap());
-        let (tx, rx) = mpsc::channel();
-        self.worker = Some(rx);
-        self.status = Some(if apply {
-            "正在准备重启…"
+    fn start(&mut self, ui: &Ui, action: Action) {
+        if self.worker.is_some() {
+            return;
+        }
+        self.next = Some(SystemTime::now() + PERIOD);
+        let download = action == Action::Download || self.mode == Mode::Auto;
+        let package = if action == Action::Install {
+            self.package.take()
         } else {
-            "正在检查并下载更新…"
-        });
+            None
+        };
+        let (tx, result) = mpsc::channel();
+        self.worker = Some(Worker { action, result });
+        self.error = None;
         let wake = ui.waker();
         std::thread::spawn(move || {
             let result = if let Some(package) = package {
@@ -220,47 +284,10 @@ impl Updates {
                 helmr_client::pause_for_update(false);
                 result.map(|()| None)
             } else {
-                download()
+                check(download)
             };
             let _ = tx.send(result);
             wake.wake();
-        });
-    }
-
-    pub fn show(&mut self, ui: &mut Ui) {
-        use crate::design::{self as d, Typography, space};
-        ui.column().w_fill().gap(space::SM).children(|ui| {
-            ui.row().w_fill().items_center().children(|ui| {
-                ui.text(concat!("Helmr ", env!("CARGO_PKG_VERSION")))
-                    .font_semibold()
-                    .type_style(d::CONTROL);
-                ui.spacer();
-                if let Some((_, update)) = &self.package {
-                    let label = format!("重启更新至 {}", update.TargetFullRelease.Version);
-                    if ui.button(label).primary().disabled(self.unsaved).clicked() {
-                        self.start(ui, true);
-                    }
-                } else if ENDPOINT.is_some()
-                    && PUBLIC_KEY.is_some()
-                    && ui
-                        .button("检查更新")
-                        .outline()
-                        .disabled(self.worker.is_some())
-                        .clicked()
-                {
-                    self.start(ui, false);
-                }
-            });
-            let message = if ENDPOINT.is_none() || PUBLIC_KEY.is_none() {
-                "源码构建版本未启用自动更新"
-            } else if self.package.is_some() && self.unsaved {
-                "重启会清除草稿，请先处理未发送的消息和附件"
-            } else if self.package.is_some() {
-                "更新已就绪。重启后可从原项目恢复空闲对话"
-            } else {
-                self.status.unwrap_or("启动时自动检查更新")
-            };
-            ui.text(message).type_style(d::LABEL).muted().w_fill();
         });
     }
 }

@@ -1341,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "helmr"
-version = "0.0.45"
+version = "0.0.46"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -1360,6 +1360,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "syntect",
+ "time",
  "ureq",
  "uuid",
  "velopack",
@@ -1370,18 +1371,19 @@ dependencies = [
 
 [[package]]
 name = "helmr-client"
-version = "0.0.45"
+version = "0.0.46"
 dependencies = [
  "base64 0.23.1",
  "helmr-protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
 [[package]]
 name = "helmr-protocol"
-version = "0.0.45"
+version = "0.0.46"
 dependencies = [
  "libc",
  "serde",
@@ -1875,6 +1877,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "num_threads"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c7398b9c8b70908f6371f47ed36737907c87c52af34c268fed0bf0ceb92ead9"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -3087,7 +3098,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",
