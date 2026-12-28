@@ -59,10 +59,13 @@ fn label(value: &str) -> &str {
         "xhigh" => "超高",
         "max" => "最高",
         "ultra" => "极致",
+        "persistent" => "Persistent",
         "fast" => "快速",
         "standard" => "标准",
-        "read-only" => "只读",
-        "workspace-write" => "工作区写入",
+        "native" => "跟随配置",
+        "read-only" => "监督",
+        "workspace-write" => "自动接受修改",
+        "auto-review" => "自动",
         "danger-full-access" => "完全访问",
         "on-request" => "按需审批",
         "always-approve" => "始终批准",
@@ -92,19 +95,28 @@ fn picker(ui: &mut Ui, title: &str, values: &[String], current: Option<&str>) ->
     answer
 }
 
+fn permission_info(mode: &str) -> (I, &'static str) {
+    match mode {
+        "read-only" => (I::Eye, "默认只读，写入时需你批准"),
+        "workspace-write" => (I::Edit, "可修改工作区，额外权限由你审批"),
+        "auto-review" => (I::ShieldCheck, "可修改工作区，由 Codex 审核额外权限"),
+        "danger-full-access" => (I::Unlock, "文件和网络访问不受限，命令免审批"),
+        "on-request" => (I::UserCheck, "工具请求权限时，由你确认"),
+        "auto" => (I::ShieldCheck, "由 Grok 评估风险，必要时询问你"),
+        "always-approve" => (I::Infinity, "批准所有工具调用，不再询问"),
+        "native" => (I::Shield, "沿用智能体配置，可能包含完全访问"),
+        _ => (I::Shield, "使用执行主机上的智能体权限配置"),
+    }
+}
+
 fn permission_picker(ui: &mut Ui, modes: &[String], current: &str) -> Option<String> {
     let mut selected = None;
     ui.column().w_fill().gap(space::XXS).children(|ui| {
         for mode in modes {
-            let (icon, description) = match mode.as_str() {
-                "read-only" => (I::Eye, "可查看文件，不能直接修改"),
-                "workspace-write" => (I::Edit, "可在工作区内创建和修改文件"),
-                "danger-full-access" => (I::Unlock, "可在工作区外读写，命令免审批"),
-                "on-request" => (I::UserCheck, "工具请求权限时，由你确认"),
-                "auto" => (I::ShieldCheck, "自动评估风险，必要时询问你"),
-                "always-approve" => (I::Infinity, "批准所有工具调用，不再询问"),
-                _ => (I::Shield, "按当前智能体的权限规则执行"),
-            };
+            if mode == "native" {
+                ui.menu_separator();
+            }
+            let (icon, description) = permission_info(mode);
             if ui
                 .menu_item(label(mode))
                 .icon(icon)
@@ -136,6 +148,7 @@ impl Controls {
             .or_else(|| choice.map(|b| b.provider.clone()))
             .unwrap_or_default();
         let bound = session.is_some_and(|s| s.bot_id.is_some());
+        let bot = bound || choice.is_some_and(|c| !c.id.is_empty());
         let ready = m.online && !m.pending.contains(&m.prefs.selected) && !working;
         let can_change = ready
             && (fresh
@@ -147,24 +160,10 @@ impl Controls {
             .map(|o| o.settings.clone())
             .or_else(|| session.map(|s| s.settings.clone()))
             .unwrap_or_default();
-        let current = if fresh {
-            choice.and_then(|v| m.draft_model(v).ok().flatten())
-        } else {
-            m.catalog(&provider, &m.prefs.folder).and_then(|catalog| {
-                catalog.models.iter().find(|model| {
-                    staged.map_or_else(
-                        || {
-                            session.is_some_and(|s| {
-                                s.model.as_ref() == Some(&model.id)
-                                    && s.model_source.as_ref() == Some(&model.source)
-                            })
-                        },
-                        |o| o.model == model.id && o.source == model.source,
-                    )
-                })
-            })
+        if fresh && !bot && settings.permission_mode.is_none() {
+            settings.permission_mode = m.preferred_permission(&m.prefs.folder, &provider);
         }
-        .cloned();
+        let current = m.composer_model().cloned();
         let fallback = session
             .and_then(|s| s.model.as_deref())
             .or_else(|| choice.map(|b| b.model.as_str()))
@@ -318,7 +317,7 @@ impl Controls {
             if let Some(mode) = settings.permission_mode.as_deref() {
                 ui.button(label(mode))
                     .ghost()
-                    .icon(I::Shield)
+                    .icon(permission_info(mode).0)
                     .small()
                     .disabled(true)
                     .tooltip("模型不可用，请重新选择模型")
@@ -353,17 +352,21 @@ impl Controls {
                 .icon(I::Zap)
                 .aria_label("思考强度与服务等级")
                 .disabled(!can_change);
-            let trigger = if compact {
+            let trigger = if compact || (effort == Some("persistent") && w < 460.) {
                 btn.icon_only().tooltip(&speed)
             } else {
                 btn
             }
             .response();
             let narrow = ui.window_size().1 < 680.;
+            let long_label = controls
+                .effort_levels
+                .iter()
+                .any(|level| level == "persistent");
             let selected = ui
                 .popover(&trigger)
                 .side(cpui::Side::Top)
-                .w(if narrow {
+                .w(if narrow || long_label {
                     d::GROUP_MENU_WIDTH
                 } else {
                     d::VIEW_MENU_WIDTH
@@ -388,7 +391,11 @@ impl Controls {
                                     .font_medium()
                                     .muted();
                             });
-                            let columns = if levels.len() > 6 { 3 } else { 2 };
+                            let columns = if levels.len() > 6 && !long_label {
+                                3
+                            } else {
+                                2
+                            };
                             ui.column().w_fill().gap(space::XXS).children(|ui| {
                                 for row in levels.chunks(columns) {
                                     ui.row().w_fill().gap(space::XS).children(|ui| {
@@ -432,39 +439,85 @@ impl Controls {
             }
         }
 
-        if let Some(modes) = m
+        if let Some(value) = self.permission(
+            ui,
+            m,
+            &provider,
+            settings.permission_mode.as_deref(),
+            compact,
+            can_change,
+        ) {
+            if !bot {
+                m.prefs
+                    .remember_permission(&m.prefs.folder.clone(), &provider, &value);
+            }
+            settings.permission_mode = Some(value);
+        }
+        if settings != previous {
+            m.options.insert(
+                key,
+                TurnOptions {
+                    model: model.id,
+                    source: model.source,
+                    settings,
+                },
+            );
+            m.focus = true;
+        }
+    }
+
+    pub(super) fn permission(
+        &mut self,
+        ui: &mut Ui,
+        m: &mut Model,
+        provider: &str,
+        current: Option<&str>,
+        compact: bool,
+        can_change: bool,
+    ) -> Option<String> {
+        let key = m.compose_key().to_owned();
+        let fresh = m.prefs.selected.is_empty();
+        if let Some(caps) = m
             .capabilities
-            .get(&provider)
-            .map(|c| &c.permission_modes)
-            .filter(|m| !m.is_empty())
+            .get(provider)
+            .filter(|c| !c.permission_modes.is_empty())
         {
-            let mode = settings.permission_mode.as_deref().unwrap_or(&modes[0]);
+            let modes = &caps.permission_modes;
+            let mode = current.unwrap_or(&modes[0]);
+            let (icon, description) = permission_info(mode);
+            let locked = !fresh && !caps.permission_change && provider == "grok";
+            let enabled = can_change && !locked;
             let btn = ui
                 .button(label(mode))
                 .small()
                 .ghost()
-                .icon(I::Shield)
+                .icon(icon)
                 .aria_label("权限控制")
-                .disabled(!can_change || (!fresh && provider == "grok"));
-            let trigger = if !fresh && provider == "grok" {
-                if compact { btn.icon_only() } else { btn }
-                    .tooltip(format!("{} · 新对话可修改权限", label(mode)))
-            } else if compact {
-                btn.icon_only().tooltip(label(mode))
+                .disabled(!enabled);
+            let tip = if locked {
+                "更新执行主机后台后可在当前对话修改权限"
             } else {
-                btn
-            }
-            .response();
+                description
+            };
+            let trigger = if compact { btn.icon_only() } else { btn }
+                .tooltip(format!("{} · {tip}", label(mode)))
+                .response();
             if trigger.clicked() {
                 self.confirm = None;
             }
             let mut updated = None;
             ui.popover(&trigger)
                 .side(cpui::Side::Top)
-                .w(d::GROUP_MENU_WIDTH)
+                .w(288)
                 .children(|ui| {
-                    if let Some((_, danger)) =
-                        self.confirm.as_ref().filter(|(owner, _)| owner == &key)
+                    if !enabled {
+                        ui.close_popover();
+                        return;
+                    }
+                    if let Some((_, danger)) = self
+                        .confirm
+                        .as_ref()
+                        .filter(|(owner, mode)| owner == &key && modes.contains(mode))
                     {
                         ui.text(format!("允许{}？", label(danger))).font_semibold();
                         ui.text(if danger == "auto" {
@@ -497,26 +550,37 @@ impl Controls {
                         {
                             self.confirm = Some((key.clone(), next));
                         } else {
-                            updated = Some(next);
+                            updated = (next != mode).then_some(next);
                             ui.close_popover();
                         }
                     }
                 });
             if let Some(value) = updated {
-                settings.permission_mode = Some(value);
+                if !fresh && caps.permission_change {
+                    if m.submit(helmr_protocol::Command::Permission {
+                        session: key.clone(),
+                        op_id: uuid::Uuid::new_v4().to_string(),
+                        mode: value,
+                    }) {
+                        m.pending.insert(key);
+                        m.focus = true;
+                    }
+                    return None;
+                }
+                return Some(value);
             }
+        } else if provider == "pi" {
+            let btn = ui
+                .button("只读")
+                .small()
+                .ghost()
+                .icon(I::Eye)
+                .disabled(true);
+            if compact { btn.icon_only() } else { btn }
+                .tooltip("Pi 只读 · 仅启用 read、grep、find、ls 工具")
+                .response();
         }
-        if settings != previous {
-            m.options.insert(
-                key,
-                TurnOptions {
-                    model: model.id,
-                    source: model.source,
-                    settings,
-                },
-            );
-            m.focus = true;
-        }
+        None
     }
 
     fn filters(&mut self, ui: &mut Ui, m: &Model, scope: &ModelScope) -> bool {

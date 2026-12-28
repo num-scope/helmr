@@ -7,12 +7,15 @@ use crate::{
 use cpui::{Response, Ui};
 use std::collections::HashMap;
 
+const RECENT: usize = 5;
+
 #[derive(Default)]
 pub(super) struct SpaceActivity<'a> {
     pub levels: HashMap<&'a str, usize>,
     sessions: HashMap<&'a str, Vec<(&'a Summary, usize)>>,
     pub select: Option<String>,
     pub pin: Option<String>,
+    pub expand: Option<(String, bool)>,
 }
 
 pub(super) fn draw_guides(ui: &mut Ui, depth: i32) {
@@ -54,7 +57,7 @@ impl<'a> SpaceActivity<'a> {
             sessions.sort_unstable_by_key(|(s, _)| {
                 (
                     !workspace.pinned.contains(&s.id),
-                    std::cmp::Reverse(m.tab_order.get(&s.id).copied().unwrap_or(s.updated_at)),
+                    std::cmp::Reverse(s.updated_at),
                     &s.id,
                 )
             });
@@ -80,7 +83,19 @@ impl<'a> SpaceActivity<'a> {
         };
         let p = &m.prefs;
         let t = ui.theme();
-        for &(s, level) in sessions {
+        let mut expanded = m.expanded_history.contains(folder);
+        if follow
+            && !expanded
+            && sessions
+                .iter()
+                .skip(RECENT)
+                .any(|(s, _)| s.id == p.selected)
+        {
+            expanded = true;
+            self.expand = Some((folder.into(), true));
+        }
+        let count = if expanded { sessions.len() } else { RECENT };
+        for &(s, level) in sessions.iter().take(count) {
             ui.key(("space-agent", &s.id), |ui| {
                 let active = p.selected == s.id;
                 let title = session_title(s);
@@ -121,6 +136,42 @@ impl<'a> SpaceActivity<'a> {
                 }
                 if click(ui, &row) {
                     self.select = Some(s.id.clone());
+                }
+            });
+        }
+        if sessions.len() > RECENT {
+            ui.key(("history-more", folder), |ui| {
+                let (_, row) = ui
+                    .row()
+                    .w_fill()
+                    .h(d::ROW)
+                    .pl(d::SMALL_CONTROL + d::PROJECT_INDENT * depth)
+                    .pr(space::SM)
+                    .gap(space::SM)
+                    .items_center()
+                    .rounded(radius::ROW)
+                    .hover(|r| r.bg(t.foreground.alpha(0.06)))
+                    .children_with_response(|ui| {
+                        draw_guides(ui, depth);
+                        ui.icon(if expanded {
+                            I::ChevronUp
+                        } else {
+                            I::ChevronDown
+                        })
+                        .size(d::STATUS_ICON)
+                        .text_color(t.muted_foreground);
+                        ui.text(if expanded { "收起" } else { "展开更多" })
+                            .type_style(d::LABEL)
+                            .muted();
+                        if !expanded {
+                            ui.text(format!("{}", sessions.len() - RECENT))
+                                .type_style(d::CAPTION)
+                                .muted();
+                        }
+                    });
+                if click(ui, &row) {
+                    self.expand = Some((folder.into(), !expanded));
+                    ui.request_repaint();
                 }
             });
         }

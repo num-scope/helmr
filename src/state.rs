@@ -27,11 +27,33 @@ pub struct Prefs {
     pub folder: String,
     pub bots: Vec<crate::bot::Preset>,
     pub favorites: Vec<(String, String, helmr_protocol::ModelSource)>,
+    pub(crate) permission_modes: HashMap<String, HashMap<String, String>>,
     pub bot_names: HashMap<String, String>,
     pub read: HashMap<String, u64>,
     pub selected: String,
 }
 impl Prefs {
+    pub fn remember_permission(&mut self, cwd: &str, provider: &str, mode: &str) {
+        match mode {
+            "native" => {
+                if let Some(modes) = self.permission_modes.get_mut(cwd) {
+                    modes.remove(provider);
+                    if modes.is_empty() {
+                        self.permission_modes.remove(cwd);
+                    }
+                }
+            }
+            "read-only" | "workspace-write" | "auto-review" | "on-request" | "auto" => {
+                self.permission_modes
+                    .entry(cwd.to_owned())
+                    .or_default()
+                    .insert(provider.to_owned(), mode.to_owned());
+            }
+            _ => return,
+        }
+        self.save();
+    }
+
     fn config(host: &str) -> String {
         if host.is_empty() {
             "desktop.json".into()
@@ -105,6 +127,8 @@ pub struct Model {
     pub error: String,
     pub summaries: HashMap<String, Summary>,
     pub tab_order: HashMap<String, u64>,
+    pub expanded_history: HashSet<String>,
+    pub native: crate::chat::resume::Picker,
     pub timelines: HashMap<String, Timeline>,
     pub bots: Vec<crate::bot::Preset>,
     pub bots_enabled: bool,
@@ -119,6 +143,7 @@ pub struct Model {
     pub completions: crate::chat::completion::Cache,
     pub providers: Vec<String>,
     pub drafts: HashMap<String, String>,
+    pub skill_aliases: HashMap<String, crate::chat::completion::SkillAliases>,
     pub files: HashMap<String, Vec<String>>,
     pub answers: HashMap<String, String>,
     pub focus: bool,
@@ -146,6 +171,8 @@ impl Model {
             error: String::new(),
             summaries: HashMap::new(),
             tab_order: HashMap::new(),
+            expanded_history: HashSet::new(),
+            native: Default::default(),
             timelines: HashMap::new(),
             bots: Vec::new(),
             bots_enabled: false,
@@ -160,6 +187,7 @@ impl Model {
             completions: Default::default(),
             providers: Vec::new(),
             drafts: HashMap::new(),
+            skill_aliases: HashMap::new(),
             files: HashMap::new(),
             answers: HashMap::new(),
             focus: true,
@@ -247,6 +275,22 @@ impl Model {
         }
     }
 
+    pub fn preferred_permission(&self, cwd: &str, provider: &str) -> Option<String> {
+        let modes = &self.capabilities.get(provider)?.permission_modes;
+        let saved = self
+            .prefs
+            .permission_modes
+            .get(cwd)
+            .and_then(|m| m.get(provider));
+        saved
+            .filter(|mode| {
+                modes.contains(mode)
+                    && !matches!(mode.as_str(), "danger-full-access" | "always-approve")
+            })
+            .or_else(|| modes.iter().find(|mode| *mode == "native"))
+            .cloned()
+    }
+
     pub fn send(&mut self, queue: bool) {
         let key = self.prefs.selected.clone();
         let text = self
@@ -260,6 +304,21 @@ impl Model {
             || (text.trim().is_empty() && attachments.is_empty())
             || self.pending.contains(&key)
         {
+            return;
+        }
+        let compact = self.is_codex() && text.trim() == "/compact";
+        if compact
+            && (!self.completions.codex_commands
+                || key.is_empty()
+                || queue
+                || !attachments.is_empty())
+        {
+            self.error = if !self.completions.codex_commands {
+                "请更新执行主机上的 Helmr 后台以压缩上下文"
+            } else {
+                "请在已有的空闲对话中单独发送 /compact"
+            }
+            .into();
             return;
         }
         if !attachments.is_empty() && !self.can_attach() {
@@ -301,13 +360,21 @@ impl Model {
                     return;
                 }
             };
-            let settings = self
+            let mut settings = self
                 .options
                 .get(self.compose_key())
                 .filter(|opt| {
                     configured.is_some_and(|m| m.id == opt.model && m.source == opt.source)
                 })
                 .map(|opt| opt.settings.clone());
+            if choice.id.is_empty()
+                && let Some(mode) = self.preferred_permission(&self.prefs.folder, &choice.provider)
+            {
+                settings
+                    .get_or_insert_default()
+                    .permission_mode
+                    .get_or_insert(mode);
+            }
             let configured = configured.filter(|_| choice.id.is_empty());
             let op_id = id();
             if self.submit(Cmd::Create {
@@ -349,7 +416,7 @@ impl Model {
             let op_id = id();
             if self.submit(Cmd::Send {
                 session: key.clone(),
-                turn: if queue {
+                turn: if queue || compact {
                     None
                 } else {
                     self.options.get(&key).cloned().map(Box::new)
@@ -357,7 +424,10 @@ impl Model {
                 op_id: op_id.clone(),
                 mode: if queue { "queue" } else { "start" }.into(),
                 turn_id,
-                text: text.clone(),
+                text: self.skill_aliases.get(&key).map_or_else(
+                    || text.clone(),
+                    |aliases| aliases.expand(&text, &s.provider),
+                ),
                 attachments,
             }) {
                 self.pending.insert(key.clone());
@@ -447,6 +517,14 @@ impl Model {
 
     fn summary(&mut self, s: Summary) {
         if self.summaries.get(&s.id).is_none_or(|old| old.seq <= s.seq) {
+            if self
+                .capabilities
+                .get(&s.provider)
+                .is_some_and(|c| c.permission_change)
+                && let Some(staged) = self.options.get_mut(&s.id)
+            {
+                staged.settings.permission_mode = s.settings.permission_mode.clone();
+            }
             if self.prefs.workspace.ensure(&s.cwd) {
                 self.prefs.save();
             }
@@ -504,6 +582,7 @@ impl Model {
                     self.connection_error = Some(message.clone());
                     self.catalogs.clear();
                     self.completions = Default::default();
+                    self.native = Default::default();
                     if self.saving_bot {
                         self.saving_bot = false;
                         self.bot_error = "连接中断，请核对保存结果".into();
@@ -525,6 +604,14 @@ impl Model {
                         continue;
                     }
                     let v = r.result.unwrap_or_default();
+                    if let Cmd::Threads { ticket, .. } = cmd {
+                        self.native.receive(ticket, v, r.error);
+                        continue;
+                    }
+                    if let Cmd::Preview { handle } = cmd {
+                        self.native.preview_reply(handle, v, r.error);
+                        continue;
+                    }
                     if let Cmd::Complete { cwd, source } = cmd {
                         self.completions.receive(&cwd, &source, v, r.error);
                         continue;
@@ -580,6 +667,8 @@ impl Model {
                     match cmd {
                         Cmd::Providers {} => {
                             self.completions.enabled = v["completions"] == true;
+                            self.completions.codex_commands = v["codex_commands"] == true;
+                            self.completions.native_history = v["native_history"] == true;
                             let mut prior = std::mem::take(&mut self.catalogs);
                             self.catalogs = v["providers"]
                                 .as_array()
@@ -634,6 +723,34 @@ impl Model {
                                 self.listings_pending = self.listings_pending.saturating_sub(1);
                             }
                         }
+                        Cmd::Permission { session, mode, .. } => {
+                            self.pending.remove(&session);
+                            if let Ok(info) = serde_json::from_value::<Session>(v) {
+                                let s = info.summary;
+                                if s.bot_id.is_none() {
+                                    self.prefs.remember_permission(&s.cwd, &s.provider, &mode);
+                                }
+                                self.summary(s);
+                            }
+                        }
+                        Cmd::OpenThread { op_id, .. } => {
+                            if self.native.opening.as_ref() == Some(&op_id) {
+                                self.native.opening = None;
+                                if let Ok(info) = serde_json::from_value::<Session>(v) {
+                                    let key = info.summary.id.clone();
+                                    let resume = info.summary.status == Status::Failed
+                                        && info.capabilities.resume;
+                                    self.summary(info.summary);
+                                    self.select(key);
+                                    if resume {
+                                        self.resume();
+                                    }
+                                    self.native = Default::default();
+                                } else {
+                                    self.native.error = self.error.clone();
+                                }
+                            }
+                        }
                         Cmd::Create { op_id, .. } => {
                             self.uncertain.remove(&op_id);
                             self.pending.remove("");
@@ -682,10 +799,18 @@ impl Model {
                                         self.error = "会话已恢复，请确认草稿后发送".into();
                                     }
                                 } else if r.ok && v["status"] != "not_found" {
-                                    self.options.remove(&key);
+                                    if !(text.trim() == "/compact"
+                                        && self
+                                            .summaries
+                                            .get(&key)
+                                            .is_some_and(|s| s.provider == "codex"))
+                                    {
+                                        self.options.remove(&key);
+                                    }
                                     self.files.remove(&key);
                                     if self.drafts.get(&key) == Some(&text) {
                                         self.drafts.remove(&key);
+                                        self.skill_aliases.remove(&key);
                                     }
                                 }
                             }

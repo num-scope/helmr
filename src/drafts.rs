@@ -121,6 +121,7 @@ impl Model {
             self.choices.remove(&id);
             self.home_drafts.remove(&id);
             self.drafts.remove(&id);
+            self.skill_aliases.remove(&id);
             self.files.remove(&id);
             if tabs.entries.is_empty()
                 && let Some(session) = self
@@ -156,6 +157,9 @@ impl Model {
         }
         if let Some(text) = self.drafts.remove(&key) {
             self.drafts.insert(session.to_owned(), text);
+        }
+        if let Some(aliases) = self.skill_aliases.remove(&key) {
+            self.skill_aliases.insert(session.to_owned(), aliases);
         }
         if let Some(files) = self.files.remove(&key) {
             self.files.insert(session.to_owned(), files);

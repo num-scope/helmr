@@ -1,5 +1,7 @@
+pub(crate) mod commands;
 pub(crate) mod completion;
 mod controls;
+pub(crate) mod resume;
 mod steps;
 mod turns;
 use super::{I, Model, brand, icon};
@@ -136,14 +138,33 @@ impl Chat {
                                             ui.spacer();
                                             if status == Status::Failed
                                                 && m.timelines.get(&key).is_some_and(|t| t.resume)
-                                                && ui
+                                            {
+                                                let ready = m.online && !m.pending.contains(&key);
+                                                if let Some(s) = m.summaries.get(&key)
+                                                    && m.capabilities
+                                                        .get(&s.provider)
+                                                        .is_some_and(|c| c.permission_change)
+                                                {
+                                                    let provider = s.provider.clone();
+                                                    let mode = s.settings.permission_mode.clone();
+                                                    self.controls.permission(
+                                                        ui,
+                                                        m,
+                                                        &provider,
+                                                        mode.as_deref(),
+                                                        true,
+                                                        ready,
+                                                    );
+                                                }
+                                                if ui
                                                     .button("恢复会话")
                                                     .icon(I::Refresh)
                                                     .outline()
-                                                    .disabled(!m.online)
+                                                    .disabled(!ready)
                                                     .clicked()
-                                            {
-                                                m.resume();
+                                                {
+                                                    m.resume();
+                                                }
                                             }
                                             if ui.button("新建对话").primary().clicked() {
                                                 m.new_chat();
@@ -248,6 +269,10 @@ impl Chat {
         let fresh = key.is_empty();
         let t = ui.theme();
         let working = matches!(status, Status::Working | Status::Blocked);
+        let connecting = status == Status::Working
+            && m.summaries
+                .get(&key)
+                .is_some_and(|s| s.active_turn_id.is_none());
         let queue = working && m.timelines.get(&key).is_some_and(|t| t.can_queue);
         let queued = m.timelines.get(&key).map_or(0, |t| t.queue.len());
         let full = queue && queued >= helmr_protocol::MAX_QUEUED;
@@ -308,9 +333,13 @@ impl Chat {
             && !typing
             && !option_enter
             && self.input.as_ref().is_some_and(|r| self.menu.keys(ui, r));
+        let resume = m
+            .drafts
+            .get(m.compose_key())
+            .is_some_and(|text| commands::argument(text, "/resume").is_some());
         let entered = !modal
             && !typing
-            && (if working {
+            && (if working && !resume {
                 queue && option_enter
             } else {
                 !option_enter
@@ -333,7 +362,8 @@ impl Chat {
             m.interrupt();
         }
         ui.column().w_fill().gap(space::XS).children(|ui| {
-            ui.column()
+            let (_, card) = ui
+                .column()
                 .w_fill()
                 .bg(t.background)
                 .rounded(radius::BUBBLE)
@@ -344,15 +374,17 @@ impl Chat {
                 .pt(space::LG)
                 .pb(space::MD)
                 .gap(space::SM)
-                .children(|ui| {
+                .children_with_response(|ui| {
                     self.media.draft(ui, m, modal);
                     let has_input = m.files.get(&m.file_key()).is_some_and(|f| !f.is_empty());
                     let editor = m.compose_key().to_owned();
-                    let draft = m.drafts.entry(editor).or_default();
+                    let draft = m.drafts.entry(editor.clone()).or_default();
                     let placeholder = if full {
                         "队列已满，可先写下消息…"
                     } else if queue {
                         "写下下一条消息，按 ⌥↵ 排队…"
+                    } else if connecting {
+                        "正在连接智能体，可先写下消息…"
                     } else if working {
                         "先写下下一条消息，当前任务结束后再发送…"
                     } else if fresh {
@@ -377,6 +409,11 @@ impl Chat {
                         m.focus = false;
                     }
                     let pasted = r.pasted();
+                    if r.changed()
+                        && let Some(aliases) = m.skill_aliases.get_mut(&editor)
+                    {
+                        aliases.retain_matches(draft);
+                    }
                     if self.input.is_some_and(|previous| previous.id() != r.id()) {
                         self.menu = Default::default();
                     }
@@ -393,12 +430,6 @@ impl Chat {
                         });
                     }
                     let can_send = ready && (!draft.trim().is_empty() || has_input);
-                    if modal || typing || entered || !m.online || (fresh && m.pending.contains(""))
-                    {
-                        self.menu = Default::default();
-                    } else {
-                        self.menu.show(ui, m, &r, accept);
-                    }
                     if pasted && !modal {
                         self.media.paste(ui, m);
                     }
@@ -418,8 +449,14 @@ impl Chat {
                             }
                             self.controls.show(ui, m, &mut self.bots, working);
                             ui.spacer();
-                            if working {
-                                if queue {
+                            if connecting {
+                                ui.spinner();
+                            } else if working {
+                                if resume {
+                                    let pressed =
+                                        ui.button("执行").outline().disabled(!can_send).clicked();
+                                    send = can_send && (entered || pressed);
+                                } else if queue {
                                     let pressed = ui
                                         .button("排队")
                                         .outline()
@@ -494,8 +531,18 @@ impl Chat {
                             }
                         });
                 });
+            if modal || typing || entered || send || !m.online || (fresh && m.pending.contains(""))
+            {
+                self.menu = Default::default();
+            } else if let Some(input) = &self.input {
+                self.menu.show(ui, m, input, &card, accept);
+            }
             git.branch_picker(ui, m);
         });
+        let picked = self.menu.local.take();
+        if (send || picked.is_some()) && self.local_command(ui, m, picked) {
+            return;
+        }
         if send {
             m.error.clear();
             m.focus = true;

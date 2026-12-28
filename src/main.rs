@@ -357,6 +357,7 @@ impl App for Desktop {
         let modal = preferences
             || [
                 quick::DIALOG,
+                chat::resume::DIALOG,
                 "close",
                 "discard-draft",
                 "project",
@@ -429,6 +430,9 @@ impl App for Desktop {
             &mut self.nav.git,
             &mut self.chat.bots,
         ) {
+            self.nav.reveal_selection();
+        }
+        if m.history_dialog(ui) {
             self.nav.reveal_selection();
         }
         self.nav.dialogs(ui, m);

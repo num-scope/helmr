@@ -1,6 +1,10 @@
 use super::*;
-use cpui::{Align, Place, Side};
+use cpui::{Align, Place, Shortcut, Side};
 use helmr_protocol::{Command, CompletionSource, Completions};
+use nucleo_matcher::{
+    Config, Matcher, Utf32Str,
+    pattern::{Atom, AtomKind, CaseMatching, Normalization},
+};
 use std::{
     ops::Range,
     time::{Duration, Instant},
@@ -10,7 +14,11 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Cache {
     pub enabled: bool,
-    current: Option<Request>,
+    pub codex_commands: bool,
+    pub native_history: bool,
+    files: Option<Request>,
+    search: Option<Request>,
+    commands: Option<Request>,
 }
 
 struct Request {
@@ -21,6 +29,14 @@ struct Request {
 }
 
 impl Cache {
+    fn slot(&mut self, source: &CompletionSource) -> &mut Option<Request> {
+        match source {
+            CompletionSource::Files { query, .. } if query.is_empty() => &mut self.files,
+            CompletionSource::Files { .. } => &mut self.search,
+            CompletionSource::Agent { .. } => &mut self.commands,
+        }
+    }
+
     pub fn receive(
         &mut self,
         cwd: &str,
@@ -28,7 +44,7 @@ impl Cache {
         data: serde_json::Value,
         error: Option<helmr_protocol::Error>,
     ) {
-        if let Some(req) = &mut self.current
+        if let Some(req) = self.slot(source)
             && req.cwd == cwd
             && &req.source == source
         {
@@ -49,20 +65,22 @@ struct Token {
 
 fn token(text: &str, caret: usize) -> Option<Token> {
     let typed = text.get(..caret)?;
-    let (start, files) = if typed.starts_with('/') && !typed.contains(char::is_whitespace) {
-        if typed[1..].contains('/') {
-            return None;
-        }
-        (0, false)
-    } else {
-        let start = typed.rfind('@')?;
-        if typed[..start].ends_with(|c: char| c.is_ascii_alphanumeric() || "._+-/@".contains(c))
-            || typed[start..].contains(char::is_whitespace)
-        {
-            return None;
-        }
-        (start, true)
-    };
+    let line = typed.rfind('\n').map_or(0, |i| i + 1);
+    let (start, files) =
+        if typed[line..].starts_with('/') && !typed[line..].contains(char::is_whitespace) {
+            if typed[line + 1..].contains('/') {
+                return None;
+            }
+            (line, false)
+        } else {
+            let start = typed.rfind('@')?;
+            if typed[..start].ends_with(|c: char| c.is_ascii_alphanumeric() || "._+-/@".contains(c))
+                || typed[start..].contains(char::is_whitespace)
+            {
+                return None;
+            }
+            (start, true)
+        };
     let query = &typed[start + 1..];
     if query.starts_with('"') || query.len() > 4096 {
         return None;
@@ -74,12 +92,7 @@ fn token(text: &str, caret: usize) -> Option<Token> {
     })
 }
 
-fn source(m: &Model, token: &Token) -> Option<CompletionSource> {
-    if token.files {
-        return Some(CompletionSource::Files {
-            query: token.query.clone(),
-        });
-    }
+pub(super) fn agent_source(m: &Model) -> Option<CompletionSource> {
     let session = m.summaries.get(&m.prefs.selected);
     let choice = m.choice();
     let provider = session
@@ -99,85 +112,341 @@ fn source(m: &Model, token: &Token) -> Option<CompletionSource> {
         provider: provider.clone(),
         profile: model.and_then(|s| s.profile.clone()),
         session: session.map(|s| s.id.clone()),
+        extended: true,
     })
 }
 
+#[derive(Default)]
+pub(crate) struct SkillAliases {
+    entries: HashMap<usize, (String, String, String)>,
+}
+
+impl SkillAliases {
+    pub(super) fn retain_matches(&mut self, text: &str) {
+        let lines: Vec<_> = text.split('\n').collect();
+        self.entries.retain(|i, (_, alias, _)| {
+            lines
+                .get(*i)
+                .is_some_and(|line| line.split(char::is_whitespace).next() == Some(alias.as_str()))
+        });
+    }
+
+    // Only expand explicitly chosen skills. Pasted commands and code stay literal.
+    pub fn expand(&self, text: &str, provider: &str) -> String {
+        let mut result = String::with_capacity(text.len());
+        for (i, line) in text.split_inclusive('\n').enumerate() {
+            if let Some((agent, alias, native)) = self.entries.get(&i)
+                && agent == provider
+                && let Some(rest) = line.strip_prefix(alias)
+                && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+            {
+                result.push_str(native);
+                result.push_str(rest);
+            } else {
+                result.push_str(line);
+            }
+        }
+        result
+    }
+}
+
 impl Model {
+    fn fetch_candidates(&mut self, source: CompletionSource, refresh: bool) {
+        let slot = self.completions.slot(&source);
+        if let Some(prev) = slot
+            && prev.cwd == self.prefs.folder
+            && prev.source == source
+            && (!refresh
+                || prev.result.is_none()
+                || (prev.result.as_ref().is_some_and(Result::is_ok)
+                    && prev.at.elapsed() < Duration::from_secs(15)))
+        {
+            return;
+        }
+        let cwd = self.prefs.folder.clone();
+        let sent = self.submit(Command::Complete {
+            cwd: cwd.clone(),
+            source: source.clone(),
+        });
+        let request = Request {
+            cwd,
+            source: source.clone(),
+            at: Instant::now(),
+            result: (!sent).then(|| Err("无法加载候选项".into())),
+        };
+        if matches!(&source, CompletionSource::Files { query, .. } if query.is_empty()) {
+            self.completions.search = None;
+        }
+        *self.completions.slot(&source) = Some(request);
+    }
+
+    // Keep the initial list visible while a large project is searched on its host.
     fn candidates(
         &mut self,
         ui: &mut Ui,
         token: &Token,
-        changed: bool,
+        opened: bool,
         elapsed: Duration,
-    ) -> Result<Option<&Completions>, &str> {
+    ) -> Result<(&Request, bool), &str> {
         if self.prefs.folder.is_empty() {
             return Err("请先选择项目");
         }
         if !self.completions.enabled {
             return Err("请更新此主机上的 Helmr 后台以使用补全");
         }
-        let source = source(self, token).ok_or("请先选择模型")?;
-        let ttl = Duration::from_secs(if token.files { 3 } else { 30 });
-        let refresh = self.completions.current.as_ref().is_none_or(|req| {
-            req.cwd != self.prefs.folder
-                || req.source != source
-                || (changed
-                    && req
-                        .result
-                        .as_ref()
-                        .is_some_and(|r| r.is_err() || req.at.elapsed() > ttl))
-        });
-        if refresh {
-            // Coalesce keystrokes while the previous search is still walking a large tree.
-            if token.files
-                && self.completions.current.as_ref().is_some_and(|req| {
-                    matches!(req.source, CompletionSource::Files { .. })
-                        && req.result.is_none()
-                        && req.at.elapsed() < ttl
-                        && req.cwd == self.prefs.folder
-                })
-            {
-                ui.request_repaint_after(ttl);
-                return Ok(None);
-            }
-            let delay = Duration::from_millis(90).saturating_sub(elapsed);
-            if token.files && !token.query.is_empty() && !delay.is_zero() {
-                ui.request_repaint_after(delay);
-                return Ok(None);
-            }
-            let cwd = self.prefs.folder.clone();
-            let sent = self.submit(Command::Complete {
-                cwd: cwd.clone(),
-                source: source.clone(),
-            });
-            self.completions.current = Some(Request {
-                cwd,
-                source,
-                at: Instant::now(),
-                result: (!sent).then(|| Err("无法加载候选项".into())),
-            });
+        if !token.files {
+            let source = agent_source(self).ok_or("请先选择模型")?;
+            self.fetch_candidates(source, opened);
+            return Ok((self.completions.commands.as_ref().unwrap(), false));
         }
-        self.completions
-            .current
-            .as_ref()
-            .and_then(|r| r.result.as_ref())
-            .map(|r| r.as_ref().map_err(String::as_str))
-            .transpose()
+        self.fetch_candidates(
+            CompletionSource::Files {
+                query: String::new(),
+                index: true,
+            },
+            opened,
+        );
+        let partial = matches!(
+            self.completions
+                .files
+                .as_ref()
+                .and_then(|r| r.result.as_ref()),
+            Some(Ok(Completions::Files {
+                truncated: true,
+                ..
+            }))
+        );
+        let search = partial && !token.query.is_empty();
+        if search {
+            let source = CompletionSource::Files {
+                query: token.query.clone(),
+                index: true,
+            };
+            let delay = Duration::from_millis(75).saturating_sub(elapsed);
+            if !delay.is_zero() {
+                ui.request_repaint_after(delay);
+            } else if !self.completions.search.as_ref().is_some_and(|r| {
+                r.result.is_none()
+                    && r.cwd == self.prefs.folder
+                    && r.at.elapsed() < Duration::from_secs(3)
+            }) {
+                self.fetch_candidates(source.clone(), false);
+            } else {
+                ui.request_repaint_after(Duration::from_millis(150));
+            }
+            if let Some(req) = &self.completions.search
+                && req.cwd == self.prefs.folder
+                && req.source == source
+                && req.result.is_some()
+            {
+                return Ok((req, false));
+            }
+        }
+        Ok((self.completions.files.as_ref().unwrap(), search))
     }
 }
 
-struct Row<'a> {
-    label: &'a str,
-    detail: &'a str,
-    kind: &'static str,
+#[derive(PartialEq)]
+enum Kind {
+    File,
+    Folder,
+    Command,
+    Skill,
+    Local,
+}
+
+struct Row {
+    label: String,
+    detail: String,
+    value: String,
+    kind: Kind,
+    hits: Vec<u32>,
+}
+
+fn command_rows(
+    items: &[helmr_protocol::AgentCommand],
+    query: &str,
+    fast: Option<bool>,
+    resume: bool,
+    codex: bool,
+    existing: bool,
+) -> Vec<Row> {
+    let mut commands = Vec::new();
+    let mut add = |name: &str, detail: &str| {
+        commands.push(helmr_protocol::AgentCommand {
+            invocation: name.into(),
+            description: detail.into(),
+            skill: false,
+        })
+    };
+    if resume {
+        add("/resume", "查看并继续当前智能体的历史对话");
+    }
+    if let Some(on) = fast {
+        add(
+            "/fast",
+            if on {
+                "切换到标准速度"
+            } else {
+                "开启快速模式"
+            },
+        );
+    }
+    commands.extend(
+        items
+            .iter()
+            .filter(|c| {
+                c.invocation != "/resume"
+                    && (fast.is_none() || c.invocation != "/fast")
+                    // Older hosts may advertise Codex actions this client cannot execute.
+                    && (!codex || c.skill || c.invocation == "/review"
+                        || (existing && c.invocation == "/compact"))
+            })
+            .cloned(),
+    );
+    let mut result = rows(&Completions::Commands(commands), query);
+    for row in &mut result {
+        if row.kind == Kind::Command
+            && (row.value == "/resume" || (row.value == "/fast" && fast.is_some()))
+        {
+            row.kind = Kind::Local;
+        }
+    }
+    result
+}
+
+fn rows(data: &Completions, query: &str) -> Vec<Row> {
+    let files = matches!(data, Completions::Files { .. });
+    let query = if files {
+        query.trim_start_matches("./")
+    } else {
+        query
+    };
+    let skills_only =
+        !files && matches!(query.to_lowercase().as_str(), "skills" | "skill" | "技能");
+    let pattern = Atom::new(
+        query,
+        CaseMatching::Ignore,
+        Normalization::Smart,
+        AtomKind::Fuzzy,
+        false,
+    );
+    let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
+    let mut buf = Vec::new();
+    let mut scores = Vec::new();
+    fn command_name(c: &helmr_protocol::AgentCommand) -> &str {
+        if c.skill {
+            c.invocation
+                .strip_prefix("/skill:")
+                .or_else(|| c.invocation.strip_prefix('$'))
+        } else {
+            None
+        }
+        .unwrap_or_else(|| c.invocation.trim_start_matches('/'))
+    }
+    match data {
+        Completions::Files { paths, .. } => {
+            for (i, path) in paths.iter().enumerate() {
+                if query.is_empty() {
+                    scores.push((0, i));
+                    if scores.len() == 60 {
+                        break;
+                    }
+                } else if let Some(score) =
+                    pattern.score(Utf32Str::new(path, &mut buf), &mut matcher)
+                {
+                    scores.push((score, i));
+                }
+            }
+        }
+        Completions::Commands(commands) => {
+            let lower = query.to_lowercase();
+            for (i, item) in commands.iter().enumerate() {
+                if skills_only && !item.skill {
+                    continue;
+                }
+                let name = command_name(item);
+                if query.is_empty() || skills_only {
+                    scores.push((0, i));
+                } else if let Some(score) =
+                    pattern.score(Utf32Str::new(name, &mut buf), &mut matcher)
+                {
+                    scores.push((
+                        if name.eq_ignore_ascii_case(query) {
+                            u16::MAX
+                        } else {
+                            score
+                        },
+                        i,
+                    ));
+                } else if item.description.to_lowercase().contains(&lower)
+                    || item.invocation.to_lowercase().contains(&lower)
+                {
+                    scores.push((0, i));
+                }
+            }
+        }
+    }
+    scores.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scores
+        .into_iter()
+        .take(60)
+        .map(|(_, i)| {
+            let mut hits = Vec::new();
+            let (label, detail, value, kind) = match data {
+                Completions::Files { paths, .. } => {
+                    let path = &paths[i];
+                    let name_start = path.trim_end_matches('/').rfind('/').map_or(0, |p| p + 1);
+                    if !query.is_empty() {
+                        pattern.indices(Utf32Str::new(path, &mut buf), &mut matcher, &mut hits);
+                    }
+                    (
+                        path[name_start..].to_owned(),
+                        path[..name_start].trim_end_matches('/').to_owned(),
+                        path.clone(),
+                        if path.ends_with('/') {
+                            Kind::Folder
+                        } else {
+                            Kind::File
+                        },
+                    )
+                }
+                Completions::Commands(commands) => {
+                    let c = &commands[i];
+                    let name = command_name(c);
+                    if !query.is_empty() && !skills_only {
+                        pattern.indices(Utf32Str::new(name, &mut buf), &mut matcher, &mut hits);
+                        for h in &mut hits {
+                            *h += 1;
+                        }
+                    }
+                    (
+                        format!("/{name}"),
+                        c.description.clone(),
+                        c.invocation.clone(),
+                        if c.skill { Kind::Skill } else { Kind::Command },
+                    )
+                }
+            };
+            Row {
+                label,
+                detail,
+                value,
+                kind,
+                hits,
+            }
+        })
+        .collect()
 }
 
 #[derive(Default)]
 pub(super) struct Menu {
+    pub(super) local: Option<String>,
     active: Option<Token>,
     dismissed: bool,
     selected: usize,
-    count: usize,
+    rows: Vec<Row>,
+    revision: Option<Instant>,
     loading: bool,
     scroll: bool,
     changed: Option<Instant>,
@@ -186,7 +455,7 @@ pub(super) struct Menu {
 
 impl Menu {
     pub(super) fn keys(&mut self, ui: &mut Ui, input: &Response) -> bool {
-        if self.active.is_none() || self.dismissed || !input.focused() {
+        if self.panel.is_none() || self.dismissed || !input.focused() {
             return false;
         }
         if ui.key_pressed_on(input, Key::Escape) && ui.take_key(Key::Escape) {
@@ -196,24 +465,34 @@ impl Menu {
         if ui.input().shift || ui.input().command {
             return false;
         }
-        if self.count > 0 {
-            for (key, step) in [(Key::Up, self.count - 1), (Key::Down, 1)] {
-                if ui.key_pressed_on(input, key) && ui.take_key(key) {
-                    self.selected = (self.selected + step) % self.count;
+        let count = self.rows.len();
+        if count > 0 {
+            for (key, letter, step) in [(Key::Up, 'p', count - 1), (Key::Down, 'n', 1)] {
+                if (ui.key_pressed_on(input, key) && ui.take_key(key))
+                    || ui.shortcut_pressed(Shortcut::new(letter).ctrl())
+                {
+                    self.selected = (self.selected + step) % count;
                     self.scroll = true;
                 }
             }
         }
-        if self.count == 0 && !self.loading {
+        if count == 0 && !self.loading {
             return false;
         }
         let pick = [Key::Enter, Key::Tab]
             .into_iter()
             .any(|key| ui.key_pressed_on(input, key) && ui.take_key(key));
-        pick && self.count > 0
+        pick && count > 0
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, m: &mut Model, input: &Response, accept: bool) {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        m: &mut Model,
+        input: &Response,
+        card: &Response,
+        accept: bool,
+    ) {
         let pointer_inside = self
             .panel
             .zip(ui.input().pointer)
@@ -224,12 +503,17 @@ impl Menu {
             .filter(|s| s.range().is_empty() && (input.focused() || pointer_inside))
             .and_then(|s| token(draft, s.caret));
         let changed = self.active != active;
+        let opened = self.active.as_ref().map(|t| t.files) != active.as_ref().map(|t| t.files);
         if changed {
             self.active = active;
             self.dismissed = false;
             self.changed = Some(Instant::now());
             self.selected = 0;
             self.scroll = true;
+            self.revision = None;
+            self.rows.clear();
+            self.panel = None;
+            self.loading = false;
         }
         let Some(active) = &self.active else {
             self.panel = None;
@@ -239,80 +523,105 @@ impl Menu {
             return;
         }
         let next = draft[active.range.end..].chars().next();
+        let standalone = active.range.start == 0 && draft[active.range.end..].trim().is_empty();
+        let existing = !m.prefs.selected.is_empty();
+        let codex = !active.files && m.is_codex();
+        let resume = !active.files && m.can_browse_history();
+        let fast = if active.files
+            || m.summaries
+                .get(&m.prefs.selected)
+                .is_some_and(|s| s.status != Status::Idle)
+        {
+            None
+        } else {
+            m.fast_mode()
+        };
         let elapsed = self.changed.map_or(Duration::ZERO, |t| t.elapsed());
-        let mut rows = Vec::new();
-        let result = m.candidates(ui, active, changed, elapsed);
-        self.loading = matches!(result, Ok(None));
-        let hint = match result {
-            Err(message) => message,
-            Ok(None) => "正在加载…",
-            Ok(Some(Completions::Files { paths, truncated })) => {
-                for path in paths {
-                    rows.push(Row {
-                        label: path.rsplit('/').next().unwrap(),
-                        detail: path,
-                        kind: "文件",
-                    });
-                }
-                if *truncated {
-                    "继续输入以缩小范围"
-                } else if rows.is_empty() {
-                    "没有匹配的文件"
-                } else {
-                    ""
-                }
-            }
-            Ok(Some(Completions::Commands(commands))) => {
-                let q = active.query.to_lowercase();
-                let skills = matches!(q.as_str(), "skills" | "skill" | "技能");
-                for c in commands {
-                    if (skills && c.skill)
-                        || c.invocation.to_lowercase().contains(&q)
-                        || c.description.to_lowercase().contains(&q)
-                    {
-                        rows.push(Row {
-                            label: &c.invocation,
-                            detail: &c.description,
-                            kind: if c.skill { "技能" } else { "命令" },
-                        });
+        let mut hint = "";
+        let mut revision = None;
+        let previous = self.revision;
+        self.loading = false;
+        match m.candidates(ui, active, opened, elapsed) {
+            Err(e) => hint = e,
+            Ok((req, searching)) => match &req.result {
+                None => self.loading = true,
+                Some(Err(e)) => hint = e,
+                Some(Ok(result)) => {
+                    revision = Some(req.at);
+                    self.loading = searching;
+                    if self.revision != revision {
+                        self.rows = match result {
+                            Completions::Commands(commands) => {
+                                command_rows(commands, &active.query, fast, resume, codex, existing)
+                            }
+                            _ => rows(result, &active.query),
+                        };
+                        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+                        self.scroll = true;
                     }
                 }
-                if !q.is_empty() {
-                    rows.sort_by_cached_key(|r| {
-                        let label = r
-                            .label
-                            .trim_start_matches(['/', '$'])
-                            .trim_start_matches("skill:")
-                            .to_lowercase();
-                        (label != q, !label.starts_with(&q), !label.contains(&q))
-                    });
-                }
-                if rows.is_empty() {
-                    "没有匹配的命令或技能"
-                } else {
-                    ""
-                }
+            },
+        }
+        self.revision = revision;
+        if revision.is_none() && (changed || previous.is_some()) {
+            self.rows = if active.files {
+                Vec::new()
+            } else {
+                command_rows(&[], &active.query, fast, resume, codex, existing)
+            };
+        }
+        if self.rows.is_empty() && hint.is_empty() {
+            if !self.loading {
+                self.panel = None;
+                return;
             }
-        };
-        self.scroll |= self.count == 0 && !rows.is_empty();
-        self.count = rows.len();
-        self.selected = self.selected.min(rows.len().saturating_sub(1));
-        let (panel, clicked) = popup(ui, input, &rows, self.selected, self.scroll, hint);
+            hint = if active.files {
+                "正在查找项目文件…"
+            } else {
+                "正在加载命令和技能…"
+            };
+        }
+        let (panel, clicked) = popup(ui, card, &self.rows, self.selected, self.scroll, hint);
         self.panel = Some(panel);
         self.scroll = false;
         if let Some(row) = clicked
-            .or_else(|| (accept && !changed).then_some(self.selected))
-            .and_then(|i| rows.get(i))
+            .or_else(|| (accept && !changed && previous == revision).then_some(self.selected))
+            .and_then(|i| self.rows.get(i))
         {
+            if row.kind == Kind::Local && standalone {
+                self.local = Some(row.value.clone());
+                self.dismissed = true;
+                return;
+            }
             let mut insert = if active.files {
-                let path = row.detail;
+                let path = &row.value;
                 if path.contains(char::is_whitespace) || path.contains('"') {
                     format!("@{path:?}")
                 } else {
                     format!("@{path}")
                 }
             } else {
-                row.label.to_owned()
+                if row.kind == Kind::Skill
+                    && row.label != row.value
+                    && let Some(CompletionSource::Agent { provider, .. }) = agent_source(m)
+                {
+                    let key = m.compose_key().to_owned();
+                    let line = m.drafts[&key][..active.range.start].matches('\n').count();
+                    let aliases = m.skill_aliases.entry(key).or_default();
+                    aliases
+                        .entries
+                        .insert(line, (provider, row.label.clone(), row.value.clone()));
+                }
+                if row.kind == Kind::Skill
+                    && matches!(
+                        row.label.as_str(),
+                        "/resume" | "/fast" | "/compact" | "/review"
+                    )
+                {
+                    row.value.clone()
+                } else {
+                    row.label.clone()
+                }
             };
             if !next.is_some_and(char::is_whitespace) {
                 insert.push(' ');
@@ -330,117 +639,163 @@ impl Menu {
 
 fn popup(
     ui: &mut Ui,
-    input: &Response,
-    rows: &[Row<'_>],
+    card: &Response,
+    rows: &[Row],
     selected: usize,
     scroll: bool,
     hint: &str,
 ) -> (cpui::Rect, Option<usize>) {
     let t = ui.theme();
+    let anchor = card.rect();
     let place = Place::Anchored {
-        anchor: input.rect(),
+        anchor,
         side: Side::Top,
         align: Align::Start,
     };
     let window = ui.window_size().1;
-    let room = input.rect().y.max(window - input.rect().bottom());
-    let height = ((window * 0.45).min(room - 48.)) as i32;
-    let width = input.rect().w.clamp(260., 480.);
+    let room = anchor.y.max(window - anchor.bottom());
+    let capacity = ((room.min(window * 0.42) as i32 - space::XL) / d::ROW).clamp(1, 8);
     let mut clicked = None;
     let (_, panel) = ui
-        .overlay_for(input, place)
-        .w(width)
+        .overlay_for(card, place)
+        .w(anchor.w.max(1.))
         .bg(t.surface)
         .rounded(radius::PANEL)
         .shadow_md()
         .border(1, t.border)
         .p(space::XS)
         .children_with_response(|ui| {
-            if !rows.is_empty() {
-                let n = (height / d::DETAIL_ROW).clamp(1, 6).min(rows.len() as i32);
-                ui.scroll().w_fill().h(d::DETAIL_ROW * n).children(|ui| {
-                    for (i, row) in rows.iter().enumerate() {
-                        ui.stack().w_fill().h(d::DETAIL_ROW).children(|ui| {
-                            let mut theme = t;
-                            theme.control_height = d::DETAIL_ROW as f32;
-                            let r = ui.with_theme(theme, |ui| {
-                                ui.button("")
-                                    .ghost()
-                                    .w_fill()
-                                    .aria_label(format!(
-                                        "{} {} {}",
-                                        row.kind, row.label, row.detail
-                                    ))
-                                    .response()
-                            });
-                            if r.clicked() {
-                                clicked = Some(i);
-                            }
-                            if i == selected && scroll {
-                                ui.scroll_into_view(&r);
-                            }
-                            let content = ui
-                                .row()
-                                .fill()
-                                .items_center()
-                                .gap(space::SM)
-                                .px(space::SM)
-                                .rounded(radius::ROW);
-                            let content = if i == selected {
-                                content.bg(t.muted)
-                            } else {
-                                content
-                            };
-                            content.children(|ui| {
-                                let icon = match row.kind {
-                                    "文件" => I::File,
-                                    "技能" => I::Zap,
-                                    _ => I::Terminal,
-                                };
-                                ui.icon(icon).size(d::ICON).text_color(if i == selected {
+            if rows.is_empty() {
+                ui.row()
+                    .w_fill()
+                    .h(d::ROW)
+                    .items_center()
+                    .px(space::SM)
+                    .children(|ui| {
+                        ui.text(hint)
+                            .type_style(d::LABEL)
+                            .muted()
+                            .w_fill()
+                            .truncate();
+                    });
+                return;
+            }
+            let n = capacity.min(rows.len() as i32);
+            ui.scroll().w_fill().h(d::ROW * n).children(|ui| {
+                for (i, row) in rows.iter().enumerate() {
+                    let (icon, tag) = match row.kind {
+                        Kind::File => (I::File, ""),
+                        Kind::Folder => (I::Folder, ""),
+                        Kind::Command | Kind::Local => (I::Terminal, "命令"),
+                        Kind::Skill => (I::Zap, "技能"),
+                    };
+                    ui.stack().w_fill().h(d::ROW).children(|ui| {
+                        let mut theme = t;
+                        theme.control_height = d::ROW as f32;
+                        let r = ui.with_theme(theme, |ui| {
+                            ui.button("")
+                                .ghost()
+                                .w_fill()
+                                .aria_label(format!("{} {} {}", row.label, row.detail, tag))
+                                .response()
+                        });
+                        if r.clicked() {
+                            clicked = Some(i);
+                        }
+                        if i == selected && scroll {
+                            ui.scroll_into_view(&r);
+                        }
+                        let content = ui
+                            .row()
+                            .fill()
+                            .items_center()
+                            .gap(space::SM)
+                            .px(space::SM)
+                            .rounded(radius::ROW);
+                        let content = if i == selected {
+                            content.bg(t.accent.alpha(0.11))
+                        } else {
+                            content
+                        };
+                        content.children(|ui| {
+                            ui.icon(icon)
+                                .size(d::STATUS_ICON)
+                                .text_color(if i == selected {
                                     t.accent
                                 } else {
                                     t.muted_foreground
                                 });
-                                ui.column().w_fill().gap(space::XXS).children(|ui| {
-                                    ui.text(row.label)
-                                        .type_style(d::LABEL)
-                                        .font_medium()
-                                        .w_fill()
-                                        .truncate();
-                                    if !row.detail.is_empty() && row.detail != row.label {
-                                        ui.text(row.detail)
-                                            .type_style(d::CAPTION)
-                                            .muted()
-                                            .w_fill()
-                                            .truncate();
-                                    }
-                                });
-                                ui.text(row.kind).type_style(d::CAPTION).muted();
-                            });
+                            row.draw(ui);
+                            if !tag.is_empty() {
+                                ui.row()
+                                    .border(1, t.border)
+                                    .rounded(radius::SMALL)
+                                    .px(space::XS)
+                                    .h(d::CONTROL.line)
+                                    .items_center()
+                                    .children(|ui| {
+                                        ui.text(tag).type_style(d::CAPTION).muted();
+                                    });
+                            }
                         });
-                    }
-                });
-            }
-            ui.row()
-                .w_fill()
-                .h(d::SMALL_CONTROL)
-                .px(space::SM)
-                .items_center()
-                .children(|ui| {
-                    ui.text(hint)
-                        .type_style(d::CAPTION)
-                        .muted()
-                        .w_fill()
-                        .truncate();
-                    if !rows.is_empty() {
-                        ui.text("↑↓ 选择    ↵ 填入    Esc 关闭")
-                            .type_style(d::CAPTION)
-                            .muted();
-                    }
-                });
+                    });
+                }
+            });
         });
     (panel.rect(), clicked)
+}
+
+impl Row {
+    fn draw(&self, ui: &mut Ui) {
+        let t = ui.theme();
+        let file = matches!(self.kind, Kind::File | Kind::Folder);
+        let start = if file && !self.detail.is_empty() {
+            self.detail.chars().count() as u32 + 1
+        } else {
+            0
+        };
+        ui.rich_text::<()>(|runs| {
+            for (value, offset, muted) in [
+                (self.label.as_str(), start, false),
+                (self.detail.as_str(), 0, true),
+            ] {
+                if value.is_empty() {
+                    continue;
+                }
+                if muted {
+                    runs.text("   ");
+                }
+                let base = if muted {
+                    t.muted_foreground
+                } else {
+                    t.foreground
+                };
+                let mut pos = 0;
+                let mut hit = false;
+                for (i, (byte, _)) in value.char_indices().enumerate() {
+                    let matched =
+                        (!muted || file) && self.hits.binary_search(&(offset + i as u32)).is_ok();
+                    if hit != matched {
+                        if pos < byte {
+                            runs.text(&value[pos..byte]).text_color(if hit {
+                                t.accent
+                            } else {
+                                base
+                            });
+                        }
+                        hit = matched;
+                        pos = byte;
+                    }
+                }
+                runs.text(&value[pos..])
+                    .text_color(if hit { t.accent } else { base });
+            }
+        })
+        .w_fill()
+        .text_size(d::LABEL.size)
+        .line_height(d::LABEL.line)
+        .truncate();
+    }
 }
 
 #[cfg(test)]
@@ -452,14 +807,61 @@ fn completion_respects_caret_and_command_boundaries() {
     assert!(active.files);
     assert_eq!(&text[active.range], "@src/示例");
     assert_eq!(token("/review", 7).unwrap().query, "review");
+    let multiline = "建议先检查\n/rev";
+    assert_eq!(
+        &multiline[token(multiline, multiline.len()).unwrap().range],
+        "/rev"
+    );
     for plain in [
         "dev@example.com",
         "https://host/x",
         "a/b",
+        "内容 /review",
         "/usr/bin",
         "/review 参数",
         "@src/lib.rs ",
     ] {
         assert!(token(plain, plain.len()).is_none(), "{plain}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fuzzy_files_and_selected_skills_keep_their_original_values() {
+    let files = Completions::Files {
+        paths: vec!["src/组件/chat.rs".into(), "src/组件/".into()],
+        truncated: false,
+    };
+    let files = rows(&files, "组cht");
+    assert_eq!(files[0].label, "chat.rs");
+    assert_eq!(files[0].detail, "src/组件");
+    assert_eq!(files[0].hits, [4, 7, 8, 10]);
+    for (agent, invocation) in [
+        ("codex", "$audit"),
+        ("pi", "/skill:audit"),
+        ("grok", "/audit"),
+    ] {
+        let items = rows(
+            &Completions::Commands(vec![helmr_protocol::AgentCommand {
+                invocation: invocation.into(),
+                skill: true,
+                description: String::new(),
+            }]),
+            "adt",
+        );
+        assert_eq!(items[0].label, "/audit");
+        let mut aliases = SkillAliases::default();
+        aliases.entries.insert(
+            0,
+            (agent.into(), items[0].label.clone(), items[0].value.clone()),
+        );
+        let text = "/audit 这段代码\n/audit";
+        assert_eq!(
+            aliases.expand(text, agent),
+            format!("{invocation} 这段代码\n/audit")
+        );
+        assert_eq!(aliases.expand(text, "another-agent"), text);
+        aliases.retain_matches("/auditor ");
+        assert_eq!(aliases.expand(text, agent), text);
     }
 }

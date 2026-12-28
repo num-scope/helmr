@@ -15,6 +15,22 @@ pub struct Catalog {
 }
 
 impl Model {
+    pub fn composer_model(&self) -> Option<&ModelOption> {
+        if self.prefs.selected.is_empty() {
+            return self.draft_model(self.choice()?).ok().flatten();
+        }
+        let session = self.summaries.get(&self.prefs.selected)?;
+        let (id, source) = if let Some(option) = self.options.get(&session.id) {
+            (&option.model, &option.source)
+        } else {
+            (session.model.as_ref()?, session.model_source.as_ref()?)
+        };
+        self.catalog(&session.provider, &self.prefs.folder)?
+            .models
+            .iter()
+            .find(|model| &model.id == id && &model.source == source)
+    }
+
     pub fn catalog(&self, agent: &str, cwd: &str) -> Option<&Catalog> {
         self.catalogs.get(agent)?.get(cwd)
     }

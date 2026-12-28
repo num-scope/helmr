@@ -1241,9 +1241,22 @@ impl Navigation {
             self.hovered_project = hovered_project.cloned();
             ui.request_repaint();
         }
-        if let Some(id) = activity.pin {
+        let SpaceActivity {
+            expand,
+            pin,
+            select,
+            ..
+        } = activity;
+        if let Some((folder, expanded)) = expand {
+            if expanded {
+                m.expanded_history.insert(folder);
+            } else {
+                m.expanded_history.remove(&folder);
+            }
+        }
+        if let Some(id) = pin {
             toggle_agent_pin(&mut m.prefs, id);
-        } else if let Some(id) = activity.select {
+        } else if let Some(id) = select {
             if id == m.prefs.selected {
                 m.focus = true;
             } else {
