@@ -1,0 +1,204 @@
+name: Desktop
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: Branch or SHA of num-scope/helmr-core for an unsigned test build
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    outputs:
+      core: ${{ steps.resolve.outputs.sha }}
+      publish: ${{ steps.resolve.outputs.publish }}
+    steps:
+      - name: Resolve one core commit for all targets
+        id: resolve
+        shell: bash
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          REQUEST: ${{ inputs.core_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=num-scope/helmr-core
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
+            ref="$GITHUB_REF_NAME"
+            [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            gh api "repos/$repo/git/ref/tags/$ref" --silent
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$REQUEST" ]]; then
+            ref="$REQUEST"
+          elif git ls-remote --exit-code --heads "https://github.com/$repo.git" "refs/heads/$BRANCH" >/dev/null; then
+            ref="$BRANCH"
+          else
+            ref=main
+          fi
+          sha=$(gh api "repos/$repo/commits/$(jq -rn --arg ref "$ref" '$ref|@uri')" --jq .sha)
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: helmr
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: num-scope/helmr-core
+          ref: ${{ needs.source.outputs.core }}
+          path: helmr-core
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libfontconfig1-dev
+      - name: Verify desktop
+        working-directory: helmr
+        shell: bash
+        run: |
+          set -eu
+          rustup component add clippy rustfmt
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
+      - name: Verify the paired core
+        working-directory: helmr-core
+        shell: bash
+        run: |
+          set -eu
+          cargo test --locked --workspace
+          cargo build --locked --workspace
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/smoke.py
+
+  resources:
+    if: github.event_name == 'workflow_dispatch' || needs.source.outputs.publish == 'true'
+    needs: source
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: helmr
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: num-scope/helmr-core
+          ref: ${{ needs.source.outputs.core }}
+          path: helmr-core
+          persist-credentials: false
+      - working-directory: helmr
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+          ./scripts/distribution.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distribution
+          path: helmr/target/distribution
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    needs: [source, test, resources]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, channel: win-x64 }
+          - { os: ubuntu-24.04, channel: linux-x64 }
+          - { os: macos-15, channel: osx-arm64 }
+          - { os: macos-15-intel, channel: osx-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: helmr
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: num-scope/helmr-core
+          ref: ${{ needs.source.outputs.core }}
+          path: helmr-core
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distribution
+          path: helmr/target/distribution
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet tool install --global vpk --version 1.2.161
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libfontconfig1-dev squashfs-tools
+      - name: Build native installer
+        working-directory: helmr
+        shell: bash
+        env:
+          HELMR_UPDATE_URL: ${{ vars.HELMR_UPDATE_URL || 'https://helmr.wu-clan.cc/updates' }}
+          HELMR_UPDATE_PUBLIC_KEY: ${{ vars.HELMR_UPDATE_PUBLIC_KEY }}
+          PUBLISH: ${{ needs.source.outputs.publish }}
+        run: |
+          set -eu
+          if [[ "$PUBLISH" == true ]]; then
+            test -n "$HELMR_UPDATE_PUBLIC_KEY"
+            [[ "$HELMR_UPDATE_URL" == https://* ]]
+          else
+            unset HELMR_UPDATE_URL HELMR_UPDATE_PUBLIC_KEY
+          fi
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/package.py "${{ matrix.channel }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.channel }}
+          path: helmr/target/packages/${{ matrix.channel }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [source, package]
+    if: needs.source.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency: helmr-release
+    permissions:
+      contents: write
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: target/artifacts
+      - name: Sign per-platform manifests
+        env:
+          HELMR_UPDATE_SIGNING_KEY: ${{ secrets.HELMR_UPDATE_SIGNING_KEY }}
+          HELMR_UPDATE_PUBLIC_KEY: ${{ vars.HELMR_UPDATE_PUBLIC_KEY }}
+        run: node scripts/sign-release.mjs
+      - name: Publish packages and update feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HELMR_UPDATE_URL: ${{ vars.HELMR_UPDATE_URL || 'https://helmr.wu-clan.cc/updates' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: bash scripts/publish.sh
