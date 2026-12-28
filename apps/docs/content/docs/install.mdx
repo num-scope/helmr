@@ -42,7 +42,7 @@ rustup show active-toolchain
 
 ### 打包 macOS 应用
 
-打包脚本会一起构建桌面端、两个命令行工具，以及供 macOS 和 Linux 远程主机使用的后台程序。即使你暂时只用本机，完整打包也需要下面四个编译目标。
+打包脚本会一起构建桌面端、`helmr` 命令、本机后台，以及供 macOS 和 Linux 远程主机使用的后台程序。即使你暂时只用本机，完整打包也需要下面四个编译目标。
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin \

@@ -1,12 +1,14 @@
 ---
 title: 命令行工具
-description: 定位 helmr-core 和 helmrctl，检查主机能力、管理会话并让新后台生效。
+description: 用 helmr 打开桌面应用、管理本机和 SSH 会话、查看资源并重启后台。
 icon: Terminal
 ---
 
-## 找到两个 CLI
+## 配置命令行
 
-`helmr-core` 用于启动、停止和检查本机后台。`helmrctl` 通过后台查询智能体、管理会话，也可以操作 SSH 主机。两者不会自动加入 `PATH`。
+所有命令都从 `helmr` 开始。在桌面安装包中，直接运行 `helmr` 会打开应用。只安装了 Core 时，直接运行会显示帮助。使用 `helmr --help` 查看命令，使用 `helmr daemon --help` 查看本机后台操作。
+
+安装包不会自动修改 `PATH`。按下面一种方式把程序所在目录加入当前终端的 `PATH`。请保留同目录下的配套程序。若要长期使用，请将该目录加入用户的 `PATH`。
 
 ### Windows
 
@@ -14,11 +16,11 @@ icon: Terminal
 
 ```powershell
 $bin = Join-Path $env:LOCALAPPDATA "Helmr\current"
-& "$bin\helmr-core.exe" status
-& "$bin\helmrctl.exe" sessions
+$env:Path = "$bin;$env:Path"
+helmr --version
 ```
 
-后面的示例使用 Shell 语法。在 PowerShell 中，按上面的写法调用程序，参数保持不变。
+后面的示例在 PowerShell 中也可以直接使用 `helmr`。
 
 ### Linux
 
@@ -28,7 +30,7 @@ $bin = Join-Path $env:LOCALAPPDATA "Helmr\current"
 app="$PWD/Helmr-linux-x64.AppImage"
 dir="$(mktemp -d)"
 (cd "$dir" && "$app" --appimage-extract >/dev/null)
-bin="$dir/squashfs-root/usr/bin"
+export PATH="$dir/squashfs-root/usr/bin:$PATH"
 ```
 
 ### macOS
@@ -36,56 +38,87 @@ bin="$dir/squashfs-root/usr/bin"
 如果你把 Helmr 装在「应用程序」目录，请在终端设置下面的路径。应用放在其他位置时，替换成实际的 `Helmr.app` 路径。
 
 ```sh
-bin="/Applications/Helmr.app/Contents/MacOS"
+export PATH="/Applications/Helmr.app/Contents/MacOS:$PATH"
 ```
 
 如果你刚按[安装与更新](./install.mdx)打包，还没有移动应用，在 `helmr` 仓库根目录执行以下命令。
 
 ```sh
-bin="$PWD/target/release/Helmr.app/Contents/MacOS"
+export PATH="$PWD/target/release/Helmr.app/Contents/MacOS:$PATH"
 ```
 
 ### 从源码构建
 
-开发时也可以在 `helmr` 仓库根目录单独构建两个 CLI，直接使用 `helmr-core` 的编译产物。
+开发时也可以在 `helmr` 仓库根目录单独构建 CLI 和后台。
 
 ```sh
 (cd ../helmr-core && cargo build --release --locked -p helmr-daemon -p helmr-cli)
-bin="$(cd ../helmr-core/target/release && pwd)"
+export PATH="$(cd ../helmr-core/target/release && pwd):$PATH"
 ```
 
-选择上面一种方式设置 `bin`，再在同一终端中运行后续命令。打开新终端后需要重新设置。
+用 `helmr --version` 验证当前终端可以找到命令。
 
 ## 查看主机和会话
 
 ```sh
-"$bin/helmrctl" --help
-"$bin/helmrctl" providers
-"$bin/helmrctl" models codex "$PWD"
-"$bin/helmrctl" sessions
+helmr --help
+helmr providers
+helmr models codex "$PWD"
+helmr sessions
 ```
 
 `providers` 显示可用智能体和能力。`models` 的最后一个参数是项目目录，示例使用当前目录。`sessions` 返回会话摘要，可根据 `id` 找到具体会话。
+
+## 查看后台资源
+
+```sh
+helmr resources
+helmr --host build-server resources
+```
+
+每台主机独立管理会话。`agents` 列出当前驻留的智能体，包含会话 ID、状态、主进程号和常驻内存字节数（`resident_bytes`）。读不到的数值显示为 `null`。内存按主进程统计，可能包含共享页，未计入智能体另行启动的工具。
+
+`sleeping` 表示已释放进程、可在下次发送时唤醒的会话数。休眠不会清空历史，也不会自动重发消息。执行中、等待审批或回答、仍有排队消息和无法恢复的会话不会自动休眠。
+
+以下变量在执行主机启动后台时读取。要让修改生效，需要完整停止并重新启动后台。
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `HELMR_IDLE_SECONDS` | `900` | 空闲达到该秒数后，在下一次检查时休眠。设为 `0` 关闭计时回收 |
+| `HELMR_MAX_AGENTS` | `32` | 每台主机同时驻留的会话数上限，取值 1 到 1024 |
+| `HELMR_AGENT_MEMORY_MIB` | `0` | 智能体主进程常驻内存总量的软限制，单位 MiB。设为 `0` 关闭 |
+
+达到上限时，后台优先释放空闲最久且可恢复的智能体。若没有足够的空闲资源，新建或唤醒会话会收到 `agent_limit`。内存检查最多间隔 30 秒，工作中的智能体可能超过软限制。
 
 ## 检查并重启后台
 
 遇到「请更新此主机上的 Helmr 后台」时，先确认应用和后台程序已更新。开发版和正式版默认共用后台，重新编译或打开新窗口后，旧进程可能仍在运行。
 
 ```sh
-"$bin/helmr-core" status
+helmr status
 ```
 
-记录进程号 `pid` 和运行数量 `running`。若提示 `daemon not running`，直接执行下面的启动命令，跳过 `stop`。
+如果状态中有 `holder_pid`，可单独重启会话引擎。先等 Git 操作和附件上传完成。
+
+```sh
+helmr daemon restart
+```
+
+命令返回后，`pid` 会变化，`holder_pid` 保持不变。托管进程会保留正在执行的智能体、审批请求和待写入的输出。客户端连接会短暂中断。执行主机上的引擎意外退出时，托管进程也会尝试重启引擎。
+
+### 完整更新或停止
+
+从没有 `holder_pid` 的旧版本升级、更换托管进程或修改启动环境时，需要完整重启。若提示 `daemon not running`，直接执行下面的启动命令，跳过停止操作。
 
 <Callout type="warn" title="先处理正在运行的任务">
-  停止后台会中断任务。请等任务结束，保存草稿，退出连接该后台的桌面端，确认 `running` 为 `0` 且没有需要保留的活动会话，再执行停止操作。
+  完整停止后台会终止所有智能体进程。请等任务和审批结束，保存草稿，再退出连接该后台的桌面端。`running` 包含仍在内存中的空闲会话。使用 `helmr daemon stop-if-idle` 可以在仍有任务、审批、Git 操作或上传时拒绝停止。
 </Callout>
 
 ```sh
-"$bin/helmr-core" stop
-"$bin/helmr-core" daemon --detach
-"$bin/helmr-core" status
-"$bin/helmrctl" providers
+helmr daemon stop-if-idle
+helmr daemon start
+helmr status
+helmr providers
 ```
 
 确认 `pid` 已变化，且 `providers` 的输出包含 `"completions":true`，再打开 Helmr。使用 `/resume` 需要 `"native_history":true`，Codex 上下文压缩需要 `"codex_commands":true`。即使两个构建显示相同版本号，进程实际提供的能力也可能不同。
@@ -95,21 +128,21 @@ bin="$(cd ../helmr-core/target/release && pwd)"
 下面的命令会在当前目录创建 Codex 会话。请在项目根目录运行，并将后续命令中的 `SESSION_ID` 换成创建结果里的 `id`。
 
 ```sh
-"$bin/helmrctl" create codex "$PWD"
-"$bin/helmrctl" send SESSION_ID "只读检查这个项目，列出启动入口"
-"$bin/helmrctl" watch SESSION_ID
+helmr create codex "$PWD"
+helmr send SESSION_ID "只读检查这个项目，列出启动入口"
+helmr watch SESSION_ID
 ```
 
-按 <kbd>Ctrl C</kbd> 退出监听，任务仍由后台执行。要中断当前任务，需要用当前会话 ID 和对应的 `active_turn_id` 执行 `helmrctl interrupt SESSION_ID TURN_ID`。
+按 <kbd>Ctrl C</kbd> 退出监听，任务仍由后台执行。要中断当前任务，需要用当前会话 ID 和对应的 `active_turn_id` 执行 `helmr interrupt SESSION_ID TURN_ID`。
 
 ## 查询远端
 
 将 `build-server` 换成 SSH 别名，路径使用远端主机上的绝对路径。
 
 ```sh
-"$bin/helmrctl" --host build-server status
-"$bin/helmrctl" --host build-server providers
-"$bin/helmrctl" --host build-server models codex /home/developer/web
+helmr --host build-server status
+helmr --host build-server providers
+helmr --host build-server models codex /home/developer/web
 ```
 
-若需要远端安装确认，请在桌面端[管理主机](./remote.mdx)。`helmr-core stop` 只作用于运行该命令的主机。
+若需要远端安装确认，请在桌面端[管理主机](./remote.mdx)。`helmr daemon stop` 只作用于运行该命令的主机。

@@ -10,7 +10,7 @@ Helmr 是面向多项目开发的原生桌面应用，支持 macOS、Windows 和
 
 - 输入 `@` 引用项目文件，输入 `/` 查看[命令和技能](https://helmr.wu-clan.cc/docs/chat/)。用 `/resume` 继续终端中的对话。
 - 在输入框下方调整[权限和思考强度](https://helmr.wu-clan.cc/docs/models/)。
-- 安装包自带后台 `helmr-core` 和命令行工具 `helmrctl`。查看[安装与更新](https://helmr.wu-clan.cc/docs/install/)或[CLI 路径与后台重启步骤](https://helmr.wu-clan.cc/docs/cli/)。
+- [配置命令行](https://helmr.wu-clan.cc/docs/cli/)后，运行 `helmr` 打开桌面应用，`helmr sessions` 查看会话，`helmr daemon restart` 重启会话引擎。安装步骤见[安装与更新](https://helmr.wu-clan.cc/docs/install/)。
 
 ## 从源码运行
 

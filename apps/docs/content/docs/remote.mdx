@@ -38,11 +38,11 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes build-server 'whoami && pwd'
 
 ## 远端能力与本机不同
 
-用[命令行工具](./cli.mdx)分别查询两台主机。以下命令假设已经按该页设置了 `bin` 变量。
+用[命令行工具](./cli.mdx)分别查询两台主机。以下命令假设已经按该页配置了 `PATH`。
 
 ```sh
-"$bin/helmrctl" providers
-"$bin/helmrctl" --host build-server providers
+helmr providers
+helmr --host build-server providers
 ```
 
 只有远端缺少 `completions` 时，要更新远端后台。本机后台重启不会替换远端的进程。
