@@ -5,6 +5,7 @@ case ${1:-} in
     --dev)
         profile=debug
         cargo build --locked
+        (cd ../helmr-core && cargo build --locked)
         ;;
     "")
         profile=release
@@ -16,7 +17,7 @@ esac
 version=$(cargo metadata --locked --no-deps --format-version 1 | plutil -extract packages.0.version raw -)
 out="$PWD/target/$profile"
 app="$out/Helmr.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/Resources"
 cp assets/agents/NOTICE.txt "$app/Contents/Resources/Agent-Icons-NOTICE.txt"
 if [ "$profile" = release ]; then
     ./scripts/remote-cores.sh "$app/Contents/Resources/cores"
@@ -38,7 +39,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Helmr</string>
 <key>CFBundleDisplayName</key><string>Helmr</string>
 <key>CFBundleIdentifier</key><string>com.numscope.helmr</string>
-<key>CFBundleExecutable</key><string>helmr</string>
+<key>CFBundleExecutable</key><string>helmr-desktop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>45</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
@@ -46,16 +47,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-if [ "$profile" = release ]; then
-    cp ../helmr-core/target/release/helmr-core ../helmr-core/target/release/helmrctl "$tmp/"
-    mv "$tmp/helmr-core" "$tmp/helmrctl" "$app/Contents/MacOS/"
-    codesign --force --sign - "$app/Contents/MacOS/helmrctl"
-    codesign --force --sign - "$app/Contents/MacOS/helmr-core"
-else
+if [ "$profile" = debug ]; then
     plutil -replace CFBundleIdentifier -string com.numscope.helmr.dev "$app/Contents/Info.plist"
 fi
-cp "$out/helmr" "$tmp/helmr"
-mv "$tmp/helmr" "$app/Contents/MacOS/"
+mkdir "$tmp/MacOS"
+cp "$out/helmr-desktop" "../helmr-core/target/$profile/helmr" "../helmr-core/target/$profile/helmr-core" "$tmp/MacOS/"
+codesign --force --sign - "$tmp/MacOS/helmr"
+codesign --force --sign - "$tmp/MacOS/helmr-core"
+if [ -d "$app/Contents/MacOS" ]; then
+    mv "$app/Contents/MacOS" "$tmp/previous"
+fi
+mv "$tmp/MacOS" "$app/Contents/MacOS"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 touch "$app"

@@ -25,9 +25,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-if [ -z "${HELMR_CORE:-}" ] && [ ! -x ../helmr-core/target/release/helmr-core ] && [ ! -x ../helmr-core/target/debug/helmr-core ]; then
-    (cd ../helmr-core && cargo build --locked -p helmr-daemon)
-fi
 ./scripts/package-macos.sh --dev
 
 # Keep the desktop alive until the new bundle builds and verifies successfully.
@@ -39,6 +36,6 @@ cargo watch --postpone -d 0.55 -w src -w assets -w Cargo.toml -w Cargo.lock -w s
 watcher=$!
 while :; do
     status=0
-    "$PWD/target/debug/Helmr.app/Contents/MacOS/helmr" <&3 || status=$?
+    "$PWD/target/debug/Helmr.app/Contents/MacOS/helmr-desktop" <&3 || status=$?
     [ "$status" = 75 ] || exit "$status"
 done

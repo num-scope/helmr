@@ -60,14 +60,13 @@ def main():
             data.mkdir()
             shutil.copy2(resources / "Helmr.icns", data)
             (stage / "Contents/Info.plist").write_bytes(plistlib.dumps({
-                "CFBundleExecutable": "helmr", "CFBundleName": "Helmr",
+                "CFBundleExecutable": "helmr-desktop", "CFBundleName": "Helmr",
                 "CFBundleIdentifier": "com.numscope.helmr", "CFBundlePackageType": "APPL",
                 "CFBundleIconFile": "Helmr.icns", "CFBundleShortVersionString": release,
                 "CFBundleVersion": release, "NSHighResolutionCapable": True,
                 "LSMinimumSystemVersion": "13.0", "NSPrincipalClass": "NSApplication",
             }))
-        for name in ["helmr", "helmr-core", "helmrctl"]:
-            root = ROOT if name == "helmr" else CORE
+        for root, name in [(ROOT, "helmr-desktop"), (CORE, "helmr"), (CORE, "helmr-core")]:
             shutil.copy2(root / "target" / target / "release" / (name + suffix), binaries)
         shutil.copytree(resources / "cores", data / "cores")
         for triple in ("aarch64-apple-darwin", "x86_64-apple-darwin",
@@ -80,7 +79,7 @@ def main():
         cmd = [
             "vpk", "pack", "--packId", "Helmr", "--packTitle", "Helmr", "--packAuthors", "NumScope",
             "--packVersion", release, "--channel", channel, "--runtime", channel,
-            "--mainExe", "helmr" + suffix, "--packDir", str(stage), "--outputDir", str(out),
+            "--mainExe", "helmr-desktop" + suffix, "--packDir", str(stage), "--outputDir", str(out),
             "--icon", str(resources / icon), "--delta", "None",
         ]
         if sys.platform == "darwin":
