@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Package URLs are immutable. Publish all payloads before moving the update feeds.
 set -euo pipefail
+source "$(dirname "$0")/verify-upload.sh"
 cd target/publish
 tag=${GITHUB_REF_NAME:?}
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -21,12 +22,7 @@ if [[ -n ${R2_BUCKET:-}${R2_ACCOUNT_ID:-}${AWS_ACCESS_KEY_ID:-}${AWS_SECRET_ACCE
     aws s3 cp . "s3://$R2_BUCKET/$tag/" --recursive \
         --endpoint-url "$endpoint" --cache-control 'public,max-age=31536000,immutable'
     for package in *.nupkg *-Setup.exe *-Setup.pkg *.AppImage; do
-        source=$(curl --fail --silent --show-error --retry 4 -I -o /dev/null \
-            -w '%header{x-helmr-source}' "$HELMR_UPDATE_URL/$tag/$package")
-        if [[ $source != r2 ]]; then
-            echo "Pages cannot read $tag/$package from the production R2 binding" >&2
-            exit 1
-        fi
+        verify_upload "$tag/$package" "$package"
     done
 fi
 gh release create "$tag" --verify-tag --generate-notes --title "Helmr $tag" --latest ./*

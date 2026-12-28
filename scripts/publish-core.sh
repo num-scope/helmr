@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Promote all four signed feeds together. Never change the desktop version pointer.
 set -euo pipefail
+source "$(dirname "$0")/verify-upload.sh"
 tag=${CORE_TAG:?}
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ ${R2_ACCOUNT_ID:?} =~ ^[a-f0-9]{32}$ && ${HELMR_UPDATE_URL:?} =~ ^https://[a-zA-Z0-9.-]+/updates$ ]]
@@ -29,7 +30,7 @@ for platform in macos-aarch64 macos-x86_64 linux-x86_64 windows-x86_64; do
     file="core-$platform.json"
     aws s3 cp "$file" "$prefix/$tag/$file" --endpoint-url "$endpoint" \
         --content-type application/json --cache-control 'public,max-age=31536000,immutable'
-    curl --fail --silent --show-error --retry 3 "$HELMR_UPDATE_URL/core/$tag/$file" | cmp - "$file"
+    verify_upload "core/$tag/$file" "$file"
 done
 printf '%s' "$tag" | aws s3 cp - "$prefix/latest/version" \
     --endpoint-url "$endpoint" --cache-control 'no-store' --content-type text/plain

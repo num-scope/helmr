@@ -34,6 +34,13 @@ jobs:
           if [[ "$status" == 200 ]]; then
             current=$(jq -er '.feed | fromjson | .version' current.json)
             if [[ "v$current" == "$core" ]]; then exit 0; fi
+          elif [[ "$status" == 403 ]]; then
+            # When the edge rejects hosted runners, avoid re-signing a release every half hour.
+            published=$(gh api "repos/num-scope/helmr-core/releases/tags/$core" --jq .published_at)
+            signed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow core-updates.yml \
+              --branch "$desktop" --event workflow_dispatch --status success --limit 1 \
+              --json createdAt --jq '.[0].createdAt // empty')
+            if [[ "$signed" > "$published" ]]; then exit 0; fi
           elif [[ "$status" != 404 ]]; then
             exit 1
           fi
