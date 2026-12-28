@@ -90,6 +90,20 @@ helmr --host build-server resources
 
 达到上限时，后台优先释放空闲最久且可恢复的智能体。若没有足够的空闲资源，新建或唤醒会话会收到 `agent_limit`。内存检查最多间隔 30 秒，工作中的智能体可能超过软限制。
 
+## 独立更新本机 Core
+
+```sh
+helmr version
+helmr update --check
+helmr update
+```
+
+`helmr version` 显示随安装包提供的版本（`bundled`）、本机启动时选用的版本（`installed`）、当前引擎（`running`）、托管进程（`holder`）和协议代际（`protocol`）。后台停止时，运行中的两个版本显示为 `null`。查看 CLI 自身版本用 `helmr --version`。
+
+`helmr update --check` 只检查更新，`available` 是可安装的新版本。`helmr update` 会校验并安装兼容的本机 Core。两条命令都不会启动已停止的后台，也不接受 `--host`。
+
+运行中的引擎会重新连接原托管进程。两个版本暂时不同属于正常情况，常驻智能体释放且后台空闲后，托管进程才会升级。使用 `helmr resources` 查看常驻会话。若提示协议不兼容，请先升级桌面端或配套 CLI。
+
 ## 检查并重启后台
 
 遇到「请更新此主机上的 Helmr 后台」时，先确认应用和后台程序已更新。开发版和正式版默认共用后台，重新编译或打开新窗口后，旧进程可能仍在运行。
@@ -108,7 +122,7 @@ helmr daemon restart
 
 ### 完整更新或停止
 
-从没有 `holder_pid` 的旧版本升级、更换托管进程或修改启动环境时，需要完整重启。若提示 `daemon not running`，直接执行下面的启动命令，跳过停止操作。
+从不支持独立更新的旧版本升级、手动更换托管进程或修改启动环境时，需要完整重启。若提示 `daemon not running`，直接执行下面的启动命令，跳过停止操作。
 
 <Callout type="warn" title="先处理正在运行的任务">
   完整停止后台会终止所有智能体进程。请等任务和审批结束，保存草稿，再退出连接该后台的桌面端。`running` 包含仍在内存中的空闲会话。使用 `helmr daemon stop-if-idle` 可以在仍有任务、审批、Git 操作或上传时拒绝停止。
