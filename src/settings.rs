@@ -39,7 +39,7 @@ impl Section {
             return true;
         }
         let terms = match self {
-            Self::General => "对话 发送消息 换行 enter",
+            Self::General => "对话 发送消息 换行 enter 更新 版本 检查升级",
             Self::Appearance => {
                 "主题 配色 强调色 文字字号 跟随系统 浅色 深色 界面缩放 放大 缩小 显示项目颜色"
             }
@@ -62,6 +62,7 @@ pub fn window() -> Window {
 
 #[derive(Default)]
 pub struct Panel {
+    pub(crate) updates: crate::updates::Updates,
     section: Section,
     query: String,
     recording: Option<usize>,
@@ -383,7 +384,11 @@ impl Panel {
                                 ui.text(title).font_semibold().type_style(d::CONTROL);
                             }
                             match self.section {
-                                Section::General => general(ui, m),
+                                Section::General => {
+                                    general(ui, m);
+                                    ui.separator();
+                                    self.updates.show(ui);
+                                }
                                 Section::Appearance => appearance(ui, m),
                                 Section::Keys => self.shortcuts(ui, m),
                                 Section::Alerts => alerts(ui, m, notifications),

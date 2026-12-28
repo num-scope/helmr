@@ -19,6 +19,7 @@ mod quick;
 mod settings;
 mod sidebar;
 mod state;
+mod updates;
 mod workspace;
 mod worktree;
 
@@ -50,6 +51,9 @@ fn theme(dark: bool, accent: usize) -> Theme {
 }
 
 fn main() -> Result<(), cpui::Error> {
+    velopack::VelopackApp::build()
+        .set_auto_apply_on_startup(false)
+        .run();
     #[cfg(target_os = "macos")]
     let _notification_delegate = notifications::macos::install();
     let prefs = Prefs::load();
@@ -291,7 +295,17 @@ impl App for Desktop {
         }
         let m = self.model.as_mut().unwrap();
         m.poll();
+        self.settings.updates.tick(ui);
         if ui.window() == settings::window() {
+            self.settings.updates.unsaved =
+                std::iter::once(&*m)
+                    .chain(self.inactive.values())
+                    .any(|model| {
+                        !model.pending.is_empty()
+                            || model.saving_bot
+                            || model.drafts.values().any(|text| !text.trim().is_empty())
+                            || model.files.values().any(|files| !files.is_empty())
+                    });
             self.notifications.dispatch(ui, m, false);
             self.settings.show(
                 ui,
