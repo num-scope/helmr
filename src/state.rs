@@ -273,6 +273,12 @@ impl Model {
 
     pub fn preferred_permission(&self, cwd: &str, provider: &str) -> Option<String> {
         let modes = &self.capabilities.get(provider)?.permission_modes;
+        // Pi's native tools can write and run commands without asking.
+        let default_mode = if provider == "pi" {
+            "on-request"
+        } else {
+            "native"
+        };
         let saved = self
             .prefs
             .permission_modes
@@ -281,9 +287,12 @@ impl Model {
         saved
             .filter(|mode| {
                 modes.contains(mode)
-                    && !matches!(mode.as_str(), "danger-full-access" | "always-approve")
+                    && !matches!(
+                        mode.as_str(),
+                        "danger-full-access" | "always-approve" | "pi-native"
+                    )
             })
-            .or_else(|| modes.iter().find(|mode| *mode == "native"))
+            .or_else(|| modes.iter().find(|mode| *mode == default_mode))
             .cloned()
     }
 

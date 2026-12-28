@@ -62,7 +62,7 @@ fn label(value: &str) -> &str {
         "persistent" => "Persistent",
         "fast" => "快速",
         "standard" => "标准",
-        "native" => "跟随配置",
+        "native" | "pi-native" => "跟随配置",
         "read-only" => "监督",
         "workspace-write" => "自动接受修改",
         "auto-review" => "自动",
@@ -95,8 +95,23 @@ fn picker(ui: &mut Ui, title: &str, values: &[String], current: Option<&str>) ->
     answer
 }
 
-fn permission_info(mode: &str) -> (I, &'static str) {
-    match mode {
+fn permission_info<'a>(provider: &str, mode: &'a str) -> (I, &'a str, &'static str) {
+    let (icon, description) = match mode {
+        "read-only" if provider == "pi" => {
+            return (I::Eye, "只读", "仅启用 read、grep、find、ls 工具");
+        }
+        "on-request" if provider == "pi" => (
+            I::UserCheck,
+            "读取和搜索无需审批，修改文件或执行命令前询问你",
+        ),
+        "danger-full-access" if provider == "pi" => (
+            I::Unlock,
+            "允许 Pi 使用内置工具修改文件和执行命令，无需审批",
+        ),
+        "pi-native" => (
+            I::Shield,
+            "由 Pi 选择工具、扩展和 MCP，恢复对话时可能沿用历史工具",
+        ),
         "read-only" => (I::Eye, "默认只读，写入时需你批准"),
         "workspace-write" => (I::Edit, "可修改工作区，额外权限由你审批"),
         "auto-review" => (I::ShieldCheck, "可修改工作区，由 Codex 审核额外权限"),
@@ -106,19 +121,25 @@ fn permission_info(mode: &str) -> (I, &'static str) {
         "always-approve" => (I::Infinity, "批准所有工具调用，不再询问"),
         "native" => (I::Shield, "沿用智能体配置，可能包含完全访问"),
         _ => (I::Shield, "使用执行主机上的智能体权限配置"),
-    }
+    };
+    (icon, label(mode), description)
 }
 
-fn permission_picker(ui: &mut Ui, modes: &[String], current: &str) -> Option<String> {
+fn permission_picker(
+    ui: &mut Ui,
+    provider: &str,
+    modes: &[String],
+    current: &str,
+) -> Option<String> {
     let mut selected = None;
     ui.column().w_fill().gap(space::XXS).children(|ui| {
         for mode in modes {
-            if mode == "native" {
+            if matches!(mode.as_str(), "native" | "pi-native") {
                 ui.menu_separator();
             }
-            let (icon, description) = permission_info(mode);
+            let (icon, title, description) = permission_info(provider, mode);
             if ui
-                .menu_item(label(mode))
+                .menu_item(title)
                 .icon(icon)
                 .description(description)
                 .checked(mode == current)
@@ -315,9 +336,10 @@ impl Controls {
         }
         let Some(model) = current else {
             if let Some(mode) = settings.permission_mode.as_deref() {
-                ui.button(label(mode))
+                let (icon, title, _) = permission_info(&provider, mode);
+                ui.button(title)
                     .ghost()
-                    .icon(permission_info(mode).0)
+                    .icon(icon)
                     .small()
                     .disabled(true)
                     .tooltip("模型不可用，请重新选择模型")
@@ -484,11 +506,11 @@ impl Controls {
         {
             let modes = &caps.permission_modes;
             let mode = current.unwrap_or(&modes[0]);
-            let (icon, description) = permission_info(mode);
+            let (icon, title, description) = permission_info(provider, mode);
             let locked = !fresh && !caps.permission_change && provider == "grok";
             let enabled = can_change && !locked;
             let btn = ui
-                .button(label(mode))
+                .button(title)
                 .small()
                 .ghost()
                 .icon(icon)
@@ -500,7 +522,7 @@ impl Controls {
                 description
             };
             let trigger = if compact { btn.icon_only() } else { btn }
-                .tooltip(format!("{} · {tip}", label(mode)))
+                .tooltip(format!("{title} · {tip}"))
                 .response();
             if trigger.clicked() {
                 self.confirm = None;
@@ -520,7 +542,9 @@ impl Controls {
                         .filter(|(owner, mode)| owner == &key && modes.contains(mode))
                     {
                         ui.text(format!("允许{}？", label(danger))).font_semibold();
-                        ui.text(if danger == "auto" {
+                        ui.text(if danger == "pi-native" {
+                            "Pi 可能沿用历史工具并加载扩展或 MCP，修改文件和执行命令时可能不再询问。"
+                        } else if danger == "auto" {
                             "由 Grok 自动判断工具调用风险，并在需要时请求确认。"
                         } else if danger == "always-approve" {
                             "本次对话将自动批准所有工具调用。"
@@ -542,10 +566,10 @@ impl Controls {
                                     ui.close_popover();
                                 }
                             });
-                    } else if let Some(next) = permission_picker(ui, modes, mode) {
+                    } else if let Some(next) = permission_picker(ui, provider, modes, mode) {
                         if matches!(
                             next.as_str(),
-                            "danger-full-access" | "always-approve" | "auto"
+                            "danger-full-access" | "always-approve" | "auto" | "pi-native"
                         ) && mode != next
                         {
                             self.confirm = Some((key.clone(), next));
@@ -577,7 +601,7 @@ impl Controls {
                 .icon(I::Eye)
                 .disabled(true);
             if compact { btn.icon_only() } else { btn }
-                .tooltip("Pi 只读 · 仅启用 read、grep、find、ls 工具")
+                .tooltip("当前 Core 未提供 Pi 权限选项，更新执行主机的 Core 后可切换")
                 .response();
         }
         None
