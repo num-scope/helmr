@@ -83,7 +83,10 @@ jobs:
           set -eu
           cargo test --locked --workspace
           cargo build --locked --workspace
-          ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/smoke.py
+      - name: Verify daemon and CLI
+        working-directory: helmr-core
+        timeout-minutes: 2
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/smoke.py
 
   resources:
     if: github.event_name == 'workflow_dispatch' || needs.source.outputs.publish == 'true'
