@@ -127,9 +127,13 @@ fn icon(ui: &mut Ui, i: I, label: &str) -> bool {
 }
 
 fn icon_button(ui: &mut Ui, i: I, label: &str) -> Response {
+    sized_icon_button(ui, i, label, d::ICON)
+}
+
+fn sized_icon_button(ui: &mut Ui, i: I, label: &str, size: i32) -> Response {
     // CPUI sizes button glyphs two pixels above the control font.
     let mut theme = ui.theme();
-    theme.font_size_sm = (d::ICON - 2) as f32;
+    theme.font_size_sm = (size - 2) as f32;
     ui.with_theme(theme, |ui| {
         ui.button(label)
             .icon(i)
@@ -231,7 +235,7 @@ fn chat_panel(
         .pr(space::SM)
         .pb(space::SM)
         .children(|ui| {
-            let first_tab_active = sidebar::tabs(ui, m);
+            let first_tab_active = sidebar::tabs(ui, m, &mut nav.close_agent);
             ui.column()
                 .fill()
                 .bg(t.background)
@@ -418,6 +422,7 @@ impl Desktop {
                 quick::DIALOG,
                 chat::resume::DIALOG,
                 "discard-draft",
+                sidebar::close::DIALOG,
                 media::VIEWER,
                 "project",
                 "space",
@@ -495,6 +500,7 @@ impl Desktop {
             self.nav.reveal_selection();
         }
         self.nav.dialogs(ui, m);
+        self.nav.close_agent.dialog(ui, m, &mut self.inactive);
         self.nav.machines.dialogs(ui, m, &self.inactive);
         self.nav.git.dialog(ui, m);
         self.chat.bots.dialog(ui, m);

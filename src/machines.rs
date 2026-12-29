@@ -35,17 +35,6 @@ fn glyph(host: &str) -> I {
     }
 }
 
-// An icon layered above a sibling button would otherwise intercept its clicks.
-fn overlay_icon(ui: &mut Ui, icon: I, size: i32, color: cpui::Color) {
-    ui.canvas(size, size).pointer_events_none().paint(move |p| {
-        p.icon(
-            icon,
-            cpui::Rect::new(0., 0., size as f32, size as f32),
-            color,
-        );
-    });
-}
-
 pub(crate) fn hosts(m: &Model) -> impl Iterator<Item = &str> {
     std::iter::once("").chain(m.prefs.settings.hosts.iter().map(String::as_str))
 }
@@ -74,12 +63,12 @@ impl Status {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Saved => "未连接",
-            Self::Connecting => "连接中",
-            Self::NeedsInstall => "待安装",
-            Self::Installing => "安装中",
-            Self::Connected => "已连接",
-            Self::Disconnected => "连接失败",
+            Self::Saved => tr!("disconnected"),
+            Self::Connecting => tr!("connecting"),
+            Self::NeedsInstall => tr!("install-required"),
+            Self::Installing => tr!("installing"),
+            Self::Connected => tr!("connected"),
+            Self::Disconnected => tr!("connection-failed"),
         }
     }
 
@@ -119,23 +108,14 @@ impl Panel {
                         .small()
                         .w_fill()
                         .ghost()
-                        .aria_label(format!("切换主机，{}", name(host)))
+                        .aria_label(tr!("switch-host-host", host = name(host)))
                         .aria_description(state.label())
                         .response()
                 });
                 if collapsed {
-                    overlay_icon(ui, glyph(host), d::ICON, ink);
+                    d::overlay_icon(ui, glyph(host), d::ICON, ink);
                 } else {
-                    ui.row()
-                        .pl(space::SM)
-                        .pr(space::XS)
-                        .gap(space::SM)
-                        .items_center()
-                        .children(|ui| {
-                            overlay_icon(ui, glyph(host), d::ICON, ink);
-                            ui.text(name(host)).type_style(d::LABEL).truncate();
-                            overlay_icon(ui, I::ChevronDown, d::STATUS_ICON, ink);
-                        });
+                    crate::sidebar::Selector::Host(glyph(host)).label(ui, name(host));
                 }
                 button
             });
@@ -157,7 +137,7 @@ impl Panel {
                         .icon(glyph(h))
                         .aria_label(name(h))
                         .aria_description(if current {
-                            format!("当前主机，{}", status.label())
+                            tr!("current-host-status", status = status.label())
                         } else {
                             status.label().to_string()
                         })
@@ -173,7 +153,7 @@ impl Panel {
                             ui.text(name(h)).type_style(d::LABEL).w_fill().truncate();
                             if current {
                                 let accent = ui.theme().accent;
-                                overlay_icon(ui, I::Check, d::STATUS_ICON, accent);
+                                d::overlay_icon(ui, I::Check, d::STATUS_ICON, accent);
                             } else if status != Status::Saved {
                                 status.dot(ui);
                             }
@@ -189,10 +169,14 @@ impl Panel {
                 ui.request_repaint();
             }
             ui.menu_separator();
-            if ui.menu_item("添加主机").icon(I::Plus).clicked() {
+            if ui.menu_item(tr!("add-host")).icon(I::Plus).clicked() {
                 self.open_add(ui);
             }
-            if ui.menu_item("管理主机").icon(I::Settings).clicked() {
+            if ui
+                .menu_item(tr!("manage-hosts"))
+                .icon(I::Settings)
+                .clicked()
+            {
                 ui.open_dialog(MANAGE);
             }
         });
@@ -261,13 +245,13 @@ impl Panel {
                             if current
                                 && !matches!(status, Status::Disconnected | Status::NeedsInstall)
                             {
-                                ui.text("当前主机").type_style(d::CAPTION).muted();
+                                ui.text(tr!("current-host")).type_style(d::CAPTION).muted();
                             } else {
                                 let action = match status {
-                                    Status::Saved => "连接",
-                                    Status::NeedsInstall => "查看安装",
-                                    Status::Disconnected => "重新连接",
-                                    _ => "切换",
+                                    Status::Saved => tr!("connect"),
+                                    Status::NeedsInstall => tr!("review-installation"),
+                                    Status::Disconnected => tr!("reconnect"),
+                                    _ => tr!("switch"),
                                 };
                                 if ui
                                     .button(action)
@@ -282,7 +266,7 @@ impl Panel {
                             if !current
                                 && !h.is_empty()
                                 && status != Status::Installing
-                                && d::remove_icon(ui, I::Trash, "移除主机")
+                                && d::remove_icon(ui, I::Trash, tr!("remove-host"))
                             {
                                 self.removing = h.to_owned();
                                 ui.open_dialog(REMOVE);
@@ -320,7 +304,7 @@ impl Panel {
             .justify_end()
             .children(|ui| {
                 if ui
-                    .button("添加主机")
+                    .button(tr!("add-host"))
                     .icon(I::Plus)
                     .small()
                     .outline()
@@ -354,9 +338,9 @@ impl Panel {
         let t = ui.theme();
         if !self.aliases.is_empty() {
             ui.row().w_fill().items_center().children(|ui| {
-                ui.text("来自 ~/.ssh/config").type_style(d::LABEL).muted();
+                ui.text(tr!("from-ssh-config")).type_style(d::LABEL).muted();
                 ui.spacer();
-                ui.text(format!("{} 个别名", self.aliases.len()))
+                ui.text(tr!("ssh-alias-count", count = self.aliases.len()))
                     .type_style(d::CAPTION)
                     .muted();
             });
@@ -376,12 +360,12 @@ impl Panel {
                                         .text_color(t.muted_foreground);
                                     ui.text(h).type_style(d::LABEL).w_fill().truncate();
                                     if saved.iter().any(|s| s.eq_ignore_ascii_case(h)) {
-                                        ui.text("已添加").type_style(d::CAPTION).muted();
+                                        ui.text(tr!("added")).type_style(d::CAPTION).muted();
                                     } else if ui
-                                        .button("添加")
+                                        .button(tr!("bot-add"))
                                         .small()
                                         .outline()
-                                        .aria_label(format!("添加 {h}"))
+                                        .aria_label(tr!("add-h", h = h))
                                         .clicked()
                                     {
                                         selected = Some(h.clone());
@@ -400,8 +384,8 @@ impl Panel {
             .children(|ui| {
                 let submit = ui
                     .text_input(&mut self.address)
-                    .aria_label("SSH 主机")
-                    .placeholder("SSH 别名或 user@host")
+                    .aria_label(tr!("ssh-host"))
+                    .placeholder(tr!("ssh-alias-or-user-host"))
                     .w_fill()
                     .clearable()
                     .autofocus()
@@ -412,7 +396,7 @@ impl Panel {
                     .iter()
                     .any(|s| s == alias || (!alias.contains('@') && s.eq_ignore_ascii_case(alias)));
                 let click = ui
-                    .button(if exists { "已添加" } else { "添加" })
+                    .button(if exists { tr!("added") } else { tr!("bot-add") })
                     .primary()
                     .disabled(!valid || exists)
                     .clicked();
@@ -421,16 +405,16 @@ impl Panel {
                 }
             });
         if !self.address.trim().is_empty() && !helmr_client::valid_host(self.address.trim()) {
-            ui.text("请输入 SSH 别名或 user@host，端口请在 SSH 配置中指定")
+            ui.text(tr!("enter-an-ssh-alias-or-user"))
                 .w_fill()
                 .type_style(d::CAPTION)
                 .text_color(t.danger);
         } else if self.read_error {
-            ui.text("无法读取 ~/.ssh/config，可手动输入主机")
+            ui.text(tr!("ssh-config-unreadable"))
                 .type_style(d::CAPTION)
                 .muted();
         } else {
-            ui.text("连接时会自动检测远端服务，缺少时可一键安装")
+            ui.text(tr!("remote-core-hint"))
                 .w_fill()
                 .type_style(d::CAPTION)
                 .muted();
@@ -440,11 +424,11 @@ impl Panel {
 
     pub fn dialogs(&mut self, ui: &mut Ui, m: &mut Model, peers: &Peers) {
         ui.dialog(MANAGE)
-            .title("管理主机")
+            .title(tr!("manage-hosts"))
             .children(|ui| self.manage(ui, m, peers));
         if let Some(Some(host)) = ui
             .dialog(ADD)
-            .title("添加主机")
+            .title(tr!("add-host"))
             .children(|ui| self.add_form(ui, m))
         {
             m.prefs.settings.hosts.push(host);
@@ -455,9 +439,9 @@ impl Panel {
             }
         }
         if ui.with_theme(d::confirmation(ui.theme()), |ui| {
-            ui.alert_dialog(REMOVE, format!("移除主机「{}」？", self.removing))
-                .description("仅从 Helmr 列表移除并断开连接。SSH 配置和远端任务会保留。")
-                .confirm("移除")
+            ui.alert_dialog(REMOVE, tr!("remove-host-confirm", host = &self.removing))
+                .description(tr!("remove-host-description"))
+                .confirm(tr!("remove"))
                 .danger()
                 .confirmed()
         }) && self.removing != m.prefs.host
@@ -482,22 +466,22 @@ pub fn setup(ui: &mut Ui, m: &mut Model) {
                 .size(d::WELCOME_MARK)
                 .text_color(t.muted_foreground);
             let Some(request) = m.install_request.as_ref() else {
-                ui.text("正在安装并连接")
+                ui.text(tr!("installing-and-connecting"))
                     .type_style(d::TITLE)
                     .font_semibold();
                 ui.text(&m.prefs.host)
                     .type_style(d::LABEL)
                     .muted()
                     .truncate();
-                if ui.button("返回此电脑").ghost().clicked() {
+                if ui.button(tr!("back-to-this-computer")).ghost().clicked() {
                     m.next_host = Some(String::new());
                 }
                 return;
             };
             ui.text(if request.incompatible() {
-                "安装兼容版本的 helmr-core？"
+                tr!("install-compatible-core")
             } else {
-                "在远端安装 helmr-core？"
+                tr!("install-remote-core")
             })
             .type_style(d::TITLE)
             .font_semibold();
@@ -516,7 +500,7 @@ pub fn setup(ui: &mut Ui, m: &mut Model) {
                     });
                     ui.text(request.platform()).type_style(d::LABEL).muted();
                 });
-            ui.text("将随应用提供的核心复制到远端用户目录并启动")
+            ui.text(tr!("install-core-description"))
                 .type_style(d::LABEL)
                 .muted();
             ui.text(request.directory())
@@ -529,16 +513,16 @@ pub fn setup(ui: &mut Ui, m: &mut Model) {
                 .justify_center()
                 .items_center()
                 .children(|ui| {
-                    if ui.button("返回此电脑").ghost().clicked() {
+                    if ui.button(tr!("back-to-this-computer")).ghost().clicked() {
                         m.next_host = Some(String::new());
                     }
-                    if ui.button("重新检测").outline().clicked() {
+                    if ui.button(tr!("check-again")).outline().clicked() {
                         m.install_request = None;
                         let wake = ui.waker();
                         m.client =
                             crate::client::Client::start(m.prefs.host.clone(), move || wake.wake());
                     }
-                    if ui.button("安装并连接").primary().clicked()
+                    if ui.button(tr!("install-and-connect")).primary().clicked()
                         && let Some(request) = m.install_request.take()
                     {
                         m.installing = true;

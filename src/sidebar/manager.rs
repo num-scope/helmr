@@ -155,14 +155,16 @@ impl Navigation {
                                     .font_medium()
                                     .w_fill()
                                     .truncate();
-                                if count == 0 && many && d::remove_icon(ui, I::Trash, "移除空空间")
+                                if count == 0
+                                    && many
+                                    && d::remove_icon(ui, I::Trash, tr!("remove-empty-space"))
                                 {
                                     remove = Some(name.clone());
                                 }
-                                ui.text(format!("{count} 个项目"))
+                                ui.text(tr!("project-count", count = count))
                                     .type_style(d::CAPTION)
                                     .muted();
-                                if icon(ui, I::Edit, "重命名空间") {
+                                if icon(ui, I::Edit, tr!("rename-space")) {
                                     rename = Some(name.clone());
                                 }
                             });
@@ -221,7 +223,7 @@ impl Navigation {
         ui.separator();
         ui.row().w_fill().justify_end().children(|ui| {
             if ui
-                .button("新建空间")
+                .button(tr!("new-space"))
                 .small()
                 .outline()
                 .icon(I::Plus)

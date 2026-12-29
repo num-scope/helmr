@@ -4,7 +4,7 @@ use cpui::Ui;
 
 pub(super) fn project_name(m: &Model, bot: &Preset) -> String {
     if bot.folder.is_empty() {
-        "跟随当前项目".into()
+        tr!("use-current-project").into()
     } else if let Some(branch) = m.available_trees.get(&bot.folder)
         && m.prefs.workspace.get(&bot.folder).is_none()
     {
@@ -26,10 +26,10 @@ pub(super) fn summary(m: &Model, bot: &Preset) -> String {
 
 pub(super) fn activity(bot: &Preset) -> String {
     if bot.paused {
-        return "已暂停".into();
+        return tr!("paused").into();
     }
     let Some(at) = bot.next_run else {
-        return "按需运行".into();
+        return tr!("on-demand").into();
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -37,42 +37,42 @@ pub(super) fn activity(bot: &Preset) -> String {
         .as_millis() as u64;
     let min = at.saturating_sub(now).div_ceil(60_000);
     let next = match min {
-        0 => return "即将执行".into(),
-        1..=59 => format!("{min} 分钟后"),
-        _ => format!("{} 小时后", min.div_ceil(60)),
+        0 => return tr!("starting-soon").into(),
+        1..=59 => tr!("bot-next-minutes", min = min),
+        _ => tr!("bot-next-hours", hours = min.div_ceil(60)),
     };
     let interval = interval(bot);
-    format!("{interval} · {next}运行")
+    tr!("bot-interval-next", interval = interval, next = next)
 }
 
 pub(super) fn interval(bot: &Preset) -> &'static str {
     match bot.every_minutes {
-        60 => "每小时",
-        1440 => "每天",
-        10080 => "每周",
-        _ => "关闭",
+        60 => tr!("hourly"),
+        1440 => tr!("daily"),
+        10080 => tr!("weekly"),
+        _ => tr!("off"),
     }
 }
 
 pub(super) fn issue(m: &Model, b: &Preset) -> Option<&'static str> {
     if !m.online {
-        return Some("主机未连接");
+        return Some(tr!("host-disconnected"));
     }
     let name = b.name.trim();
     if name.is_empty() {
-        return Some("请填写名称");
+        return Some(tr!("enter-a-name"));
     }
     if name.chars().count() > 24 || name.contains(char::is_control) {
-        return Some("名称最多 24 个字符，不能包含控制字符");
+        return Some(tr!("names-can-contain-up-to-24"));
     }
     if m.bots.iter().any(|p| p.id != b.id && p.name == name) {
-        return Some("此主机已有同名机器人");
+        return Some(tr!("a-bot-on-this-host-already"));
     }
     if b.avatar.trim().chars().count() > 2 {
-        return Some("头像最多 2 个字符");
+        return Some(tr!("avatar-limit"));
     }
     if b.group.trim().len() > 128 {
-        return Some("分组名过长");
+        return Some(tr!("group-name-is-too-long"));
     }
     if !b.paused
         && let Err(e) = super::check(b, m)
@@ -81,10 +81,10 @@ pub(super) fn issue(m: &Model, b: &Preset) -> Option<&'static str> {
     }
     if b.every_minutes > 0 {
         if b.folder.trim().is_empty() {
-            return Some("定时任务需要固定项目");
+            return Some(tr!("schedule-needs-project"));
         }
         if b.task.trim().is_empty() {
-            return Some("请填写定时任务内容");
+            return Some(tr!("schedule-needs-task"));
         }
     }
     None
@@ -113,8 +113,8 @@ fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
         .gap(space::SM)
         .children(|ui| {
             let trigger = if bot.avatar.is_empty() {
-                ui.button("选择头像")
-                    .aria_label("选择头像")
+                ui.button(tr!("choose-avatar"))
+                    .aria_label(tr!("choose-avatar"))
                     .icon(if bot.provider.is_empty() {
                         I::Smile.into()
                     } else {
@@ -125,14 +125,14 @@ fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
                     .response()
             } else {
                 ui.button(format!("{:.2}", bot.avatar))
-                    .aria_label("选择头像")
+                    .aria_label(tr!("choose-avatar"))
                     .outline()
                     .response()
             };
             ui.popover(&trigger).w(d::SIDEBAR_WIDTH).children(|ui| {
                 ui.text_input(&mut bot.avatar)
-                    .placeholder("输入头像，最多两个字符")
-                    .aria_label("自定义头像")
+                    .placeholder(tr!("enter-up-to-two-characters"))
+                    .aria_label(tr!("custom-avatar"))
                     .clearable()
                     .w_fill();
                 ui.row().w_fill().gap(space::XS).children(|ui| {
@@ -143,13 +143,13 @@ fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
                         }
                     }
                 });
-                if ui.menu_item("使用智能体图标").icon(I::Cpu).clicked() {
+                if ui.menu_item(tr!("use-agent-icon")).icon(I::Cpu).clicked() {
                     bot.avatar.clear();
                 }
             });
             ui.text_input(&mut bot.name)
-                .aria_label("机器人名称")
-                .placeholder("机器人名称")
+                .aria_label(tr!("bot-name"))
+                .placeholder(tr!("bot-name"))
                 .w_fill()
                 .autofocus();
             let groups = m
@@ -161,8 +161,8 @@ fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
             ui.stack().w(d::BOT_GROUP_WIDTH).h(d::ROW).children(|ui| {
                 let entry = ui
                     .text_input(&mut bot.group)
-                    .placeholder("分组（可选）")
-                    .aria_label("机器人分组")
+                    .placeholder(tr!("group-optional"))
+                    .aria_label(tr!("bot-group"))
                     .w_fill();
                 if groups.is_empty() {
                     return;
@@ -172,13 +172,13 @@ fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
                     ui.button("")
                         .ghost()
                         .w(d::ROW)
-                        .aria_label("选择已有分组")
+                        .aria_label(tr!("select-an-existing-group"))
                         .response()
                 });
                 ui.dropdown_menu(&trigger)
                     .align(cpui::Align::End)
                     .children(|ui| {
-                        if ui.menu_item("不分组").clicked() {
+                        if ui.menu_item(tr!("no-group")).clicked() {
                             bot.group.clear();
                         }
                         for group in groups {
@@ -244,9 +244,9 @@ impl Form {
             .gap(space::XS)
             .children(|ui| {
                 ui.segmented(&mut self.section).small().children(|s| {
-                    s.item(Section::Basics, "基本信息");
-                    s.item(Section::Memory, "长期记忆");
-                    s.item(Section::Schedule, "定时任务");
+                    s.item(Section::Basics, tr!("bot-details"));
+                    s.item(Section::Memory, tr!("memory"));
+                    s.item(Section::Schedule, tr!("schedule"));
                 });
                 ui.spacer();
                 let muted = ui.theme().muted_foreground;
@@ -258,7 +258,7 @@ impl Form {
                 .size(d::STATUS_ICON)
                 .text_color(muted);
                 ui.text(if m.prefs.host.is_empty() {
-                    "此电脑"
+                    tr!("this-computer")
                 } else {
                     &m.prefs.host
                 })
@@ -287,19 +287,17 @@ impl Form {
                                         .get(&bot.provider)
                                         .is_some_and(|c| !c.instructions)
                                 {
-                                    ui.text("当前智能体不支持长期记忆")
-                                        .type_style(d::LABEL)
-                                        .muted();
+                                    ui.text(tr!("bot-no-memory")).type_style(d::LABEL).muted();
                                     return;
                                 }
                                 ui.textarea(&mut bot.memory)
-                                    .aria_label("长期记忆")
-                                    .placeholder("希望它在每次对话中记住的背景、习惯与约定")
+                                    .aria_label(tr!("memory"))
+                                    .placeholder(tr!("bot-memory-placeholder"))
                                     .multiline(7)
                                     .max_rows(9)
                                     .w_fill()
                                     .autofocus();
-                                ui.text("记忆会随新会话明文保存并发送给模型，请勿填写密钥。")
+                                ui.text(tr!("bot-memory-warning"))
                                     .type_style(d::CAPTION)
                                     .muted()
                                     .w_fill();
@@ -314,7 +312,7 @@ impl Form {
         let t = ui.theme();
         let menu = selector(
             ui,
-            "智能体",
+            tr!("agent"),
             provider_name(&bot.provider),
             agent::icon(&bot.provider, t.is_dark()),
             !m.providers.is_empty(),
@@ -337,10 +335,10 @@ impl Form {
         });
         if m.providers.is_empty() {
             ui.row().w_fill().items_center().children(|ui| {
-                ui.text("此主机没有可用的智能体")
+                ui.text(tr!("host-no-agents"))
                     .muted()
                     .type_style(d::CAPTION);
-                if icon(ui, I::Refresh, "重新检测智能体") {
+                if icon(ui, I::Refresh, tr!("check-for-agents-again")) {
                     m.submit(helmr_protocol::Command::Providers {});
                 }
             });
@@ -357,11 +355,11 @@ impl Form {
                 bot.model_source.as_ref(),
             )
         } else if bot.provider.is_empty() {
-            "请先选择智能体".to_owned()
+            tr!("select-an-agent-first").to_owned()
         } else {
-            "跟随智能体配置".to_owned()
+            tr!("use-agent-settings").to_owned()
         };
-        let trigger = selector(ui, "模型", &label, I::Layers, can_pick);
+        let trigger = selector(ui, tr!("model"), &label, I::Layers, can_pick);
         if trigger.clicked() {
             self.model_query.clear();
             m.request_models(&bot.provider, &bot.folder);
@@ -379,13 +377,13 @@ impl Form {
         {
             ui.row().w_fill().gap(space::SM).children(|ui| {
                 ui.row().h(d::ROW).items_center().children(|ui| {
-                    ui.text("职责指令")
+                    ui.text(tr!("instructions"))
                         .type_style(d::LABEL)
                         .w(d::LABEL.size * 4 + space::SM);
                 });
                 ui.textarea(&mut bot.instructions)
-                    .aria_label("职责指令")
-                    .placeholder("描述机器人负责的工作和要求（可选）")
+                    .aria_label(tr!("instructions"))
+                    .placeholder(tr!("bot-role-placeholder"))
                     .multiline(3)
                     .max_rows(5)
                     .w_fill();
@@ -404,11 +402,11 @@ impl Form {
             I::Folder
         };
         let name = if bot.folder.is_empty() && bot.every_minutes > 0 {
-            "选择固定项目或工作树".to_owned()
+            tr!("bot-select-project").to_owned()
         } else {
             name
         };
-        let trigger = selector(ui, "工作项目", &name, glyph, true);
+        let trigger = selector(ui, tr!("bot-project"), &name, glyph, true);
         if trigger.clicked() {
             self.projects = Default::default();
         }
@@ -426,13 +424,13 @@ impl Form {
             .items_center()
             .gap(space::SM)
             .children(|ui| {
-                ui.text("运行频率").type_style(d::LABEL).font_medium();
+                ui.text(tr!("frequency")).type_style(d::LABEL).font_medium();
                 ui.spacer();
                 ui.segmented(&mut bot.every_minutes).small().children(|g| {
-                    g.item(0, "关闭");
-                    g.item(60, "每小时");
-                    g.item(1440, "每天");
-                    g.item(10080, "每周");
+                    g.item(0, tr!("off"));
+                    g.item(60, tr!("hourly"));
+                    g.item(1440, tr!("daily"));
+                    g.item(10080, tr!("weekly"));
                 });
             });
         if bot.every_minutes == 0 {
@@ -445,22 +443,22 @@ impl Form {
                 .children(|ui| {
                     let muted = ui.theme().muted_foreground;
                     ui.icon(I::Clock).size(space::XXL).text_color(muted);
-                    ui.text("仅在你发起对话或任务时运行")
+                    ui.text(tr!("runs-only-when-you-start-a"))
                         .type_style(d::LABEL)
                         .muted();
                 });
         } else {
             self.project(ui, m, bot);
             ui.textarea(&mut bot.task)
-                .aria_label("定时任务")
+                .aria_label(tr!("schedule"))
                 .multiline(3)
                 .max_rows(5)
                 .w_fill()
-                .placeholder("每次需要执行的任务");
+                .placeholder(tr!("task-to-run-each-time"));
             ui.text(if bot.paused {
-                "机器人已暂停，恢复后才会按计划运行。"
+                tr!("bot-schedule-paused")
             } else {
-                "保存后开始计时，关闭窗口后仍会运行。"
+                tr!("bot-schedule-hint")
             })
             .type_style(d::CAPTION)
             .w_fill()
@@ -480,13 +478,14 @@ fn models(ui: &mut Ui, m: &mut Model, bot: &mut Preset, query: &mut String) -> b
         .gap(space::SM)
         .children(|ui| {
             ui.text_input(query)
-                .placeholder("搜索供应商或模型")
-                .aria_label("搜索模型")
+                .placeholder(tr!("search-providers-or-models"))
+                .aria_label(tr!("search-models"))
                 .icon(I::Search)
                 .clearable()
                 .autofocus()
                 .w_fill();
-            if m.catalogs.contains_key(&bot.provider) && icon(ui, I::Refresh, "刷新模型") {
+            if m.catalogs.contains_key(&bot.provider) && icon(ui, I::Refresh, tr!("refresh-models"))
+            {
                 m.request_models(&bot.provider, &bot.folder);
             }
         });
@@ -495,7 +494,7 @@ fn models(ui: &mut Ui, m: &mut Model, bot: &mut Preset, query: &mut String) -> b
     let follow = query.trim().is_empty()
         && catalog.is_some_and(|c| c.models.iter().any(|m| m.current))
         && ui
-            .menu_item("跟随智能体配置")
+            .menu_item(tr!("use-agent-settings"))
             .icon(agent::icon(&bot.provider, dark))
             .checked(bot.model.is_empty())
             .clicked();
@@ -519,7 +518,7 @@ fn projects(
     bot: &Preset,
     search: &mut super::ResultSearch,
 ) -> Option<String> {
-    search.input(ui, "搜索项目", "搜索空间、项目、分支或输入绝对路径");
+    search.input(ui, tr!("search-projects"), tr!("bot-project-search"));
     let w = &m.prefs.workspace;
     let term = search.query.trim().to_owned();
     let lower = term.to_lowercase();
@@ -563,10 +562,10 @@ fn projects(
             };
             if term.is_empty() && (bot.every_minutes == 0 || !m.prefs.folder.is_empty()) {
                 if bot.every_minutes == 0 {
-                    option(ui, "", "跟随当前项目", I::FolderOpen);
+                    option(ui, "", tr!("use-current-project"), I::FolderOpen);
                 }
                 if !m.prefs.folder.is_empty() {
-                    let label = format!("固定到 {}", w.agent_label(&m.prefs.folder));
+                    let label = tr!("pin-to-project", project = w.agent_label(&m.prefs.folder));
                     option(ui, &m.prefs.folder, &label, I::Pin);
                 }
                 ui.separator();
@@ -655,9 +654,16 @@ fn projects(
                 );
             }
             if !exact_path && std::path::Path::new(&term).is_absolute() {
-                option(ui, &term, &format!("使用目录 {term}"), I::FolderOpen);
+                option(
+                    ui,
+                    &term,
+                    &tr!("use-folder-term", term = &term),
+                    I::FolderOpen,
+                );
             } else if last.is_none() && !term.is_empty() {
-                ui.text("没有匹配的项目").muted().type_style(d::LABEL);
+                ui.text(tr!("no-matching-projects"))
+                    .muted()
+                    .type_style(d::LABEL);
             }
         });
     selected

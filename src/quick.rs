@@ -3,7 +3,7 @@ use crate::{
     I, Model, actions, agent, bot,
     design::{self as d, Typography, radius, space},
     group, session_title,
-    workspace::{ALL_SPACES, Scope, View},
+    workspace::{Scope, View, all_spaces},
     worktree,
 };
 use cpui::{IconSource, Key, Ui};
@@ -77,7 +77,7 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
     });
     for (p, s) in chats {
         let host = if p.host.is_empty() {
-            "此电脑"
+            tr!("this-computer")
         } else {
             &p.host
         };
@@ -91,16 +91,16 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
                 ),
                 icon: agent::icon(&s.provider, dark),
                 label: {
-                    let status = crate::sidebar::GROUPS[group(s, p)];
+                    let status = crate::sidebar::groups()[group(s, p)];
                     if p.workspace.pinned.contains(&s.id) {
-                        format!("置顶 · {status}")
+                        tr!("pinned-status", status = status)
                     } else {
                         status.into()
                     }
                 },
                 target: Target::Chat(p.host.clone(), s.id.clone()),
             },
-            &format!("会话 智能体 Agent chat {} {}", s.cwd, s.provider),
+            &tr!("chat-search-terms", folder = &s.cwd, provider = &s.provider),
         );
     }
     let w = &m.prefs.workspace;
@@ -108,8 +108,11 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
     for project in w.root_projects() {
         *counts.entry(project.space.as_str()).or_insert(0usize) += 1;
     }
-    for name in std::iter::once(ALL_SPACES).chain(w.spaces.iter().map(String::as_str)) {
-        let (count, scope) = if name == ALL_SPACES {
+    for (index, name) in std::iter::once(all_spaces())
+        .chain(w.spaces.iter().map(String::as_str))
+        .enumerate()
+    {
+        let (count, scope) = if index == 0 {
             (w.root_projects().count(), Scope::All)
         } else {
             (
@@ -120,9 +123,9 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
         add(
             Entry {
                 title: name.into(),
-                detail: format!("{count} 个项目"),
+                detail: tr!("project-count", count = count),
                 icon: I::Layers.into(),
-                label: "空间".into(),
+                label: tr!("spaces").into(),
                 target: Target::Space(scope),
             },
             "spaces",
@@ -134,7 +137,7 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
                 title: s.name().to_owned(),
                 detail: format!("{} · {}", s.space, crate::compact_path(&s.folder)),
                 icon: I::Folder.into(),
-                label: "项目".into(),
+                label: tr!("project").into(),
                 target: Target::Project(s.folder.clone()),
             },
             &format!("projects {}", s.folder),
@@ -153,9 +156,13 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
         add(
             Entry {
                 title: crate::folder(&tree.path).to_owned(),
-                detail: format!("{} · {}", crate::folder(project), tree.label()),
+                detail: format!(
+                    "{} · {}",
+                    crate::folder(project),
+                    crate::worktree::tree_label(tree)
+                ),
                 icon: I::GitFork.into(),
-                label: "工作树".into(),
+                label: tr!("worktree").into(),
                 target: Target::Worktree(tree.cwd.clone()),
             },
             &format!("worktree {}", tree.cwd),
@@ -169,10 +176,14 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
                     detail: format!(
                         "{} · {}",
                         crate::provider_name(&b.provider),
-                        if b.paused { "已暂停" } else { "主对话" }
+                        if b.paused {
+                            tr!("paused")
+                        } else {
+                            tr!("main-chat")
+                        }
                     ),
                     icon: agent::icon(&b.provider, dark),
-                    label: "机器人".into(),
+                    label: tr!("bots").into(),
                     target: Target::Bot(b.id.clone()),
                 },
                 &format!("bots {}", b.group),
@@ -196,12 +207,16 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
         add(
             Entry {
                 title: actions::binding_label(&m.prefs.settings, i),
-                detail: "当前工作区".into(),
+                detail: tr!("current-workspace").into(),
                 icon,
                 label: format!("⌘{}", actions::key(&m.prefs.settings, i)),
                 target: Target::Command(i),
             },
-            if i == 8 { "操作 bots" } else { "操作" },
+            if i == 8 {
+                tr!("actions-bots")
+            } else {
+                tr!("action")
+            },
         );
     }
     result.sort_by_key(|x| x.0);
@@ -223,7 +238,7 @@ impl Palette {
         bots: &mut bot::Panel,
     ) -> bool {
         let mut pick = None;
-        ui.dialog(DIALOG).title("搜索").children(|ui| {
+        ui.dialog(DIALOG).title(tr!("search")).children(|ui| {
             let t = ui.theme();
             let ime = !ui.input().preedit.is_empty();
             let keyboard = !self.composing && !ime;
@@ -234,8 +249,8 @@ impl Palette {
             let changed = ui
                 .text_input(&mut self.query)
                 .icon(I::Search)
-                .placeholder("搜索空间、项目、会话、机器人或操作")
-                .aria_label("搜索")
+                .placeholder(tr!("search-placeholder"))
+                .aria_label(tr!("search"))
                 .clearable()
                 .autofocus()
                 .w_fill()
@@ -248,9 +263,7 @@ impl Palette {
             let n = rows.len();
             let page = (((ui.window_size().1 - 216.) / d::DETAIL_ROW as f32) as usize).clamp(3, 7);
             if n == 0 {
-                ui.text("没有匹配项，试试空间名、项目名或操作名称")
-                    .type_style(d::LABEL)
-                    .muted();
+                ui.text(tr!("search-empty")).type_style(d::LABEL).muted();
                 return;
             }
             self.selected = self.selected.min(n - 1);
@@ -311,7 +324,7 @@ impl Palette {
                     .type_style(d::CAPTION)
                     .muted();
                 ui.spacer();
-                ui.text("↑ ↓ 选择     ↵ 打开     Esc 关闭")
+                ui.text(tr!("select-open-esc-close"))
                     .type_style(d::CAPTION)
                     .muted();
             });
@@ -320,7 +333,7 @@ impl Palette {
             return false;
         };
         if m.pending.contains("") {
-            ui.toast("正在创建对话，请稍后再试");
+            ui.toast(tr!("chat-creation-busy"));
             return false;
         }
         ui.close_dialog(DIALOG);

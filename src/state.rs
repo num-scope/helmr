@@ -525,8 +525,62 @@ impl Model {
         }
     }
 
+    pub fn close_agent(&mut self, session: &str) -> bool {
+        if !self.online || self.pending.contains(session) || !self.summaries.contains_key(session) {
+            return false;
+        }
+        if self.submit(Cmd::Close {
+            session: session.to_owned(),
+            op_id: id(),
+        }) {
+            self.pending.insert(session.to_owned());
+            return true;
+        }
+        false
+    }
+
+    // Core can publish the closed summary before it replies to the sender.
+    fn agent_closed(&mut self, session: &str) {
+        self.pending.remove(session);
+        let active = self.prefs.selected == session;
+        let next = if active {
+            self.adjacent_tab(session)
+        } else {
+            None
+        };
+        if self.summaries.remove(session).is_none() && !active {
+            return;
+        }
+        self.tab_order.remove(session);
+        self.notices
+            .retain(|n| n.session.as_deref() != Some(session));
+        self.timelines.remove(session);
+        self.options.remove(session);
+        self.choices.remove(session);
+        self.drafts.remove(session);
+        self.files.remove(session);
+        self.skill_aliases.remove(session);
+        self.prefs.workspace.pinned.remove(session);
+        self.prefs.workspace.last.retain(|_, id| id != session);
+        self.prefs.read.remove(session);
+        self.prefs.bot_names.remove(session);
+        if active {
+            match next {
+                Some((id, true)) => self.select_draft(&id),
+                Some((id, false)) => self.select(id),
+                None => self.select(String::new()),
+            }
+        } else {
+            self.prefs.save();
+        }
+    }
+
     fn summary(&mut self, s: Summary) {
         if self.summaries.get(&s.id).is_none_or(|old| old.seq <= s.seq) {
+            if s.status == Status::Closed {
+                self.agent_closed(&s.id);
+                return;
+            }
             if self
                 .capabilities
                 .get(&s.provider)
@@ -538,17 +592,13 @@ impl Model {
             if self.prefs.workspace.ensure(&s.cwd) {
                 self.prefs.save();
             }
-            if s.status == Status::Closed {
-                self.tab_order.remove(&s.id);
-            } else {
-                self.tab_order.entry(s.id.clone()).or_insert_with(|| {
-                    if self.listings_pending > 0 {
-                        TabOrder::History(s.updated_at)
-                    } else {
-                        TabOrder::Opened(std::time::Instant::now())
-                    }
-                });
-            }
+            self.tab_order.entry(s.id.clone()).or_insert_with(|| {
+                if self.listings_pending > 0 {
+                    TabOrder::History(s.updated_at)
+                } else {
+                    TabOrder::Opened(std::time::Instant::now())
+                }
+            });
             self.summaries.insert(s.id.clone(), s);
         }
     }
@@ -617,6 +667,19 @@ impl Model {
                 }
                 Update::Reply(cmd, r) => {
                     let cmd = *cmd;
+                    if let Cmd::Close { session, .. } = cmd {
+                        if r.ok || r.error.as_ref().is_some_and(|e| e.code == "closed") {
+                            self.agent_closed(&session);
+                        } else {
+                            self.pending.remove(&session);
+                            self.toast = Some(format!(
+                                "{} · {}",
+                                crate::machines::name(&self.prefs.host),
+                                tr!("close-agent-failed")
+                            ));
+                        }
+                        continue;
+                    }
                     if matches!(cmd, Cmd::WorkspaceGet { .. } | Cmd::WorkspaceSave { .. }) {
                         self.workspace_reply(cmd, r);
                         continue;
@@ -902,7 +965,9 @@ impl Model {
                         if let Ok(snap) = serde_json::from_value::<Snapshot>(d) {
                             let (key, summary, timeline) = Timeline::snapshot(snap);
                             self.summary(summary);
-                            self.timelines.insert(key, timeline);
+                            if self.summaries.contains_key(&key) {
+                                self.timelines.insert(key, timeline);
+                            }
                         }
                     }
                     _ => {

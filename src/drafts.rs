@@ -54,6 +54,34 @@ impl DraftTabs {
 }
 
 impl Model {
+    pub fn session_order(&self, s: &crate::Summary) -> TabOrder {
+        self.tab_order
+            .get(&s.id)
+            .copied()
+            .unwrap_or(TabOrder::History(s.updated_at))
+    }
+
+    // Match the visible tab order, including drafts and tabs in the overflow menu.
+    pub(crate) fn adjacent_tab(&self, current: &str) -> Option<(String, bool)> {
+        let folder = &self.prefs.folder;
+        let drafts = self
+            .draft_tabs
+            .get(folder)
+            .into_iter()
+            .flat_map(|tabs| &tabs.entries)
+            .map(|tab| (tab.order, &tab.id, true));
+        let sessions = self
+            .summaries
+            .values()
+            .filter(|s| &s.cwd == folder && s.status != crate::Status::Closed)
+            .map(|s| (self.session_order(s), &s.id, false));
+        let mut tabs: Vec<_> = drafts.chain(sessions).collect();
+        tabs.sort_unstable();
+        let i = tabs.iter().position(|(_, id, _)| *id == current)?;
+        let (_, id, draft) = tabs.get(i + 1).or_else(|| tabs.get(i.checked_sub(1)?))?;
+        Some(((*id).clone(), *draft))
+    }
+
     pub fn all_agents_hidden(&self) -> bool {
         !self.providers.is_empty()
             && self

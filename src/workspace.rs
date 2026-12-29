@@ -2,7 +2,9 @@ use crate::{Model, Prefs, Status, Summary, group};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-pub const ALL_SPACES: &str = "全部空间";
+pub fn all_spaces() -> &'static str {
+    tr!("all-spaces")
+}
 
 pub enum Scope {
     All,
@@ -151,7 +153,7 @@ impl Default for Settings {
 impl Workspace {
     pub fn scope_name(&self) -> &str {
         if self.all_spaces {
-            ALL_SPACES
+            all_spaces()
         } else {
             &self.active_space
         }
@@ -557,7 +559,7 @@ mod tests {
         restored.init_workspace();
         assert_eq!(restored.settings.agent_order, AgentOrder::Space);
         let w = &mut restored.workspace;
-        assert_eq!(w.scope_name(), ALL_SPACES);
+        assert_eq!(w.scope_name(), all_spaces());
         assert_eq!(w.active_space, "team");
         assert_eq!(w.last_project["team"], "/work/api");
         assert!(w.last["/work/api"].is_empty());

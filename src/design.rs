@@ -53,7 +53,10 @@ pub const ROW: i32 = 32;
 pub const NAV_ROW: i32 = 36;
 pub const TITLE_BAR: i32 = NAV_ROW + space::MD;
 pub const SIDEBAR_HEADER: i32 = 40;
-pub const PROJECT_INDENT: i32 = space::LG;
+// Align text to the edge of the button glyph. Each tree level starts at its parent's label.
+pub const SIDEBAR_ICON_INSET: i32 = (SMALL_CONTROL - ICON) / 2;
+pub const PROJECT_INDENT: i32 = ICON + space::SM;
+pub const SIDEBAR_LABEL_INSET: i32 = SIDEBAR_ICON_INSET + PROJECT_INDENT;
 pub const SIDEBAR_COLLAPSED: i32 = 78;
 pub const SIDEBAR_MIN: i32 = 190;
 pub const SIDEBAR_WIDTH: i32 = 302;
@@ -77,6 +80,10 @@ pub const CONTENT_WIDTH: i32 = 720;
 pub const TURN_SPACING: i32 = 16;
 pub const TURN_WIDTH: i32 = 38;
 pub const TURN_PREVIEW_WIDTH: i32 = 336;
+
+pub fn narrow_sidebar(ui: &Ui) -> bool {
+    ui.window_size().0 < (HOST_BRANCH_MIN + CHAT_MIN) as f32
+}
 
 pub fn apply(theme: &mut Theme) {
     theme.font_size = LABEL.size as f32;
@@ -104,6 +111,17 @@ pub fn composer_button(
     ui.with_theme(theme, |ui| {
         draw(ui.button(label).small().ghost().icon(icon))
     })
+}
+
+// An icon layered above a sibling button would otherwise intercept its clicks.
+pub fn overlay_icon(ui: &mut Ui, icon: IconName, size: i32, color: Color) {
+    ui.canvas(size, size).pointer_events_none().paint(move |p| {
+        p.icon(
+            icon,
+            cpui::Rect::new(0., 0., size as f32, size as f32),
+            color,
+        );
+    });
 }
 
 // Keep destructive ink local to the control. Errors and status indicators use the app theme.

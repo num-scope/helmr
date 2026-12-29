@@ -28,29 +28,29 @@ pub enum Intent {
 pub const DIALOG: &str = "bot-presets";
 pub fn check(bot: &Preset, m: &Model) -> Result<(), &'static str> {
     if bot.provider.is_empty() {
-        return Err("请先选择智能体");
+        return Err(tr!("select-an-agent-first"));
     }
     let caps = m
         .capabilities
         .get(&bot.provider)
-        .ok_or("此智能体暂不可用，请检查安装或切换智能体")?;
+        .ok_or(tr!("agent-unavailable"))?;
     if (!bot.instructions.is_empty() || !bot.memory.is_empty()) && !caps.instructions {
-        return Err("此智能体不支持职责和记忆，请切换智能体或清空两项");
+        return Err(tr!("bot-role-unsupported"));
     }
     if caps.model_pick && !m.catalogs.contains_key(&bot.provider) {
-        return Err("请更新此主机的后台服务后再选择模型");
+        return Err(tr!("bot-model-needs-core"));
     }
     if (!bot.model.is_empty() || bot.model_source.is_some()) && !caps.model_pick {
-        return Err("当前智能体不支持指定模型");
+        return Err(tr!("agent-model-unsupported"));
     }
     if bot.instructions.len() + bot.memory.len() + 16 > 16 * 1024
         || bot.instructions.contains('\0')
         || bot.memory.contains('\0')
     {
-        return Err("职责和记忆无效或合计超过 16 KiB");
+        return Err(tr!("bot-context-limit"));
     }
     if !bot.folder.is_empty() && !Path::new(&bot.folder).is_absolute() {
-        return Err("请填写绝对目录，或留空以使用当前工作树");
+        return Err(tr!("bot-absolute-path-hint"));
     }
     Ok(())
 }
@@ -194,7 +194,7 @@ impl Panel {
     }
     fn launch(&mut self, ui: &mut Ui, m: &mut Model, bot: Preset, launch: Launch, confirmed: bool) {
         if m.pending.contains("") {
-            ui.toast("正在创建对话，请稍后再试");
+            ui.toast(tr!("chat-creation-busy"));
             return;
         }
         if launch == Launch::Home
@@ -205,24 +205,24 @@ impl Panel {
             return;
         }
         let issue = if !m.online || !m.bots_enabled {
-            Some("此主机的机器人不可用")
+            Some(tr!("host-bots-unavailable"))
         } else if !m
             .bots
             .iter()
             .any(|b| b.id == bot.id && b.revision == bot.revision)
         {
-            Some("机器人配置已更新，请重新选择")
+            Some(tr!("bot-settings-updated"))
         } else if bot.paused {
-            Some("机器人已暂停")
+            Some(tr!("bot-paused"))
         } else if let Err(e) = check(&bot, m) {
             Some(e)
         } else if bot.folder.is_empty() && m.prefs.folder.is_empty() {
-            Some("请先选择项目或为机器人指定项目")
+            Some(tr!("bot-needs-project"))
         } else if !bot.folder.is_empty()
             && m.prefs.host.is_empty()
             && !Path::new(&bot.folder).is_dir()
         {
-            Some("项目目录不可用，请编辑机器人并重新选择")
+            Some(tr!("bot-folder-unavailable"))
         } else {
             None
         };
@@ -302,7 +302,7 @@ impl Panel {
             })
             .cloned()
         else {
-            self.error = "未找到保存的机器人，请重新打开管理列表".into();
+            self.error = tr!("saved-bot-missing").into();
             return;
         };
         if m.prefs.workspace.collapsed_bot_groups.remove(&bot.group) {
@@ -343,20 +343,19 @@ impl Panel {
 
     pub fn dialog(&mut self, ui: &mut Ui, m: &mut Model) {
         ui.dialog("enable-bots")
-            .title("启用此主机的机器人？")
+            .title(tr!("confirm-enable-bots"))
             .children(|ui| {
-                ui.text("未暂停的定时任务将从现在开始重新计时，可能产生模型费用。")
-                    .w_fill();
+                ui.text(tr!("enable-bots-warning")).w_fill();
                 ui.row()
                     .w_fill()
                     .justify_end()
                     .gap(space::SM)
                     .children(|ui| {
-                        if ui.button("取消").ghost().clicked() {
+                        if ui.button(tr!("cancel")).ghost().clicked() {
                             ui.close_dialog("enable-bots");
                         }
                         if ui
-                            .button("启用")
+                            .button(tr!("enable"))
                             .primary()
                             .disabled(!m.online || m.saving_bot)
                             .clicked()
@@ -378,17 +377,17 @@ impl Panel {
             self.saved(ui, m);
         }
         let title = match self.page {
-            Page::List => "管理机器人",
-            Page::Pick => "选择机器人",
-            Page::Templates => "机器人模板",
-            Page::Jobs => "对话与任务",
-            Page::Edit if self.draft.id.is_empty() => "新建机器人",
-            Page::Edit => "编辑机器人",
-            Page::Toggle if self.draft.paused => "恢复机器人？",
-            Page::Toggle => "暂停机器人？",
-            Page::Remove => "删除机器人？",
-            Page::Confirm => "切换工作目录？",
-            Page::Discard => "放弃未保存的修改？",
+            Page::List => tr!("manage-bots"),
+            Page::Pick => tr!("choose-bot"),
+            Page::Templates => tr!("bot-templates"),
+            Page::Jobs => tr!("chats-and-tasks"),
+            Page::Edit if self.draft.id.is_empty() => tr!("new-bot"),
+            Page::Edit => tr!("edit-bot"),
+            Page::Toggle if self.draft.paused => tr!("bot-resume-bot"),
+            Page::Toggle => tr!("bot-pause-bot"),
+            Page::Remove => tr!("bot-delete-bot"),
+            Page::Confirm => tr!("switch-working-folder"),
+            Page::Discard => tr!("discard-unsaved-changes"),
         };
         let mut action = None;
         let mut command = None;
@@ -396,7 +395,7 @@ impl Panel {
         let mut confirm = false;
         ui.dialog(DIALOG).title(title).children(|ui| {
             if m.saving_bot {
-                ui.spinner().aria_label("正在保存");
+                ui.spinner().aria_label(tr!("saving"));
                 return;
             }
             if !self.error.is_empty() {
@@ -415,7 +414,7 @@ impl Panel {
                     if let Some(bot) = m.bots.iter().find(|b| b.id == self.draft.id) {
                         action = jobs(ui, m, bot);
                     } else {
-                        ui.text("机器人已被删除").muted();
+                        ui.text(tr!("bot-deleted")).muted();
                     }
                 }
                 Page::Edit => {
@@ -430,23 +429,23 @@ impl Panel {
                             if let Some(message) = issue {
                                 ui.text(message).w_fill().type_style(d::CAPTION).muted();
                             } else if !bot.paused && bot.every_minutes > 0 {
-                                ui.text(format!("{}自动运行，可能产生费用", editor::interval(bot)))
+                                ui.text(tr!("bot-cost-warning", interval = editor::interval(bot)))
                                     .type_style(d::CAPTION)
                                     .muted()
                                     .w_fill();
                             } else {
                                 ui.spacer();
                             }
-                            cancel = ui.button("取消").ghost().clicked();
+                            cancel = ui.button(tr!("cancel")).ghost().clicked();
                             if ui
                                 .button(if bot.id.is_empty() {
                                     if self.stack.contains(&Page::Pick) {
-                                        "创建并使用"
+                                        tr!("create-and-use")
                                     } else {
-                                        "创建并打开"
+                                        tr!("create-and-open")
                                     }
                                 } else {
-                                    "保存更改"
+                                    tr!("save-changes")
                                 })
                                 .primary()
                                 .disabled(
@@ -463,7 +462,7 @@ impl Panel {
                                     && m.prefs.host.is_empty()
                                     && !Path::new(&bot.folder).is_dir()
                                 {
-                                    self.error = "项目目录不可用，请重新选择".into();
+                                    self.error = tr!("project-folder-unavailable").into();
                                 } else {
                                     command = Some(Command::BotSave {
                                         bot: Box::new(bot.clone()),
@@ -476,27 +475,25 @@ impl Panel {
                     let bot = &self.draft;
                     let (message, label) = match page {
                         Page::Remove => (
-                            format!("删除「{}」及其记忆和定时任务，保留已有会话。", bot.name),
-                            "删除机器人",
+                            tr!("delete-bot-description", name = &bot.name),
+                            tr!("delete-bot"),
                         ),
-                        Page::Toggle if bot.paused && bot.every_minutes > 0 => (
-                            format!(
-                                "「{}」将从现在开始重新计时，定时运行可能产生模型费用。",
-                                bot.name
-                            ),
-                            "恢复",
-                        ),
-                        Page::Toggle if bot.paused => {
-                            (format!("允许「{}」接收新任务。", bot.name), "恢复")
+                        Page::Toggle if bot.paused && bot.every_minutes > 0 => {
+                            (tr!("resume-bot-schedule", name = &bot.name), tr!("resume"))
                         }
-                        Page::Toggle => (
-                            format!("「{}」将停止接收新任务。运行中的任务会继续。", bot.name),
-                            "暂停",
+                        Page::Toggle if bot.paused => (
+                            tr!("resume-bot-description", name = &bot.name),
+                            tr!("resume"),
                         ),
-                        Page::Discard => ("已填写的内容将丢失。".into(), "放弃修改"),
+                        Page::Toggle => {
+                            (tr!("pause-bot-description", name = &bot.name), tr!("pause"))
+                        }
+                        Page::Discard => {
+                            (tr!("you-ll-lose-your-edits").into(), tr!("discard-changes"))
+                        }
                         Page::Confirm => (
-                            format!("「{}」固定在以下目录，当前草稿会留在原项目。", bot.name),
-                            "切换并使用",
+                            tr!("bot-switch-description", name = &bot.name),
+                            tr!("switch-and-use"),
                         ),
                         _ => unreachable!(),
                     };
@@ -511,9 +508,9 @@ impl Panel {
                         .children(|ui| {
                             cancel = ui
                                 .button(if page == Page::Discard {
-                                    "继续编辑"
+                                    tr!("keep-editing")
                                 } else {
-                                    "取消"
+                                    tr!("cancel")
                                 })
                                 .ghost()
                                 .clicked();
@@ -551,7 +548,7 @@ impl Panel {
             });
             if matches!(self.page, Page::Jobs | Page::Templates) && !self.stack.is_empty() {
                 cancel = ui
-                    .button("返回")
+                    .button(tr!("back"))
                     .small()
                     .ghost()
                     .icon(I::ChevronLeft)
@@ -590,9 +587,9 @@ pub fn welcome(ui: &mut Ui, m: &Model, bot: &Preset) {
         .font_semibold()
         .truncate();
     let kind = if m.home_drafts.contains_key(m.compose_key()) {
-        "主对话"
+        tr!("main-chat")
     } else {
-        "新任务"
+        tr!("new-task")
     };
     ui.text(format!("{kind} · {}", provider_name(&bot.provider)))
         .type_style(d::LABEL)

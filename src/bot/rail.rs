@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 #[derive(Default)]
 pub struct Rail {
+    scroll: sidebar::SidebarScroll,
     folded: HashSet<String>,
     hovered: Option<String>,
     filter: usize,
@@ -11,7 +12,13 @@ pub struct Rail {
 }
 
 impl Rail {
-    pub fn show(&mut self, ui: &mut Ui, m: &mut Model, open: &mut bool) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        m: &mut Model,
+        open: &mut bool,
+        close: &mut sidebar::close::CloseAgent,
+    ) {
         if self.host != m.prefs.host {
             *self = Self {
                 host: m.prefs.host.clone(),
@@ -29,18 +36,18 @@ impl Rail {
                 .children(|ui| {
                     crate::sidebar::empty_view_icon(ui, crate::workspace::View::Bots);
                     let message = if !m.online {
-                        "主机未连接"
+                        tr!("host-disconnected")
                     } else if !m.bots_enabled {
-                        "此主机已停用机器人"
+                        tr!("host-bots-disabled")
                     } else if !m.prefs.settings.show_bots {
-                        "机器人已隐藏"
+                        tr!("bots-are-hidden")
                     } else {
-                        "还没有机器人"
+                        tr!("no-bots-yet")
                     };
                     ui.text(message).type_style(d::LABEL).muted();
                     if enabled {
                         if ui
-                            .button("新建机器人")
+                            .button(tr!("new-bot"))
                             .icon(I::Plus)
                             .primary()
                             .small()
@@ -49,7 +56,7 @@ impl Rail {
                             m.bot_pick = Some(Intent::Edit(Preset::default()));
                         }
                         if ui
-                            .button("浏览模板")
+                            .button(tr!("browse-templates"))
                             .icon(I::Layers)
                             .ghost()
                             .small()
@@ -59,7 +66,7 @@ impl Rail {
                         }
                     } else if m.online && !m.bots_enabled {
                         if ui
-                            .button("启用机器人")
+                            .button(tr!("enable-bots"))
                             .small()
                             .outline()
                             .disabled(m.saving_bot)
@@ -73,7 +80,7 @@ impl Rail {
                                 .type_style(d::CAPTION)
                                 .muted();
                         }
-                    } else if m.online && ui.button("显示机器人").small().outline().clicked() {
+                    } else if m.online && ui.button(tr!("show-bots")).small().outline().clicked() {
                         m.prefs.settings.show_bots = true;
                         m.prefs.save();
                     }
@@ -91,8 +98,13 @@ impl Rail {
             3 => bot.paused,
             _ => true,
         };
-        let narrow = ui.window_size().0 < (d::HOST_BRANCH_MIN + d::CHAT_MIN) as f32;
-        let filters = ["全部机器人", "待处理", "定时运行", "已暂停"];
+        let narrow = d::narrow_sidebar(ui);
+        let filters = [
+            tr!("all-bots"),
+            tr!("needs-attention"),
+            tr!("scheduled"),
+            tr!("paused"),
+        ];
         let counts =
             std::array::from_fn::<_, 4, _>(|i| m.bots.iter().filter(|bot| matches(bot, i)).count());
         ui.row()
@@ -101,13 +113,12 @@ impl Rail {
             .items_center()
             .gap(space::XS)
             .children(|ui| {
-                let trigger = ui
-                    .button(filters[self.filter])
-                    .icon_end(I::ChevronDown)
-                    .ghost()
-                    .small()
-                    .aria_label(format!("筛选机器人 · {}", filters[self.filter]))
-                    .response();
+                let label = filters[self.filter];
+                let trigger = sidebar::Selector::Filter.button(
+                    ui,
+                    label,
+                    Some(&tr!("filter-bots-filter", filter = label)),
+                );
                 ui.dropdown_menu(&trigger).children(|ui| {
                     for (index, label) in filters.iter().enumerate() {
                         if index == 1 {
@@ -117,7 +128,7 @@ impl Rail {
                             ui,
                             label,
                             counts[index],
-                            "机器人",
+                            tr!("bots"),
                             self.filter == index,
                         ) {
                             self.filter = index;
@@ -125,13 +136,15 @@ impl Rail {
                     }
                 });
                 ui.spacer();
-                if ui
-                    .button("管理")
-                    .aria_label("管理机器人")
-                    .ghost()
-                    .small()
-                    .clicked()
-                {
+                let mut theme = ui.theme();
+                theme.spacing = d::SIDEBAR_ICON_INSET as f32 / 1.25;
+                if ui.with_theme(theme, |ui| {
+                    ui.button(tr!("manage"))
+                        .aria_label(tr!("manage-bots"))
+                        .ghost()
+                        .small()
+                        .clicked()
+                }) {
                     *open = true;
                 }
             });
@@ -152,7 +165,7 @@ impl Rail {
 
         let mut jump = None;
         let mut hovered = None;
-        sidebar::scrolling_list(ui).children(|ui| {
+        self.scroll.show(ui, |ui| {
             if ordered.is_empty() {
                 ui.column()
                     .w_fill()
@@ -160,10 +173,10 @@ impl Rail {
                     .gap(space::SM)
                     .items_center()
                     .children(|ui| {
-                        ui.text("没有符合条件的机器人")
+                        ui.text(tr!("no-bots-match-this-filter"))
                             .type_style(d::CAPTION)
                             .muted();
-                        if ui.button("查看全部").ghost().small().clicked() {
+                        if ui.button(tr!("view-all")).ghost().small().clicked() {
                             self.filter = 0;
                         }
                     });
@@ -181,8 +194,8 @@ impl Rail {
                         .row()
                         .w_fill()
                         .h(d::SMALL_CONTROL)
-                        .px(space::SM)
-                        .gap(space::XS)
+                        .pl(d::SIDEBAR_ICON_INSET)
+                        .gap(space::SM)
                         .items_center()
                         .rounded(d::radius::ROW)
                         .hover(|s| s.bg(t.foreground.alpha(0.05)))
@@ -192,7 +205,7 @@ impl Rail {
                             } else {
                                 I::ChevronDown
                             })
-                            .size(d::STATUS_ICON)
+                            .size(d::ICON)
                             .text_color(t.muted_foreground);
                             ui.text(key)
                                 .w_fill()
@@ -209,7 +222,7 @@ impl Rail {
                                     sidebar::compact_status(ui, priority);
                                 }
                             }
-                            ui.text(group.len()).muted().type_style(d::CAPTION);
+                            sidebar::sidebar_count(ui, group.len(), None);
                         });
                     if crate::click(ui, &header) {
                         toggle = Some(key.clone());
@@ -236,42 +249,50 @@ impl Rail {
                             .row()
                             .w_fill()
                             .h(d::DETAIL_ROW)
-                            .pl(if tree { 0 } else { space::SM })
-                            .gap(if narrow { space::XS } else { space::SM })
+                            .pl(if tree { 0 } else { d::SIDEBAR_ICON_INSET })
+                            .gap(space::SM)
                             .items_center()
                             .rounded(d::radius::ROW)
                             .bg(t.accent.alpha(if current { 0.11 } else { 0. }))
                             .hover(|s| s.bg(t.accent.alpha(if current { 0.13 } else { 0.06 })))
                             .children_with_response(|ui| {
                                 if tree {
-                                    ui.row().w(space::XL).items_center().children(|ui| {
-                                        if task_count > 0 {
-                                            let label = format!(
-                                                "{} {task_count} 个任务",
-                                                if expanded { "收起" } else { "展开" }
-                                            );
-                                            fold = ui
-                                                .button(&label)
-                                                .aria_label(&label)
-                                                .tooltip(&label)
-                                                .icon(if expanded {
-                                                    I::ChevronDown
-                                                } else {
-                                                    I::ChevronRight
-                                                })
-                                                .icon_only()
-                                                .small()
-                                                .ghost()
-                                                .w(space::XL)
-                                                .clicked();
-                                        }
-                                    });
+                                    ui.row()
+                                        .w(d::SMALL_CONTROL)
+                                        .mr(-d::SIDEBAR_ICON_INSET)
+                                        .items_center()
+                                        .children(|ui| {
+                                            if task_count > 0 {
+                                                let label = tr!(
+                                                    "bot-task-count",
+                                                    action = if expanded {
+                                                        tr!("collapse")
+                                                    } else {
+                                                        tr!("expand")
+                                                    },
+                                                    task_count = task_count
+                                                );
+                                                fold = ui
+                                                    .button(&label)
+                                                    .aria_label(&label)
+                                                    .tooltip(&label)
+                                                    .icon(if expanded {
+                                                        I::ChevronDown
+                                                    } else {
+                                                        I::ChevronRight
+                                                    })
+                                                    .icon_only()
+                                                    .small()
+                                                    .ghost()
+                                                    .clicked();
+                                            }
+                                        });
                                 }
                                 avatar(ui, bot, if narrow { d::SMALL_CONTROL } else { d::ROW });
                                 let detail = if bot.paused {
-                                    "已暂停".into()
+                                    tr!("paused").into()
                                 } else if bot.last_error.is_some() {
-                                    "定时任务异常".into()
+                                    tr!("scheduled-task-failed").into()
                                 } else if bot.every_minutes > 0 {
                                     if narrow {
                                         editor::interval(bot).into()
@@ -306,10 +327,10 @@ impl Rail {
                                         .filter(|g| *g < 4);
                                     if reveal {
                                         if bot.paused {
-                                            if icon(ui, I::Play, "恢复机器人") {
+                                            if icon(ui, I::Play, tr!("resume-bot")) {
                                                 selected = Some(Intent::Toggle(bot.clone()));
                                             }
-                                        } else if icon(ui, I::Plus, "新任务") {
+                                        } else if icon(ui, I::Plus, tr!("new-task")) {
                                             selected = Some(Intent::Task(bot.clone()));
                                         }
                                     }
@@ -319,15 +340,16 @@ impl Rail {
                                         .items_center()
                                         .justify_center()
                                         .children(|ui| {
-                                            let menu =
-                                                sidebar::row_actions(ui, "机器人操作", reveal);
+                                            let menu = sidebar::row_actions(
+                                                ui,
+                                                tr!("bot-actions"),
+                                                reveal,
+                                            );
                                             if !reveal {
                                                 if let Some(level) = status {
-                                                    sidebar::compact_status(ui, level);
+                                                    sidebar::trailing_status(ui, level);
                                                 } else if bot.last_error.is_some() && !bot.paused {
-                                                    ui.icon(I::Alert)
-                                                        .size(d::STATUS_ICON)
-                                                        .text_color(t.warning);
+                                                    sidebar::trailing_icon(ui, I::Alert, t.warning);
                                                 }
                                             }
                                             menu
@@ -393,13 +415,16 @@ impl Rail {
 
                         if task_count > 0 && expanded {
                             for job in tasks.take(4) {
-                                if task_row(ui, m, job, None) {
+                                let row = task_row(ui, m, job, None);
+                                ui.context_menu(&row)
+                                    .children(|ui| close.menu_item(ui, m, job));
+                                if crate::click(ui, &row) {
                                     jump = Some(job.id.clone());
                                 }
                             }
                             if task_count > 4
                                 && ui
-                                    .button(format!("查看全部 {task_count} 个任务"))
+                                    .button(tr!("bot-view-all-tasks", task_count = task_count))
                                     .ghost()
                                     .small()
                                     .w_fill()

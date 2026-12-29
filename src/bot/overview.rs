@@ -58,22 +58,22 @@ pub(super) fn avatar(ui: &mut Ui, bot: &Preset, size: i32) {
 
 pub(super) fn actions(ui: &mut Ui, bot: &Preset) -> Option<Intent> {
     let mut action = None;
-    if ui.menu_item("打开主对话").icon(I::Home).clicked() {
+    if ui.menu_item(tr!("open-main-chat")).icon(I::Home).clicked() {
         action = Some(Intent::Home(bot.clone()));
     }
     if ui
-        .menu_item("新任务")
+        .menu_item(tr!("new-task"))
         .icon(I::Plus)
         .disabled(bot.paused)
         .clicked()
     {
         action = Some(Intent::Task(bot.clone()));
     }
-    if ui.menu_item("查看任务").icon(I::Checklist).clicked() {
+    if ui.menu_item(tr!("view-tasks")).icon(I::Checklist).clicked() {
         action = Some(Intent::Jobs(bot.clone()));
     }
     ui.menu_separator();
-    if ui.menu_item("编辑机器人").icon(I::Edit).clicked() {
+    if ui.menu_item(tr!("edit-bot")).icon(I::Edit).clicked() {
         action = Some(Intent::Edit(bot.clone()));
     }
     let more = manage(ui, bot);
@@ -84,9 +84,9 @@ fn manage(ui: &mut Ui, bot: &Preset) -> Option<Intent> {
     let mut action = None;
     if ui
         .menu_item(if bot.paused {
-            "恢复机器人"
+            tr!("resume-bot")
         } else {
-            "暂停机器人"
+            tr!("pause-bot")
         })
         .icon(if bot.paused { I::Play } else { I::Pause })
         .clicked()
@@ -94,23 +94,25 @@ fn manage(ui: &mut Ui, bot: &Preset) -> Option<Intent> {
         action = Some(Intent::Toggle(bot.clone()));
     }
     ui.menu_separator();
-    if d::delete_menu_item(ui, "删除机器人", false) {
+    if d::delete_menu_item(ui, tr!("delete-bot"), false) {
         action = Some(Intent::Remove(bot.clone()));
     }
     action
 }
 
-pub(super) fn task_row(ui: &mut Ui, m: &Model, s: &Summary, in_dialog: Option<&Preset>) -> bool {
+pub(super) fn task_row(
+    ui: &mut Ui,
+    m: &Model,
+    s: &Summary,
+    in_dialog: Option<&Preset>,
+) -> cpui::Response {
     let compact = in_dialog.is_none();
     let show_context = in_dialog.is_some_and(|b| b.folder != s.cwd || b.provider != s.provider);
     let t = ui.theme();
     let selected = m.prefs.selected == s.id;
-    let narrow = ui.window_size().0 < (d::HOST_BRANCH_MIN + d::CHAT_MIN) as f32;
-    let inset = if narrow {
-        d::ROW + space::SM
-    } else {
-        d::ROW + space::XL
-    };
+    let narrow = d::narrow_sidebar(ui);
+    let avatar_size = if narrow { d::SMALL_CONTROL } else { d::ROW };
+    let inset = d::SIDEBAR_LABEL_INSET + avatar_size - d::STATUS_ICON;
     let (_, r) = ui
         .row()
         .w_fill()
@@ -122,7 +124,11 @@ pub(super) fn task_row(ui: &mut Ui, m: &Model, s: &Summary, in_dialog: Option<&P
             d::NAV_ROW
         })
         .pl(if compact { inset } else { space::SM })
-        .pr(space::SM)
+        .pr(if compact {
+            d::SIDEBAR_ICON_INSET
+        } else {
+            space::SM
+        })
         .items_center()
         .gap(space::SM)
         .rounded(d::radius::ROW)
@@ -143,7 +149,7 @@ pub(super) fn task_row(ui: &mut Ui, m: &Model, s: &Summary, in_dialog: Option<&P
             }
             ui.column().gap(space::XXS).w_fill().children(|ui| {
                 ui.text(if s.bot_home {
-                    "主对话"
+                    tr!("main-chat")
                 } else {
                     crate::session_title(s)
                 })
@@ -168,7 +174,7 @@ pub(super) fn task_row(ui: &mut Ui, m: &Model, s: &Summary, in_dialog: Option<&P
                     .muted();
             }
         });
-    crate::click(ui, &r)
+    r
 }
 
 #[derive(Default)]
@@ -239,12 +245,18 @@ pub(super) fn directory(
         .gap(space::SM)
         .items_center()
         .children(|ui| {
-            search.input(ui, "搜索机器人", "搜索机器人、分组或项目");
-            if ui.button("模板").small().ghost().icon(I::Layers).clicked() {
+            search.input(ui, tr!("search-bots"), tr!("bot-search-placeholder"));
+            if ui
+                .button(tr!("templates"))
+                .small()
+                .ghost()
+                .icon(I::Layers)
+                .clicked()
+            {
                 action = Some(Intent::Templates);
             }
             if ui
-                .button("新建机器人")
+                .button(tr!("new-bot"))
                 .primary()
                 .icon(I::Plus)
                 .small()
@@ -268,11 +280,11 @@ pub(super) fn directory(
     matches.sort_by_key(|b| (&b.group, &b.name));
     if matches.is_empty() {
         ui.text(if m.bots.is_empty() {
-            "还没有机器人"
+            tr!("no-bots-yet")
         } else if pick && query.is_empty() {
-            "暂时没有可用的机器人"
+            tr!("bot-list-unavailable")
         } else {
-            "没有匹配的机器人"
+            tr!("no-matching-bots")
         })
         .muted()
         .type_style(d::LABEL);
@@ -324,9 +336,9 @@ pub(super) fn directory(
                                 }
                                 if bot.paused || bot.every_minutes > 0 {
                                     let status = if bot.paused {
-                                        "已暂停"
+                                        tr!("paused")
                                     } else if bot.last_error.is_some() {
-                                        "任务异常"
+                                        tr!("task-failed")
                                     } else {
                                         editor::interval(bot)
                                     };
@@ -338,11 +350,11 @@ pub(super) fn directory(
                                     }
                                     return false;
                                 }
-                                if icon(ui, I::Checklist, "查看对话与任务") {
+                                if icon(ui, I::Checklist, tr!("view-chats-and-tasks")) {
                                     action = Some(Intent::Jobs(bot.clone()));
                                     clicked = true;
                                 }
-                                let menu = crate::icon_button(ui, I::More, "机器人操作");
+                                let menu = crate::icon_button(ui, I::More, tr!("bot-actions"));
                                 ui.dropdown_menu(&menu)
                                     .align(cpui::Align::End)
                                     .children(|ui| {
@@ -389,7 +401,7 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
                     .muted();
             });
             if ui
-                .button("新任务")
+                .button(tr!("new-task"))
                 .icon(I::Plus)
                 .small()
                 .primary()
@@ -398,10 +410,10 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
             {
                 action = Some(Intent::Task(bot.clone()));
             }
-            if icon(ui, I::Edit, "编辑机器人") {
+            if icon(ui, I::Edit, tr!("edit-bot")) {
                 action = Some(Intent::Edit(bot.clone()));
             }
-            let menu = crate::icon_button(ui, I::More, "机器人操作");
+            let menu = crate::icon_button(ui, I::More, tr!("bot-actions"));
             ui.dropdown_menu(&menu)
                 .align(cpui::Align::End)
                 .children(|ui| {
@@ -422,11 +434,12 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
         .scrollbar_gutter()
         .children(|ui| {
             if let Some(session) = main {
-                if task_row(ui, m, session, Some(bot)) {
+                let row = task_row(ui, m, session, Some(bot));
+                if crate::click(ui, &row) {
                     action = Some(Intent::Jump(session.id.clone()));
                 }
             } else if ui
-                .button("打开主对话")
+                .button(tr!("open-main-chat"))
                 .icon(I::Home)
                 .outline()
                 .w_fill()
@@ -442,14 +455,22 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
                     .items_center()
                     .justify_center()
                     .children(|ui| {
-                        ui.text("暂无独立任务").type_style(d::LABEL).muted();
+                        ui.text(tr!("no-separate-tasks-yet"))
+                            .type_style(d::LABEL)
+                            .muted();
                     });
             }
             for group in
                 tasks.chunk_by(|a, b| crate::group(a, &m.prefs) == crate::group(b, &m.prefs))
             {
                 let level = crate::group(group[0], &m.prefs);
-                let title = ["待处理", "进行中", "异常", "已完成", "空闲"][level];
+                let title = [
+                    tr!("needs-attention"),
+                    tr!("in-progress"),
+                    tr!("failed"),
+                    tr!("completed"),
+                    tr!("idle"),
+                ][level];
                 ui.row()
                     .w_fill()
                     .h(d::SMALL_CONTROL)
@@ -461,7 +482,8 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
                             .muted();
                     });
                 for s in group {
-                    if task_row(ui, m, s, Some(bot)) {
+                    let row = task_row(ui, m, s, Some(bot));
+                    if crate::click(ui, &row) {
                         action = Some(Intent::Jump(s.id.clone()));
                     }
                 }
@@ -487,7 +509,7 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
                             .w_fill()
                             .truncate()
                             .type_style(d::LABEL);
-                        if bot.paused && ui.button("恢复").small().outline().clicked() {
+                        if bot.paused && ui.button(tr!("resume")).small().outline().clicked() {
                             action = Some(Intent::Toggle(bot.clone()));
                         }
                     });

@@ -4,7 +4,7 @@ use crate::{
     drafts::TabOrder,
     group, icon, session_title,
     settings::Panel,
-    workspace::{ALL_SPACES, AgentOrder, Project, Scope, View},
+    workspace::{AgentOrder, Project, Scope, View, all_spaces},
 };
 use cpui::{Color, FileDialog, LineCap, LineJoin, Path, StrokeStyle, Ui};
 use std::{
@@ -13,6 +13,7 @@ use std::{
 };
 
 mod activity;
+pub(crate) mod close;
 mod manager;
 
 use activity::{SpaceActivity, agent_menu, toggle_agent_pin};
@@ -25,13 +26,15 @@ enum AgentSection {
 
 #[derive(Default)]
 pub struct Navigation {
+    pub(crate) close_agent: close::CloseAgent,
     pub quick: crate::quick::Palette,
     folded: HashSet<(Option<usize>, AgentSection)>,
     folded_projects: HashSet<String>,
     filter: Option<usize>,
     all_pending: bool,
     shown_project: String,
-    project_scroll: ProjectScroll,
+    project_scroll: SidebarScroll,
+    agent_scroll: SidebarScroll,
     expanded_space: Option<String>,
     hovered_project: Option<String>,
     bots: crate::bot::Rail,
@@ -59,20 +62,24 @@ pub(crate) fn row_actions(ui: &mut Ui, label: &str, reveal: bool) -> cpui::Respo
         .w(d::SMALL_CONTROL)
         .opacity(if reveal { 1. } else { 0. })
         .hover(|s| s.opacity(1.))
-        .children(|ui| crate::icon_button(ui, I::More, label))
+        // The ellipsis and plus have wider side bearings than the toolbar glyphs.
+        .children(|ui| crate::sized_icon_button(ui, I::More, label, space::XL))
 }
 
 fn fold_button(ui: &mut Ui, expandable: bool, folded: bool) -> bool {
-    ui.row().w(d::SMALL_CONTROL).mr(-space::SM).children(|ui| {
-        if !expandable {
-            return false;
-        }
-        if folded {
-            icon(ui, I::ChevronRight, "展开")
-        } else {
-            icon(ui, I::ChevronDown, "收起")
-        }
-    })
+    ui.row()
+        .w(d::SMALL_CONTROL)
+        .mr(-d::SIDEBAR_ICON_INSET)
+        .children(|ui| {
+            if !expandable {
+                return false;
+            }
+            if folded {
+                icon(ui, I::ChevronRight, tr!("expand"))
+            } else {
+                icon(ui, I::ChevronDown, tr!("collapse"))
+            }
+        })
 }
 
 fn project_menu(
@@ -87,7 +94,7 @@ fn project_menu(
     let busy = m.pending.contains("");
     let new_chat_key = crate::actions::hint(ui, &m.prefs, path, 0);
     if ui
-        .menu_item("新建对话")
+        .menu_item(tr!("new-chat"))
         .icon(I::MessageSquare)
         .when_some(new_chat_key, |item, key| item.shortcut(key))
         .disabled(busy)
@@ -104,9 +111,9 @@ fn project_menu(
     ui.menu_separator();
     crate::actions::project_menu(ui, path, &m.prefs);
     let label = if tree.is_some() {
-        "复制工作树名称"
+        tr!("copy-worktree-name")
     } else {
-        "复制项目名称"
+        tr!("copy-project-name")
     };
     if ui.menu_item(label).icon(I::Tag).clicked() {
         ui.copy_text(if tree.is_some() {
@@ -115,18 +122,18 @@ fn project_menu(
             project.name()
         });
         ui.toast(if tree.is_some() {
-            "已复制工作树名称"
+            tr!("worktree-name-copied")
         } else {
-            "已复制项目名称"
+            tr!("project-name-copied")
         });
     }
     ui.menu_separator();
     let pinned = w.pinned_projects.contains(&project.folder);
     if ui
         .menu_item(if pinned {
-            "取消置顶"
+            tr!("unpin")
         } else {
-            "置顶项目"
+            tr!("pin-project")
         })
         .icon(if pinned { I::PinOff } else { I::Pin })
         .clicked()
@@ -135,7 +142,7 @@ fn project_menu(
     }
     if tree.is_none() && w.spaces.len() > 1 {
         let mut destination = None;
-        ui.submenu("移至空间")
+        ui.submenu(tr!("move-to-space"))
             .icon(I::Layers)
             .disabled(busy)
             .children(|ui| {
@@ -166,17 +173,89 @@ fn project_menu(
             return Some(ProjectAction::Move(space));
         }
     }
-    if ui.menu_item("编辑项目").icon(I::Settings).clicked() {
+    if ui
+        .menu_item(tr!("edit-project"))
+        .icon(I::Settings)
+        .clicked()
+    {
         return Some(ProjectAction::Edit);
     }
     if tree.is_none() {
         ui.menu_separator();
-        if d::delete_menu_item(ui, "移除项目", busy) {
+        if d::delete_menu_item(ui, tr!("remove-project"), busy) {
             return Some(ProjectAction::Remove);
         }
     }
     None
 }
+
+pub(crate) enum Selector {
+    View(View),
+    Space,
+    Host(I),
+    Filter,
+}
+
+impl Selector {
+    pub(crate) fn label(self, ui: &mut Ui, label: &str) {
+        let compact = d::narrow_sidebar(ui);
+        let heading = matches!(self, Self::View(_));
+        let ink = ui.theme().foreground;
+        let style = if compact || matches!(self, Self::Filter) {
+            d::CAPTION
+        } else if heading {
+            d::CONTROL
+        } else {
+            d::LABEL
+        };
+        let caret = if compact {
+            d::CAPTION.size
+        } else {
+            d::STATUS_ICON
+        };
+        ui.row()
+            .pl(d::SIDEBAR_ICON_INSET)
+            .pr(if compact { 0 } else { space::XS })
+            .gap(space::SM)
+            .items_center()
+            .children(|ui| {
+                match self {
+                    Self::View(view) => view_icon(ui, view),
+                    Self::Space => d::overlay_icon(ui, I::Layers, d::ICON, ink),
+                    Self::Host(icon) => d::overlay_icon(ui, icon, d::ICON, ink),
+                    Self::Filter => (),
+                }
+                ui.row()
+                    .gap(if compact { space::XXS } else { space::SM })
+                    .items_center()
+                    .children(|ui| {
+                        ui.text(label)
+                            .type_style(style)
+                            .when(heading, |text| text.font_medium())
+                            .truncate();
+                        d::overlay_icon(ui, I::ChevronDown, caret, ink);
+                    });
+            });
+    }
+
+    pub(crate) fn button(self, ui: &mut Ui, label: &str, aria: Option<&str>) -> cpui::Response {
+        ui.stack()
+            .h(d::SMALL_CONTROL)
+            .items_center()
+            .children(|ui| {
+                let button = ui
+                    .button("")
+                    .small()
+                    .w_fill()
+                    .ghost()
+                    .aria_label(aria.unwrap_or(label))
+                    .response();
+                self.label(ui, label);
+                button
+            })
+    }
+}
+
 // Native strokes share a 16 px grid with the other sidebar controls.
 fn view_icon(ui: &mut Ui, view: View) {
     ui.canvas(d::ICON, d::ICON)
@@ -243,10 +322,13 @@ pub(crate) fn empty_view_icon(ui: &mut Ui, view: View) {
 }
 
 fn new_chat_button(ui: &mut Ui, m: &mut Model) {
-    let hint = format!("新对话  ⌘{}", crate::actions::key(&m.prefs.settings, 0));
+    let hint = tr!(
+        "new-chat-shortcut",
+        key = crate::actions::key(&m.prefs.settings, 0)
+    );
     let empty = m.prefs.folder.is_empty();
     let label = if empty {
-        "请先选择项目"
+        tr!("select-a-project-first")
     } else {
         hint.as_str()
     };
@@ -299,7 +381,15 @@ fn new_chat_button(ui: &mut Ui, m: &mut Model) {
     });
 }
 
-pub(crate) const GROUPS: [&str; 5] = ["等待处理", "进行中", "异常", "已完成", "空闲"];
+pub(crate) fn groups() -> [&'static str; 5] {
+    [
+        tr!("waiting"),
+        tr!("in-progress"),
+        tr!("failed"),
+        tr!("completed"),
+        tr!("idle"),
+    ]
+}
 pub fn color(index: usize) -> Color {
     Color::hex(
         [
@@ -335,10 +425,10 @@ pub(crate) fn age(ms: u64) -> String {
         .as_millis() as u64;
     let min = now.saturating_sub(ms) / 60000;
     match min {
-        0 => "刚刚".into(),
-        1..60 => format!("{min} 分"),
-        60..1440 => format!("{} 时", min / 60),
-        _ => format!("{} 天", min / 1440),
+        0 => tr!("now").into(),
+        1..60 => tr!("minutes-ago", min = min),
+        60..1440 => tr!("hours-ago", hours = min / 60),
+        _ => tr!("days-ago", days = min / 1440),
     }
 }
 pub(crate) fn compact_status(ui: &mut Ui, level: usize) {
@@ -356,13 +446,37 @@ pub(crate) fn compact_status(ui: &mut Ui, level: usize) {
     }
 }
 
+pub(crate) fn trailing_icon(ui: &mut Ui, glyph: I, color: Color) {
+    // The bell, alert and check have an extra pixel of whitespace on the right.
+    ui.row().mr(-1).children(|ui| {
+        ui.icon(glyph).size(d::ICON).text_color(color);
+    });
+}
+
+// Preserve space for changing states, but align the visible dot to the trailing edge.
+pub(crate) fn trailing_status(ui: &mut Ui, level: usize) {
+    if matches!(level, 0 | 2) {
+        let color = ink(ui, level);
+        trailing_icon(ui, if level == 0 { I::Bell } else { I::Alert }, color);
+    } else {
+        ui.row()
+            .w(d::ICON)
+            .pr((d::ICON - d::STATUS_ICON) / 2)
+            .items_center()
+            .justify_end()
+            .children(|ui| status(ui, level));
+    }
+}
+
 pub(crate) fn status(ui: &mut Ui, g: usize) {
     let c = ink(ui, g);
     if g == 1 {
         let mut t = ui.theme();
         t.muted_foreground = c;
         ui.with_theme(t, |ui| {
-            ui.spinner().size(d::STATUS_ICON).aria_label("进行中");
+            ui.spinner()
+                .size(d::STATUS_ICON)
+                .aria_label(tr!("in-progress"));
         });
     } else if g == 0 {
         ui.row()
@@ -371,7 +485,9 @@ pub(crate) fn status(ui: &mut Ui, g: usize) {
             .bg(c.alpha(0.15))
             .rounded(radius::SMALL)
             .children(|ui| {
-                ui.text("待处理").text_color(c).type_style(d::CAPTION);
+                ui.text(tr!("needs-attention"))
+                    .text_color(c)
+                    .type_style(d::CAPTION);
             });
     } else if g == 2 {
         ui.icon(I::Alert).size(d::STATUS_ICON).text_color(c);
@@ -416,7 +532,7 @@ pub fn space_items(ui: &mut Ui, m: &Model, levels: &HashMap<&str, usize>) -> Opt
         all.add(level);
         spaces.entry(&project.space).or_default().add(level);
     }
-    let mut choice = space_item(ui, ALL_SPACES, w.all_spaces, all).then_some(Scope::All);
+    let mut choice = space_item(ui, all_spaces(), w.all_spaces, all).then_some(Scope::All);
     ui.menu_separator();
     for name in &w.spaces {
         let stats = spaces.get(name.as_str()).copied().unwrap_or_default();
@@ -438,7 +554,7 @@ pub(crate) fn filter_item(
         let item = ui
             .menu_item("")
             .aria_label(label)
-            .aria_description(format!("{count} 个{noun}"))
+            .aria_description(tr!("filter-count", count = count, noun = noun))
             .response();
         ui.row()
             .fill()
@@ -460,10 +576,10 @@ pub(crate) fn filter_item(
 }
 
 fn space_item(ui: &mut Ui, name: &str, selected: bool, stats: SpaceStats) -> bool {
-    let mut detail = format!("{} 个项目", stats.count);
+    let mut detail = tr!("project-count", count = stats.count);
     if let Some(level) = stats.level {
         detail.push_str(" · ");
-        detail.push_str(GROUPS[level]);
+        detail.push_str(groups()[level]);
     }
     // The native menu item handles focus, arrow keys and clicks across the entire row.
     ui.stack().w(d::GROUP_MENU_WIDTH).h(d::ROW).children(|ui| {
@@ -496,7 +612,7 @@ fn space_item(ui: &mut Ui, name: &str, selected: bool, stats: SpaceStats) -> boo
     })
 }
 
-pub(crate) fn scrolling_list<'u, 'a>(ui: &'u mut Ui<'a>) -> cpui::Container<'u, 'a> {
+fn scrolling_list<'u, 'a>(ui: &'u mut Ui<'a>) -> cpui::Container<'u, 'a> {
     ui.scroll()
         .fill()
         .scrollbar(cpui::Scrollbar::Scroll)
@@ -506,16 +622,16 @@ pub(crate) fn scrolling_list<'u, 'a>(ui: &'u mut Ui<'a>) -> cpui::Container<'u, 
 }
 
 // The native thumb widens beyond the 8 px margin. Keep scrolling in CPUI and
-// paint the thumb in a separate hit area so it never covers a project row.
+// paint the thumb in a separate hit area so it never covers a sidebar row.
 #[derive(Default)]
-struct ProjectScroll {
+pub(crate) struct SidebarScroll {
     offset: f32,
     hide_at: Duration,
     grab: Option<f32>,
 }
 
-impl ProjectScroll {
-    fn show(&mut self, ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
+impl SidebarScroll {
+    pub(crate) fn show(&mut self, ui: &mut Ui, rows: impl FnOnce(&mut Ui)) {
         ui.column().fill().mr(-space::SM).children(|ui| {
             let (_, list) = ui
                 .scroll()
@@ -567,7 +683,7 @@ impl ProjectScroll {
                 ui.request_repaint_after(self.hide_at - now);
             }
             let alpha = ui.animate(
-                "project-scroll",
+                "sidebar-scroll",
                 if active {
                     0.5
                 } else if now < self.hide_at {
@@ -592,18 +708,29 @@ impl ProjectScroll {
     }
 }
 
+pub(crate) fn sidebar_count(ui: &mut Ui, count: usize, label: Option<&str>) {
+    ui.row()
+        .min_w(d::SMALL_CONTROL)
+        .pr(d::SIDEBAR_ICON_INSET)
+        .justify_end()
+        .items_center()
+        .children(|ui| {
+            ui.text(count)
+                .type_style(d::CAPTION)
+                .muted()
+                .when_some(label, |text, label| text.aria_label(label));
+        });
+}
+
 fn project_count(ui: &mut Ui, count: usize) {
-    ui.text(count)
-        .type_style(d::CAPTION)
-        .muted()
-        .aria_label(format!("{count} 个项目"));
+    sidebar_count(ui, count, Some(&tr!("project-count", count = count)));
 }
 
 pub fn space_heading(ui: &mut Ui, name: &str, count: usize) {
     ui.row()
         .w_fill()
         .h(d::SMALL_CONTROL)
-        .px(space::SM)
+        .pl(d::SIDEBAR_ICON_INSET)
         .gap(space::SM)
         .items_center()
         .children(|ui| {
@@ -618,6 +745,17 @@ pub fn space_heading(ui: &mut Ui, name: &str, count: usize) {
 }
 
 impl Navigation {
+    pub fn project_folder(&self, ui: &mut Ui) -> Option<String> {
+        match ui.file_dialog_outcome("new-project")? {
+            cpui::FileDialogOutcome::Chosen([path]) => Some(path.to_string_lossy().into_owned()),
+            cpui::FileDialogOutcome::Unavailable => {
+                ui.toast(tr!("project-picker-unavailable"));
+                None
+            }
+            _ => None,
+        }
+    }
+
     pub fn add_project(&mut self, ui: &mut Ui, m: &Model) {
         if !m.prefs.host.is_empty() {
             self.edit(
@@ -641,7 +779,7 @@ impl Navigation {
         ui.show_file_dialog(
             "new-project",
             FileDialog::open_folder()
-                .title("选择项目目录")
+                .title(tr!("select-project-folder"))
                 .directory(dir),
         );
     }
@@ -687,7 +825,10 @@ impl Navigation {
                         && icon(
                             ui,
                             I::Sidebar,
-                            &format!("收起侧栏  ⌘{}", crate::actions::key(&m.prefs.settings, 2)),
+                            &tr!(
+                                "collapse-sidebar-shortcut",
+                                key = crate::actions::key(&m.prefs.settings, 2)
+                            ),
                         )
                     {
                         m.prefs.collapsed = true;
@@ -700,7 +841,7 @@ impl Navigation {
                     .items_center()
                     .gap(space::SM)
                     .children(|ui| {
-                        if icon(ui, I::SidebarCollapsed, "展开侧栏") {
+                        if icon(ui, I::SidebarCollapsed, tr!("expand-sidebar")) {
                             m.prefs.collapsed = false;
                             m.prefs.save();
                         }
@@ -710,8 +851,8 @@ impl Navigation {
                         let open_agents = if blocked > 0 {
                             ui.button(blocked)
                                 .icon(I::Bell)
-                                .aria_label(format!("待处理 {blocked}"))
-                                .tooltip("查看待处理的会话")
+                                .aria_label(tr!("waiting-blocked", blocked = blocked))
+                                .tooltip(tr!("view-chats-needing-attention"))
                                 .small()
                                 .ghost()
                                 .clicked()
@@ -722,8 +863,8 @@ impl Navigation {
                                     .small()
                                     .w(d::SMALL_CONTROL)
                                     .ghost()
-                                    .aria_label("查看智能体")
-                                    .tooltip("查看智能体")
+                                    .aria_label(tr!("view-agents"))
+                                    .tooltip(tr!("view-agents"))
                                     .response();
                                 view_icon(ui, View::Agents);
                                 action.clicked()
@@ -767,7 +908,6 @@ impl Navigation {
             ui.row()
                 .w_fill()
                 .h(d::TITLE_BAR)
-                .px(space::XS)
                 .gap(space::XS)
                 .items_center()
                 .children(|ui| {
@@ -787,12 +927,12 @@ impl Navigation {
         t.font_size_sm = d::SEND_ICON as f32 - 2.;
         let hint = crate::actions::search_keys(&m.prefs.settings);
         if ui.with_theme(t, |ui| {
-            ui.button("搜索")
+            ui.button(tr!("search"))
                 .icon(I::Search)
                 .icon_only()
                 .ghost()
                 .small()
-                .tooltip(format!("搜索  {hint}"))
+                .tooltip(tr!("search-shortcut", hint = hint))
                 .clicked()
         }) {
             self.quick.open(ui);
@@ -813,7 +953,9 @@ impl Navigation {
                 }
             }
             View::Agents => self.agents(ui, m, peers),
-            View::Bots => self.bots.show(ui, m, &mut self.open_bots),
+            View::Bots => self
+                .bots
+                .show(ui, m, &mut self.open_bots, &mut self.close_agent),
         });
     }
 
@@ -848,34 +990,7 @@ impl Navigation {
 
     fn view_menu(&mut self, ui: &mut Ui, m: &mut Model) {
         let view = m.prefs.settings.view;
-        let compact = ui.available_width() < 240.;
-        let pad = if compact { space::XXS } else { space::SM };
-        let gap = if compact { space::XS } else { space::SM };
-        let width = 2 * pad
-            + d::ICON
-            + gap
-            + d::CONTROL.size * view.name().chars().count() as i32
-            + space::XS
-            + d::STATUS_ICON;
-        let trigger = ui.stack().w(width).h(d::SMALL_CONTROL).children(|ui| {
-            let button = ui
-                .button("")
-                .w_fill()
-                .small()
-                .ghost()
-                .aria_label(view.name())
-                .response();
-            ui.row().fill().px(pad).items_center().children(|ui| {
-                view_icon(ui, view);
-                ui.row().w(gap).children(|_| {});
-                ui.text(view.name())
-                    .type_style(d::CONTROL)
-                    .font_medium()
-                    .w_fill();
-                ui.icon(I::ChevronDown).size(d::STATUS_ICON);
-            });
-            button
-        });
+        let trigger = Selector::View(view).button(ui, view.name(), None);
         ui.dropdown_menu(&trigger).children(|ui| {
             for item in [View::Spaces, View::Agents, View::Bots] {
                 let current = item == view;
@@ -884,9 +999,9 @@ impl Navigation {
                         .menu_item("")
                         .aria_label(item.name())
                         .aria_description(if current {
-                            "当前视图"
+                            tr!("current-view")
                         } else {
-                            "切换视图"
+                            tr!("switch-view")
                         })
                         .response();
                     ui.row()
@@ -932,8 +1047,8 @@ impl Navigation {
                             .icon(I::Bell)
                             .small()
                             .ghost()
-                            .aria_label(format!("待处理 {blocked}"))
-                            .tooltip("查看待处理的会话")
+                            .aria_label(tr!("waiting-blocked", blocked = blocked))
+                            .tooltip(tr!("view-chats-needing-attention"))
                             .clicked()
                     }) {
                         self.select_view(m, View::Agents);
@@ -948,16 +1063,18 @@ impl Navigation {
                         && m.prefs.settings.show_bots
                         && !m.bots.is_empty()
                     {
-                        if icon(ui, I::Layers, "浏览机器人模板") {
+                        if icon(ui, I::Layers, tr!("browse-bot-templates")) {
                             m.bot_pick = Some(crate::bot::Intent::Templates);
                         }
-                        if icon(ui, I::Plus, "新建机器人") {
+                        if crate::sized_icon_button(ui, I::Plus, tr!("new-bot"), space::XL)
+                            .clicked()
+                        {
                             m.bot_pick = Some(crate::bot::Intent::Edit(Default::default()));
                         }
                     }
                     return;
                 }
-                if icon(ui, I::FolderPlus, "添加项目") {
+                if icon(ui, I::FolderPlus, tr!("add-project")) {
                     self.add_project(ui, m);
                 }
                 if m.prefs.settings.view != View::Agents || has_agents {
@@ -1009,30 +1126,23 @@ impl Navigation {
         ui.row()
             .w_fill()
             .h(d::SIDEBAR_HEADER)
-            .pr(space::SM)
             .items_center()
             .gap(space::XXS)
             .children(|ui| {
-                let trigger = ui.row().w_fill().overflow_hidden().children(|ui| {
-                    ui.button(m.prefs.workspace.scope_name())
-                        .icon(I::Layers)
-                        .icon_end(I::ChevronDown)
-                        .ghost()
-                        .small()
-                        .response()
-                });
+                let trigger = Selector::Space.button(ui, w.scope_name(), None);
                 ui.dropdown_menu(&trigger).children(|ui| {
                     scope = space_items(ui, m, &activity.levels);
                     ui.menu_separator();
-                    if ui.menu_item("新建空间").icon(I::Plus).clicked() {
+                    if ui.menu_item(tr!("new-space")).icon(I::Plus).clicked() {
                         self.space_dialog(ui, String::new());
                     }
-                    if ui.menu_item("管理空间").icon(I::Layers).clicked() {
+                    if ui.menu_item(tr!("manage-spaces")).icon(I::Layers).clicked() {
                         self.expanded_space = (w.spaces.len() == 1).then(|| w.active_space.clone());
                         ui.open_dialog("space-manager");
                     }
                 });
 
+                ui.spacer();
                 project_count(ui, projects.len());
             });
         self.project_scroll.show(ui, |ui| {
@@ -1112,7 +1222,7 @@ impl Navigation {
                                     .size(d::STATUS_ICON)
                                     .text_color(t.muted_foreground);
                             }
-                            let menu = row_actions(ui, "项目操作", reveal);
+                            let menu = row_actions(ui, tr!("project-actions"), reveal);
                             if folded {
                                 activity.summary(ui, target);
                             }
@@ -1134,7 +1244,7 @@ impl Navigation {
                     if folded {
                         continue;
                     }
-                    activity.rows(ui, m, target, 1, follow);
+                    activity.rows(ui, m, target, 1, follow, &mut self.close_agent);
                     if let Some(trees) = children.get_mut(project.folder.as_str()) {
                         trees.sort_unstable_by_key(|(cwd, tree)| tree.map_or(*cwd, |t| &t.path));
                         for &(cwd, tree) in trees.iter() {
@@ -1202,7 +1312,7 @@ impl Navigation {
                                                 .size(d::STATUS_ICON)
                                                 .text_color(t.muted_foreground);
                                         }
-                                        let more = row_actions(ui, "工作树操作", reveal);
+                                        let more = row_actions(ui, tr!("worktree-actions"), reveal);
                                         if folded {
                                             activity.summary(ui, cwd);
                                         }
@@ -1227,7 +1337,7 @@ impl Navigation {
                                 }
                             });
                             if !folded {
-                                activity.rows(ui, m, cwd, 2, follow);
+                                activity.rows(ui, m, cwd, 2, follow, &mut self.close_agent);
                             }
                         }
                     }
@@ -1297,7 +1407,7 @@ impl Navigation {
                     m.new_chat();
                 }
                 ProjectAction::New => {
-                    ui.toast("正在创建对话，请稍后再试");
+                    ui.toast(tr!("chat-creation-busy"));
                 }
             }
         }
@@ -1335,37 +1445,38 @@ impl Navigation {
             .items_center()
             .gap(space::XXS)
             .children(|ui| {
-                let scope = self.filter.map_or("全部会话", |g| GROUPS[g]);
-                let trigger = ui
-                    .button(scope)
-                    .small()
-                    .ghost()
-                    .icon_end(I::ChevronDown)
-                    .response();
+                let scope = self.filter.map_or(tr!("all-chats"), |g| groups()[g]);
+                let trigger = Selector::Filter.button(ui, scope, None);
                 ui.dropdown_menu(&trigger).children(|ui| {
-                    if filter_item(ui, "全部会话", total, "会话", self.filter.is_none()) {
+                    if filter_item(
+                        ui,
+                        tr!("all-chats"),
+                        total,
+                        tr!("chats"),
+                        self.filter.is_none(),
+                    ) {
                         self.set_agent_filter(None, false);
                     }
                     ui.menu_separator();
-                    for (g, label) in GROUPS.iter().enumerate() {
-                        if filter_item(ui, label, counts[g], "会话", self.filter == Some(g)) {
+                    for (g, label) in groups().iter().enumerate() {
+                        if filter_item(ui, label, counts[g], tr!("chats"), self.filter == Some(g)) {
                             self.set_agent_filter(Some(g), false);
                         }
                     }
                 });
                 ui.spacer();
-                if self.filter.is_some() && icon(ui, I::Close, "清除状态筛选") {
+                if self.filter.is_some() && icon(ui, I::Close, tr!("clear-status-filter")) {
                     clear = true;
                 }
-                let options = crate::icon_button(ui, I::Settings, "排列与显示");
+                let options = crate::icon_button(ui, I::Settings, tr!("sort-and-display"));
                 ui.dropdown_menu(&options)
                     .side(cpui::Side::Bottom)
                     .align(cpui::Align::Start)
                     .children(|ui| {
                         for (label, icon, mode) in [
-                            ("按状态分组", I::ListTree, AgentOrder::Status),
-                            ("按空间分组", I::Layers, AgentOrder::Space),
-                            ("按最近活动排序", I::Sort, AgentOrder::Recent),
+                            (tr!("group-by-status"), I::ListTree, AgentOrder::Status),
+                            (tr!("group-by-space"), I::Layers, AgentOrder::Space),
+                            (tr!("sort-by-recent-activity"), I::Sort, AgentOrder::Recent),
                         ] {
                             if ui
                                 .menu_item(label)
@@ -1378,8 +1489,8 @@ impl Navigation {
                         }
                         ui.menu_separator();
                         for (label, icon, flag) in [
-                            ("显示空闲智能体", I::Circle, &mut show_idle),
-                            ("显示最近活动时间", I::Clock, &mut show_time),
+                            (tr!("show-idle-agents"), I::Circle, &mut show_idle),
+                            (tr!("show-last-activity-time"), I::Clock, &mut show_time),
                         ] {
                             if ui.menu_item(label).icon(icon).checked(*flag).clicked() {
                                 *flag = !*flag;
@@ -1396,20 +1507,20 @@ impl Navigation {
                 .children(|ui| {
                     empty_view_icon(ui, View::Agents);
                     let text = if !m.online {
-                        "主机未连接"
+                        tr!("host-disconnected")
                     } else if m.listings_pending > 0 {
-                        "正在同步会话…"
+                        tr!("syncing-chats")
                     } else if filter.is_some() {
-                        "没有符合此状态的会话"
+                        tr!("no-chats-with-this-status")
                     } else if !s.show_idle {
-                        "没有活跃的会话"
+                        tr!("no-active-chats")
                     } else {
-                        "还没有打开的会话"
+                        tr!("no-open-chats-yet")
                     };
                     ui.text(text).muted().type_style(d::LABEL);
                 });
         } else {
-            scrolling_list(ui).children(|ui| {
+            self.agent_scroll.show(ui, |ui| {
                 let by_space = s.agent_order == AgentOrder::Space;
                 let by_status = s.agent_order == AgentOrder::Status && filter.is_none();
                 for section in rows.chunk_by(|a, b| {
@@ -1435,7 +1546,7 @@ impl Navigation {
                             .row()
                             .w_fill()
                             .h(d::ROW)
-                            .px(space::SM)
+                            .pl(d::SIDEBAR_ICON_INSET)
                             .gap(space::SM)
                             .items_center()
                             .children_with_response(|ui| {
@@ -1444,23 +1555,29 @@ impl Navigation {
                                 } else {
                                     I::ChevronDown
                                 })
-                                .size(d::STATUS_ICON)
+                                .size(d::ICON)
                                 .text_color(t.muted_foreground);
                                 let label = match &key.1 {
                                     AgentSection::Status(g) => {
-                                        compact_status(ui, *g);
-                                        GROUPS[*g].to_owned()
+                                        ui.row()
+                                            .w(d::ICON)
+                                            .justify_center()
+                                            .children(|ui| compact_status(ui, *g));
+                                        groups()[*g].to_owned()
                                     }
                                     AgentSection::Space(host, name) => {
                                         ui.icon(I::Layers)
-                                            .size(d::STATUS_ICON)
+                                            .size(d::ICON)
                                             .text_color(t.muted_foreground);
-                                        let name = name.as_deref().unwrap_or("未归属空间");
+                                        let name = name.as_deref().unwrap_or(tr!("no-space"));
                                         if peers.is_empty() && host.is_empty() {
                                             name.to_owned()
                                         } else {
-                                            let host =
-                                                if host.is_empty() { "此电脑" } else { host };
+                                            let host = if host.is_empty() {
+                                                tr!("this-computer")
+                                            } else {
+                                                host
+                                            };
                                             format!("{name} · {host}")
                                         }
                                     }
@@ -1471,7 +1588,7 @@ impl Navigation {
                                     .font_medium()
                                     .type_style(d::CAPTION)
                                     .muted();
-                                ui.text(section.len()).type_style(d::CAPTION).muted();
+                                sidebar_count(ui, section.len(), None);
                             });
                         if click(ui, &header) && !self.folded.remove(&key) {
                             self.folded.insert(key);
@@ -1488,7 +1605,7 @@ impl Navigation {
                         let pinned = w.pinned.contains(&s.id);
                         let level = agent.level;
                         let host = if p.host.is_empty() {
-                            "此电脑"
+                            tr!("this-computer")
                         } else {
                             p.host.as_str()
                         };
@@ -1501,7 +1618,12 @@ impl Navigation {
                             .row()
                             .w_fill()
                             .h(d::DETAIL_ROW)
-                            .px(space::SM)
+                            .pl(if by_space || by_status {
+                                d::SIDEBAR_LABEL_INSET
+                            } else {
+                                d::SIDEBAR_ICON_INSET
+                            })
+                            .pr(d::SIDEBAR_ICON_INSET)
                             .items_center()
                             .gap(space::SM)
                             .rounded(radius::ROW)
@@ -1535,21 +1657,21 @@ impl Navigation {
                                         },
                                     );
                                 });
-                                if pinned && icon(ui, I::Pin, "取消置顶") {
+                                if pinned && icon(ui, I::Pin, tr!("unpin")) {
                                     pin = Some((p.host.clone(), s.id.clone()));
                                 }
                                 ui.column().gap(space::XS).items_end().children(|ui| {
                                     if !by_status {
-                                        compact_status(ui, level);
+                                        trailing_status(ui, level);
                                     } else if active {
-                                        ui.icon(I::Check).size(d::STATUS_ICON).text_color(t.accent);
+                                        trailing_icon(ui, I::Check, t.accent);
                                     }
                                     if m.prefs.settings.show_time {
                                         ui.text(age(s.updated_at)).type_style(d::CAPTION).muted();
                                     }
                                 });
                             });
-                        if agent_menu(ui, &row, p, s) {
+                        if agent_menu(ui, &row, agent.machine, s, &mut self.close_agent) {
                             pin = Some((p.host.clone(), s.id.clone()));
                         }
                         if active && self.shown_chat != s.id {
@@ -1602,10 +1724,9 @@ impl Navigation {
 
     pub fn dialogs(&mut self, ui: &mut Ui, m: &mut Model) {
         ui.dialog("space-manager")
-            .title("管理空间")
+            .title(tr!("manage-spaces"))
             .children(|ui| self.space_manager(ui, m));
-        if let Some([path]) = ui.file_dialog_result("new-project") {
-            let folder = path.to_string_lossy().into_owned();
+        if let Some(folder) = self.project_folder(ui) {
             if let Some(project) = m.prefs.workspace.get(&folder) {
                 self.edit(ui, project.clone());
             } else {
@@ -1621,9 +1742,9 @@ impl Navigation {
         }
         let title = if !self.adding_remote && m.prefs.workspace.get(&self.editing.folder).is_some()
         {
-            "编辑项目"
+            tr!("edit-project")
         } else {
-            "添加项目"
+            tr!("add-project")
         };
         ui.dialog("project").title(title).children(|ui| {
             let editor = &mut self.editing;
@@ -1631,8 +1752,8 @@ impl Navigation {
             if self.adding_remote {
                 ui.text(format!("SSH · {}", m.prefs.host)).muted();
                 ui.text_input(&mut editor.folder)
-                    .placeholder("远程绝对目录，例如 /srv/project")
-                    .aria_label("远程绝对目录")
+                    .placeholder(tr!("remote-path-placeholder"))
+                    .aria_label(tr!("absolute-remote-path"))
                     .autofocus()
                     .w_fill();
             }
@@ -1672,7 +1793,7 @@ impl Navigation {
                         });
                     });
                 if self.adding_remote && existing {
-                    ui.text("此目录已添加为项目")
+                    ui.text(tr!("project-already-added"))
                         .type_style(d::CAPTION)
                         .text_color(t.warning);
                 }
@@ -1683,7 +1804,7 @@ impl Navigation {
                 .items_center()
                 .gap(space::MD)
                 .children(|ui| {
-                    ui.text("所属空间").type_style(d::LABEL).w_fill();
+                    ui.text(tr!("space")).type_style(d::LABEL).w_fill();
                     let trigger = ui
                         .button(&editor.space)
                         .icon(I::Layers)
@@ -1711,16 +1832,16 @@ impl Navigation {
                 .items_center()
                 .gap(space::XS)
                 .children(|ui| {
-                    ui.text("颜色").type_style(d::LABEL).w_fill();
+                    ui.text(tr!("color")).type_style(d::LABEL).w_fill();
                     for (i, name) in [
-                        "石板灰",
-                        "珊瑚红",
-                        "草绿",
-                        "杏黄",
-                        "天蓝",
-                        "薰衣草紫",
-                        "青绿",
-                        "浅灰",
+                        tr!("slate"),
+                        tr!("coral"),
+                        tr!("grass"),
+                        tr!("apricot"),
+                        tr!("sky"),
+                        tr!("lavender"),
+                        tr!("teal"),
+                        tr!("light-gray"),
                     ]
                     .iter()
                     .enumerate()
@@ -1731,7 +1852,7 @@ impl Navigation {
                             .children(|ui| {
                                 let hit = ui
                                     .button("")
-                                    .aria_label(format!("{name}色块"))
+                                    .aria_label(tr!("color-swatch", name = *name))
                                     .tooltip(*name)
                                     .small()
                                     .ghost()
@@ -1773,17 +1894,17 @@ impl Navigation {
                 .children(|ui| {
                     if !self.adding_remote
                         && existing
-                        && d::removal(ui, |ui| ui.button("移除").outline().clicked())
+                        && d::removal(ui, |ui| ui.button(tr!("remove")).outline().clicked())
                     {
                         ui.close_dialog("project");
                         ui.open_dialog("remove");
                     }
                     ui.spacer();
-                    if ui.button("取消").ghost().clicked() {
+                    if ui.button(tr!("cancel")).ghost().clicked() {
                         ui.close_dialog("project");
                     }
                     if ui
-                        .button("保存")
+                        .button(tr!("save"))
                         .primary()
                         .disabled(
                             m.pending.contains("")
@@ -1815,19 +1936,18 @@ impl Navigation {
                 });
         });
         ui.dialog("remove")
-            .title(format!("移除项目「{}」？", self.editing.name()))
+            .title(tr!("remove-project-confirm", project = self.editing.name()))
             .children(|ui| {
-                ui.text("仅从此空间移除项目。磁盘文件、正在运行的智能体和历史对话都会保留。")
-                    .w_fill();
+                ui.text(tr!("remove-project-description")).w_fill();
                 ui.row()
                     .w_fill()
                     .justify_end()
                     .gap(space::SM)
                     .children(|ui| {
-                        if ui.button("取消").ghost().clicked() {
+                        if ui.button(tr!("cancel")).ghost().clicked() {
                             ui.close_dialog("remove");
                         }
-                        if d::confirm_removal(ui, "移除项目", m.pending.contains("")) {
+                        if d::confirm_removal(ui, tr!("remove-project"), m.pending.contains("")) {
                             let path = &self.editing.folder;
                             let w = &mut m.prefs.workspace;
                             let selected = w.root(&m.prefs.folder) == path;
@@ -1853,31 +1973,31 @@ impl Navigation {
             });
         ui.dialog("space")
             .title(if self.original.is_empty() {
-                "新建空间"
+                tr!("new-space")
             } else {
-                "重命名空间"
+                tr!("rename-space")
             })
             .children(|ui| {
                 ui.text_input(&mut self.space_name)
-                    .aria_label("空间名称")
+                    .aria_label(tr!("space-name"))
                     .autofocus()
                     .w_fill()
-                    .placeholder("空间名称");
+                    .placeholder(tr!("space-name"));
                 let name = self.space_name.trim().to_string();
-                let duplicate = name == ALL_SPACES || m.prefs.workspace.spaces.contains(&name);
+                let duplicate = name == all_spaces() || m.prefs.workspace.spaces.contains(&name);
                 if duplicate && name != self.original {
-                    ui.text("此名称已使用").muted();
+                    ui.text(tr!("name-already-in-use")).muted();
                 }
                 ui.row()
                     .w_fill()
                     .justify_end()
                     .gap(space::SM)
                     .children(|ui| {
-                        if ui.button("取消").ghost().clicked() {
+                        if ui.button(tr!("cancel")).ghost().clicked() {
                             ui.close_dialog("space");
                         }
                         if ui
-                            .button("保存")
+                            .button(tr!("save"))
                             .primary()
                             .disabled(name.is_empty() || name.chars().count() > 20 || duplicate)
                             .clicked()
@@ -1941,12 +2061,33 @@ impl TabStatus {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Live(3) => "已完成 · 未读",
-            Self::Live(level) => GROUPS[level],
-            Self::Finished => "已完成",
-            Self::Closed => "已结束",
-            Self::Offline => "已断开连接",
-            Self::Starting => "正在创建对话",
+            Self::Live(3) => tr!("completed-unread"),
+            Self::Live(level) => groups()[level],
+            Self::Finished => tr!("completed"),
+            Self::Closed => tr!("closed"),
+            Self::Offline => tr!("connection-lost"),
+            Self::Starting => tr!("creating-chat"),
+        }
+    }
+
+    fn glyph(self, ui: &mut Ui) {
+        let color = ui.theme().muted_foreground;
+        match self {
+            Self::Live(level) => compact_status(ui, level),
+            Self::Starting => compact_status(ui, 1),
+            Self::Finished => {
+                let green = ink(ui, 3);
+                ui.icon(I::Check).size(d::STATUS_ICON).text_color(green);
+            }
+            Self::Closed | Self::Offline => {
+                ui.icon(if matches!(self, Self::Closed) {
+                    I::Archive
+                } else {
+                    I::Unlink
+                })
+                .size(d::STATUS_ICON)
+                .text_color(color);
+            }
         }
     }
 
@@ -1956,31 +2097,49 @@ impl TabStatus {
             .size(d::STATUS_ICON, d::STATUS_ICON)
             .items_center()
             .justify_center()
-            .children_with_response(|ui| {
-                let color = ui.theme().muted_foreground;
-                match self {
-                    Self::Live(level) => compact_status(ui, level),
-                    Self::Starting => compact_status(ui, 1),
-                    Self::Finished => {
-                        let green = ink(ui, 3);
-                        ui.icon(I::Check).size(d::STATUS_ICON).text_color(green);
-                    }
-                    Self::Closed | Self::Offline => {
-                        ui.icon(if matches!(self, Self::Closed) {
-                            I::Archive
-                        } else {
-                            I::Unlink
-                        })
-                        .size(d::STATUS_ICON)
-                        .text_color(color);
-                    }
-                }
-            });
+            .children_with_response(|ui| self.glyph(ui));
         ui.tooltip(&mark, self.label());
+    }
+
+    fn close_button(self, ui: &mut Ui, title: &str) -> bool {
+        // Keep the glyph centered on the status mark without moving the tab title.
+        let inset = (d::SMALL_CONTROL - d::STATUS_ICON) / 2;
+        ui.stack()
+            .size(d::SMALL_CONTROL, d::SMALL_CONTROL)
+            .ml(-inset)
+            .mr(-inset)
+            .items_center()
+            .justify_center()
+            .children(|ui| {
+                // Keep the button above every status widget, including the spinner.
+                let hot = ui.local_mut("hot", || false, |hot| *hot);
+                if !hot {
+                    self.glyph(ui);
+                }
+                let hit = ui.key("close", |ui| {
+                    ui.button("")
+                        .small()
+                        .ghost()
+                        .w_fill()
+                        .aria_label(tr!("close-agent-named", title = title))
+                        .aria_description(self.label())
+                        .tooltip(tr!("close-agent"))
+                        .response()
+                });
+                let reveal = hit.hovered();
+                if reveal {
+                    d::overlay_icon(ui, I::Close, d::ICON, ui.theme().foreground);
+                }
+                if reveal != hot {
+                    ui.local_mut("hot", || false, |hot| *hot = reveal);
+                    ui.request_repaint();
+                }
+                hit.clicked()
+            })
     }
 }
 
-pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
+pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool {
     struct Tab<'a> {
         id: &'a str,
         order: TabOrder,
@@ -2020,14 +2179,14 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                         None if m.choices.get(&draft.id).is_some_and(|b| !b.id.is_empty()) => {
                             let bot = &m.choices[&draft.id];
                             let kind = if m.home_drafts.contains_key(&draft.id) {
-                                "主对话"
+                                tr!("main-chat")
                             } else {
-                                "新任务"
+                                tr!("new-task")
                             };
                             format!("{} · {kind}", bot.name)
                         }
-                        None if draft.number == 1 => "新对话".into(),
-                        None => format!("新对话 {}", draft.number),
+                        None if draft.number == 1 => tr!("untitled-chat").into(),
+                        None => tr!("draft-number", number = draft.number),
                     };
                     tabs.push(Tab {
                         id: &draft.id,
@@ -2041,18 +2200,12 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                     });
                 }
             }
-            tabs.extend(sessions.map(|s| {
-                Tab {
-                    id: &s.id,
-                    order: m
-                        .tab_order
-                        .get(&s.id)
-                        .copied()
-                        .unwrap_or(TabOrder::History(s.updated_at)),
-                    title: session_title(s).to_owned(),
-                    session: Some(s),
-                    provider: Some(&s.provider),
-                }
+            tabs.extend(sessions.map(|s| Tab {
+                id: &s.id,
+                order: m.session_order(s),
+                title: session_title(s).to_owned(),
+                session: Some(s),
+                provider: Some(&s.provider),
             }));
             tabs.sort_unstable_by_key(|tab| (tab.order, tab.id));
             // Leave space for the new tab button and overflow menu.
@@ -2088,6 +2241,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                         .or_else(|| {
                             (active && m.pending.contains("")).then_some(TabStatus::Starting)
                         });
+                    let mut closing_tab = false;
                     let (_, r) = ui
                         .row()
                         .w(tab_width)
@@ -2117,19 +2271,33 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                                 ui.icon(I::Edit).size(d::STATUS_ICON).text_color(t.accent);
                             }
                             if let Some(state) = state {
-                                state.show(ui);
+                                if let Some(s) = tab.session
+                                    && m.online
+                                    && !m.pending.contains(tab.id)
+                                    && s.status != Status::Closed
+                                {
+                                    if state.close_button(ui, &tab.title) {
+                                        closing.request(ui, m, s);
+                                        closing_tab = true;
+                                    }
+                                } else {
+                                    state.show(ui);
+                                }
                             } else if active
                                 && (tabs.len() > 1 || m.has_content(tab.id))
-                                && icon(ui, I::Close, "关闭草稿")
+                                && icon(ui, I::Close, tr!("close-draft"))
                             {
                                 close = true;
                             }
                         });
                     if let Some(s) = tab.session {
-                        ui.context_menu(&r)
-                            .children(|ui| crate::actions::project_menu(ui, &s.cwd, &m.prefs));
+                        ui.context_menu(&r).children(|ui| {
+                            crate::actions::project_menu(ui, &s.cwd, &m.prefs);
+                            ui.menu_separator();
+                            closing.menu_item(ui, m, s);
+                        });
                     }
-                    if click(ui, &r) && !active {
+                    if !closing_tab && click(ui, &r) && !active {
                         select = Some((tab.id.to_owned(), tab.session.is_none()));
                     }
                 });
@@ -2140,8 +2308,8 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                     .icon_end(I::ChevronDown)
                     .small()
                     .ghost()
-                    .aria_label("更多标签")
-                    .tooltip("更多标签")
+                    .aria_label(tr!("more-tabs"))
+                    .tooltip(tr!("more-tabs"))
                     .response();
                 ui.dropdown_menu(&trigger).children(|ui| {
                     for (index, tab) in tabs.iter().enumerate() {
@@ -2158,7 +2326,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                                 .menu_item("")
                                 .icon(mark)
                                 .aria_label(&tab.title)
-                                .aria_description(state.map_or("草稿", TabStatus::label))
+                                .aria_description(state.map_or(tr!("draft"), TabStatus::label))
                                 .response();
                             ui.row()
                                 .fill()
@@ -2183,9 +2351,9 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
             if icon(
                 ui,
                 I::Plus,
-                &format!(
-                    "在当前项目新建对话  ⌘{}",
-                    crate::actions::key(&m.prefs.settings, 0)
+                &tr!(
+                    "new-project-chat-shortcut",
+                    key = crate::actions::key(&m.prefs.settings, 0)
                 ),
             ) {
                 start = true;
@@ -2193,7 +2361,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
             active_index == first
         });
     if (start || close) && m.pending.contains("") {
-        ui.toast("正在创建对话，请稍后再试");
+        ui.toast(tr!("chat-creation-busy"));
     } else if start {
         m.new_chat();
     } else if close {

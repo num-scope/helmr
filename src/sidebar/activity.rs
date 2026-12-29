@@ -1,4 +1,4 @@
-use super::compact_status;
+use super::trailing_status;
 use crate::{
     I, Model, Prefs, Status, Summary, agent, click,
     design::{self as d, Typography, radius, space},
@@ -72,12 +72,20 @@ impl<'a> SpaceActivity<'a> {
     pub fn summary(&self, ui: &mut Ui, folder: &str) {
         if let Some(&level) = self.levels.get(folder) {
             ui.row()
-                .pr(space::SM)
-                .children(|ui| compact_status(ui, level));
+                .pr(d::SIDEBAR_ICON_INSET)
+                .children(|ui| trailing_status(ui, level));
         }
     }
 
-    pub fn rows(&mut self, ui: &mut Ui, m: &Model, folder: &str, depth: i32, follow: bool) {
+    pub fn rows(
+        &mut self,
+        ui: &mut Ui,
+        m: &Model,
+        folder: &str,
+        depth: i32,
+        follow: bool,
+        close: &mut super::close::CloseAgent,
+    ) {
         let Some(sessions) = self.sessions.get(folder) else {
             return;
         };
@@ -103,8 +111,8 @@ impl<'a> SpaceActivity<'a> {
                     .row()
                     .w_fill()
                     .h(d::ROW)
-                    .pl(d::SMALL_CONTROL + d::PROJECT_INDENT * depth)
-                    .pr(space::SM)
+                    .pl(d::SIDEBAR_LABEL_INSET + d::PROJECT_INDENT * depth)
+                    .pr(d::SIDEBAR_ICON_INSET)
                     .gap(space::SM)
                     .items_center()
                     .rounded(radius::ROW)
@@ -125,10 +133,10 @@ impl<'a> SpaceActivity<'a> {
                                 .text_color(t.muted_foreground);
                         }
                         if m.online {
-                            compact_status(ui, level);
+                            trailing_status(ui, level);
                         }
                     });
-                if agent_menu(ui, &row, p, s) {
+                if agent_menu(ui, &row, m, s, close) {
                     self.pin = Some(s.id.clone());
                 }
                 if active && follow {
@@ -145,8 +153,8 @@ impl<'a> SpaceActivity<'a> {
                     .row()
                     .w_fill()
                     .h(d::ROW)
-                    .pl(d::SMALL_CONTROL + d::PROJECT_INDENT * depth)
-                    .pr(space::SM)
+                    .pl(d::SIDEBAR_LABEL_INSET + d::PROJECT_INDENT * depth)
+                    .pr(d::SIDEBAR_ICON_INSET)
                     .gap(space::SM)
                     .items_center()
                     .rounded(radius::ROW)
@@ -158,11 +166,15 @@ impl<'a> SpaceActivity<'a> {
                         } else {
                             I::ChevronDown
                         })
-                        .size(d::STATUS_ICON)
+                        .size(d::ICON)
                         .text_color(t.muted_foreground);
-                        ui.text(if expanded { "收起" } else { "展开更多" })
-                            .type_style(d::LABEL)
-                            .muted();
+                        ui.text(if expanded {
+                            tr!("collapse")
+                        } else {
+                            tr!("show-more")
+                        })
+                        .type_style(d::LABEL)
+                        .muted();
                         if !expanded {
                             ui.text(format!("{}", sessions.len() - RECENT))
                                 .type_style(d::CAPTION)
@@ -178,20 +190,29 @@ impl<'a> SpaceActivity<'a> {
     }
 }
 
-pub(super) fn agent_menu(ui: &mut Ui, row: &Response, p: &Prefs, s: &Summary) -> bool {
+pub(super) fn agent_menu(
+    ui: &mut Ui,
+    row: &Response,
+    m: &Model,
+    s: &Summary,
+    close: &mut super::close::CloseAgent,
+) -> bool {
+    let p = &m.prefs;
     let pinned = p.workspace.pinned.contains(&s.id);
     ui.context_menu(row)
         .children(|ui| {
             let toggle = ui
                 .menu_item(if pinned {
-                    "取消置顶"
+                    tr!("unpin")
                 } else {
-                    "置顶智能体"
+                    tr!("pin-agent")
                 })
                 .icon(if pinned { I::PinOff } else { I::Pin })
                 .clicked();
             ui.menu_separator();
             crate::actions::project_menu(ui, &s.cwd, p);
+            ui.menu_separator();
+            close.menu_item(ui, m, s);
             toggle
         })
         .unwrap_or(false)
