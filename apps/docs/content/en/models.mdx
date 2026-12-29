@@ -1,6 +1,6 @@
 ---
 title: Agents and models
-description: Check which host runs your project, then choose an agent, a model, and permissions for that directory.
+description: Check which host runs your project and choose an agent, a model, and permissions for new chats.
 icon: Cpu
 ---
 
@@ -33,11 +33,15 @@ For custom directories, make sure the service sees `CODEX_HOME`, `PI_CODING_AGEN
 
 In an existing chat, you can switch between models the current agent supports. Start a new chat to switch agents. Change the model for a bot in its settings.
 
+The desktop app remembers your last model, reasoning effort, service tier, and permission choices for new chats across projects, worktrees, and SSH hosts, even after a restart. Switching speed with `/fast` also updates your preferred service tier. Open drafts and chats keep their own settings. Bots and scheduled tasks use their own configuration.
+
+If the project lacks the saved model, provider, or profile, Helmr picks an available model in the usual order. Unsupported effort levels and service tiers fall back to the model defaults. These fallbacks leave your saved choices intact.
+
 ## Permissions and reasoning effort
 
 After choosing a model, open the permissions menu below the input before the first message or after a task finishes. Changing permissions reconnects the agent and keeps the chat history. The model determines the available effort and speed settings.
 
-**Settings → General → Interface language** lets you follow the system language or select Simplified Chinese or English. **Reasoning effort** and its options always appear in English.
+**Settings → General → Interface language** lets you follow the system language or select Simplified Chinese or English. Effort levels always appear in English.
 
 ### Codex
 
@@ -69,16 +73,14 @@ New chats start in **On request**. Existing read-only chats keep their permissio
 
 If Pi is locked to **Read only**, check for a Core update on the execution host.
 
-### Restore defaults
+### Permissions for new chats
 
-Codex and Grok default to **Use configuration**. Select it to clear your preference. Pi remembers only **Read only** and **On request**. For Pi, **Full access** and **Use configuration** require confirmation and apply only to the current chat.
+Helmr remembers permissions separately for each agent across all projects. To restore the original defaults, select **Use configuration** for Codex and Grok or **On request** for Pi.
 
-Preferences are separate for each host, project directory, and agent. Each worktree has its own settings. Bots and scheduled tasks do not inherit these preferences.
-
-When you first open terminal history with `/resume`, Helmr uses permissions for the original directory. Chats already open in Helmr retain their own permissions.
+When you first import a terminal chat with `/resume`, Helmr uses the saved permissions for that agent. Chats already open in Helmr retain their own permissions.
 
 <Callout type="warn">
-  Selecting **Full access** or **Always approve** requires confirmation for the current chat. **Use configuration** can also grant broad access through agent settings. For unfamiliar projects, start with **Supervised** or **On request**.
+  Once you confirm **Full access**, **Always approve**, or Pi's **Use configuration**, new chats with that agent inherit the permission on other projects and hosts. For unfamiliar projects, review permissions before sending and consider **Supervised** or **On request**.
 </Callout>
 
 If a model is missing, [check the host and models with the CLI](./cli.mdx#inspect-hosts-and-sessions).
