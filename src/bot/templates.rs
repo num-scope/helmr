@@ -120,78 +120,75 @@ impl Gallery {
         let height = list_height(ui);
         let terms = self.search.query.trim().to_lowercase();
         ui.key((self.group, &terms), |ui| {
-            ui.scroll()
-                .w_fill()
-                .max_h(height)
-                .scrollbar_gutter()
-                .children(|ui| {
-                    let mut any = false;
-                    for (i, &(group, templates)) in catalog.iter().enumerate() {
-                        if self.group > 0 && self.group != i + 1 {
+            panel_scroll(ui).max_h(height).children(|ui| {
+                let mut any = false;
+                for (i, &(group, templates)) in catalog.iter().enumerate() {
+                    if self.group > 0 && self.group != i + 1 {
+                        continue;
+                    }
+                    let mut first = true;
+                    for &(name, purpose) in templates {
+                        let content = format!("{group} {name} {purpose}").to_lowercase();
+                        if !terms.split_whitespace().all(|term| content.contains(term)) {
                             continue;
                         }
-                        let mut first = true;
-                        for &(name, purpose) in templates {
-                            let content = format!("{group} {name} {purpose}").to_lowercase();
-                            if !terms.split_whitespace().all(|term| content.contains(term)) {
-                                continue;
-                            }
-                            if first && self.group == 0 {
-                                ui.text(group).type_style(d::CAPTION).muted();
-                            }
-                            first = false;
-                            any = true;
-                            let active = self.search.next();
-                            let (_, row) = ui
-                                .row()
-                                .w_fill()
-                                .gap(space::MD)
-                                .items_center()
-                                .p(space::SM)
-                                .rounded(d::radius::ROW)
-                                .bg(t.accent.alpha(if active { 0.10 } else { 0. }))
-                                .hover(|s| s.bg(t.accent.alpha(0.08)))
-                                .children_with_response(|ui| {
-                                    ui.icon([I::Code, I::Checklist, I::Users, I::FileText][i])
-                                        .size(d::ICON)
-                                        .text_color(t.muted_foreground);
-                                    ui.column().w_fill().gap(space::XXS).children(|ui| {
-                                        ui.text(name).type_style(d::CONTROL).font_medium();
-                                        ui.text(purpose).w_fill().type_style(d::CAPTION).muted();
-                                    });
-                                    ui.icon(I::ChevronRight)
-                                        .size(d::STATUS_ICON)
-                                        .text_color(t.muted_foreground);
+                        if first && self.group == 0 {
+                            ui.text(group).type_style(d::CAPTION).muted();
+                        }
+                        first = false;
+                        any = true;
+                        let active = self.search.next();
+                        let focus = crate::motion::state(ui, ("template", i, name), active);
+                        let (_, row) = ui
+                            .row()
+                            .w_fill()
+                            .gap(space::MD)
+                            .items_center()
+                            .p(space::SM)
+                            .rounded(d::radius::ROW)
+                            .bg(t.accent.alpha(0.10 * focus))
+                            .hover(|s| s.bg(t.accent.alpha(0.08)))
+                            .children_with_response(|ui| {
+                                ui.icon([I::Code, I::Checklist, I::Users, I::FileText][i])
+                                    .size(d::ICON)
+                                    .text_color(t.muted_foreground);
+                                ui.column().w_fill().gap(space::XXS).children(|ui| {
+                                    ui.text(name).type_style(d::CONTROL).font_medium();
+                                    ui.text(purpose).w_fill().type_style(d::CAPTION).muted();
                                 });
-                            if self.search.picked(ui, &row, active) {
-                                action = Some(Intent::Edit(Preset {
-                                    name: name.into(),
-                                    instructions: purpose.into(),
-                                    ..Preset::default()
-                                }));
-                            }
+                                ui.icon(I::ChevronRight)
+                                    .size(d::STATUS_ICON)
+                                    .text_color(t.muted_foreground);
+                            });
+                        if self.search.picked(ui, &row, active) {
+                            action = Some(Intent::Edit(Preset {
+                                name: name.into(),
+                                instructions: purpose.into(),
+                                ..Preset::default()
+                            }));
                         }
                     }
-                    if !any {
-                        ui.text(tr!("no-matching-templates"))
-                            .muted()
-                            .type_style(d::LABEL);
-                    }
-                    if terms.is_empty() && self.group == 0 && !m.prefs.bots.is_empty() {
-                        ui.text(tr!("import-old-presets"))
-                            .type_style(d::CAPTION)
-                            .muted();
-                        for old in &m.prefs.bots {
-                            if ui.button(&old.name).outline().w_fill().clicked() {
-                                action = Some(Intent::Edit(Preset {
-                                    id: String::new(),
-                                    revision: 0,
-                                    ..old.clone()
-                                }));
-                            }
+                }
+                if !any {
+                    ui.text(tr!("no-matching-templates"))
+                        .muted()
+                        .type_style(d::LABEL);
+                }
+                if terms.is_empty() && self.group == 0 && !m.prefs.bots.is_empty() {
+                    ui.text(tr!("import-old-presets"))
+                        .type_style(d::CAPTION)
+                        .muted();
+                    for old in &m.prefs.bots {
+                        if ui.button(&old.name).outline().w_fill().clicked() {
+                            action = Some(Intent::Edit(Preset {
+                                id: String::new(),
+                                revision: 0,
+                                ..old.clone()
+                            }));
                         }
                     }
-                })
+                }
+            })
         });
         action
     }

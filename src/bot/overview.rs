@@ -23,7 +23,24 @@ pub(super) fn sessions(m: &Model) -> HashMap<&str, Vec<&Summary>> {
     map
 }
 
-pub(super) fn avatar(ui: &mut Ui, bot: &Preset, size: i32) {
+pub(super) fn workload(jobs: &[&Summary]) -> Option<String> {
+    let waiting = jobs.iter().filter(|s| s.status == Status::Blocked).count();
+    let running = jobs.iter().filter(|s| s.status == Status::Working).count();
+    let mut parts = Vec::new();
+    if waiting > 0 {
+        parts.push(tr!("bot-waiting-count", count = waiting));
+    }
+    if running > 0 {
+        parts.push(tr!("bot-working-count", count = running));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+pub(crate) fn avatar(ui: &mut Ui, bot: &Preset, size: i32) {
+    if let Some(portrait) = crew::find(&bot.avatar) {
+        portrait.draw(ui, size);
+        return;
+    }
     let t = ui.theme();
     ui.column()
         .size(size, size)
@@ -110,6 +127,7 @@ pub(super) fn task_row(
     let show_context = in_dialog.is_some_and(|b| b.folder != s.cwd || b.provider != s.provider);
     let t = ui.theme();
     let selected = m.prefs.selected == s.id;
+    let focus = crate::motion::state(ui, ("task", &s.id), selected);
     let narrow = d::narrow_sidebar(ui);
     let avatar_size = if narrow { d::SMALL_CONTROL } else { d::ROW };
     let inset = d::SIDEBAR_LABEL_INSET + avatar_size - d::STATUS_ICON;
@@ -132,7 +150,7 @@ pub(super) fn task_row(
         .items_center()
         .gap(space::SM)
         .rounded(d::radius::ROW)
-        .bg(t.accent.alpha(if selected { 0.10 } else { 0. }))
+        .bg(t.accent.alpha(0.10 * focus))
         .hover(|v| v.bg(t.accent.alpha(0.08)))
         .children_with_response(|ui| {
             let level = crate::group(s, &m.prefs);
@@ -291,90 +309,92 @@ pub(super) fn directory(
     }
     let by_bot = sessions(m);
     let height = list_height(ui);
-    ui.scroll()
-        .w_fill()
-        .max_h(height)
-        .scrollbar_gutter()
-        .children(|ui| {
-            for group in matches.chunk_by(|a, b| a.group == b.group) {
-                if !group[0].group.is_empty() {
-                    ui.text(&group[0].group).muted().type_style(d::CAPTION);
-                }
-                for &bot in group {
-                    ui.key(&bot.id, |ui| {
-                        let active = search.next();
-                        let mut clicked = false;
-                        let (open, row) = ui
-                            .row()
-                            .w_fill()
-                            .h(d::DETAIL_ROW)
-                            .px(space::SM)
-                            .gap(space::SM)
-                            .items_center()
-                            .rounded(d::radius::ROW)
-                            .bg(t.accent.alpha(if active { 0.10 } else { 0. }))
-                            .hover(|s| s.bg(t.foreground.alpha(0.05)))
-                            .children_with_response(|ui| {
-                                avatar(ui, bot, d::ROW);
-                                ui.column().w_fill().gap(space::XXS).children(|ui| {
-                                    ui.text(&bot.name)
-                                        .w_fill()
-                                        .truncate()
-                                        .type_style(d::CONTROL)
-                                        .font_medium();
-                                    ui.text(editor::summary(m, bot))
-                                        .type_style(d::CAPTION)
-                                        .w_fill()
-                                        .truncate()
-                                        .muted();
-                                });
-                                if let Some(jobs) = by_bot.get(bot.id.as_str())
-                                    && let Some(job) =
-                                        jobs.first().filter(|j| crate::group(j, &m.prefs) < 4)
-                                {
-                                    sidebar::compact_status(ui, crate::group(job, &m.prefs));
-                                }
-                                if bot.paused || bot.every_minutes > 0 {
-                                    let status = if bot.paused {
-                                        tr!("paused")
-                                    } else if bot.last_error.is_some() {
-                                        tr!("task-failed")
-                                    } else {
-                                        editor::interval(bot)
-                                    };
-                                    ui.text(status).type_style(d::CAPTION).muted();
-                                }
-                                if pick {
-                                    if m.choice().is_some_and(|b| b.id == bot.id) {
-                                        ui.icon(I::Check).size(d::ICON).text_color(t.accent);
-                                    }
-                                    return false;
-                                }
-                                if icon(ui, I::Checklist, tr!("view-chats-and-tasks")) {
-                                    action = Some(Intent::Jobs(bot.clone()));
-                                    clicked = true;
-                                }
-                                let menu = crate::icon_button(ui, I::More, tr!("bot-actions"));
-                                ui.dropdown_menu(&menu)
-                                    .align(cpui::Align::End)
-                                    .children(|ui| {
-                                        if let Some(intent) = actions(ui, bot) {
-                                            action = Some(intent);
-                                        }
-                                    })
-                                    .is_some()
-                            });
-                        if !clicked && !open && search.picked(ui, &row, active) {
-                            action = Some(if pick {
-                                Intent::Use(bot.clone())
-                            } else {
-                                Intent::Edit(bot.clone())
-                            });
-                        }
-                    });
-                }
+    panel_scroll(ui).max_h(height).children(|ui| {
+        for group in matches.chunk_by(|a, b| a.group == b.group) {
+            if !group[0].group.is_empty() {
+                ui.text(&group[0].group).muted().type_style(d::CAPTION);
             }
-        });
+            for &bot in group {
+                ui.key(&bot.id, |ui| {
+                    let active = search.next();
+                    let focus = crate::motion::state(ui, "active", active);
+                    let mut clicked = false;
+                    let (open, row) = ui
+                        .row()
+                        .w_fill()
+                        .h(d::DETAIL_ROW)
+                        .px(space::SM)
+                        .gap(space::SM)
+                        .items_center()
+                        .rounded(d::radius::ROW)
+                        .bg(t.accent.alpha(0.10 * focus))
+                        .hover(|s| s.bg(t.foreground.alpha(0.05)))
+                        .children_with_response(|ui| {
+                            avatar(ui, bot, d::ROW);
+                            ui.column().w_fill().gap(space::XXS).children(|ui| {
+                                ui.text(&bot.name)
+                                    .w_fill()
+                                    .truncate()
+                                    .type_style(d::CONTROL)
+                                    .font_medium();
+                                ui.text(editor::summary(m, bot))
+                                    .type_style(d::CAPTION)
+                                    .w_fill()
+                                    .truncate()
+                                    .muted();
+                            });
+                            if let Some(jobs) = by_bot.get(bot.id.as_str())
+                                && let Some(job) =
+                                    jobs.first().filter(|j| crate::group(j, &m.prefs) < 4)
+                            {
+                                sidebar::compact_status(ui, crate::group(job, &m.prefs));
+                            }
+                            if pick
+                                && let Some(activity) =
+                                    by_bot.get(bot.id.as_str()).and_then(|jobs| workload(jobs))
+                            {
+                                ui.text(activity).type_style(d::CAPTION).muted();
+                            } else if bot.paused || bot.every_minutes > 0 {
+                                let status = if bot.paused {
+                                    tr!("paused")
+                                } else if bot.last_error.is_some() {
+                                    tr!("task-failed")
+                                } else {
+                                    editor::interval(bot)
+                                };
+                                ui.text(status).type_style(d::CAPTION).muted();
+                            }
+                            if pick {
+                                if m.choice().is_some_and(|b| b.id == bot.id) {
+                                    ui.icon(I::Check).size(d::ICON).text_color(t.accent);
+                                }
+                                return false;
+                            }
+                            if icon(ui, I::Checklist, tr!("view-chats-and-tasks")) {
+                                action = Some(Intent::Jobs(bot.clone()));
+                                clicked = true;
+                            }
+                            let menu = crate::icon_button(ui, I::More, tr!("bot-actions"));
+                            ui.dropdown_menu(&menu)
+                                .align(cpui::Align::End)
+                                .children(|ui| {
+                                    if let Some(intent) = actions(ui, bot) {
+                                        action = Some(intent);
+                                    }
+                                })
+                                .is_some()
+                        });
+                    if !clicked && !open && search.picked(ui, &row, active) {
+                        action = Some(if pick {
+                            Intent::Use(bot.clone())
+                        } else {
+                            Intent::Edit(bot.clone())
+                        });
+                    }
+                });
+            }
+        }
+    });
     action
 }
 
@@ -428,67 +448,61 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
         .position(|s| s.bot_home)
         .map(|i| tasks.remove(i));
     let height = (list_height(ui) - d::DETAIL_ROW).max(d::DETAIL_ROW * 2);
-    ui.scroll()
-        .w_fill()
-        .max_h(height)
-        .scrollbar_gutter()
-        .children(|ui| {
-            if let Some(session) = main {
-                let row = task_row(ui, m, session, Some(bot));
-                if crate::click(ui, &row) {
-                    action = Some(Intent::Jump(session.id.clone()));
-                }
-            } else if ui
-                .button(tr!("open-main-chat"))
-                .icon(I::Home)
-                .outline()
+    panel_scroll(ui).max_h(height).children(|ui| {
+        if let Some(session) = main {
+            let row = task_row(ui, m, session, Some(bot));
+            if crate::click(ui, &row) {
+                action = Some(Intent::Jump(session.id.clone()));
+            }
+        } else if ui
+            .button(tr!("open-main-chat"))
+            .icon(I::Home)
+            .outline()
+            .w_fill()
+            .disabled(bot.paused)
+            .clicked()
+        {
+            action = Some(Intent::Home(bot.clone()));
+        }
+        if tasks.is_empty() {
+            ui.row()
                 .w_fill()
-                .disabled(bot.paused)
-                .clicked()
-            {
-                action = Some(Intent::Home(bot.clone()));
-            }
-            if tasks.is_empty() {
-                ui.row()
-                    .w_fill()
-                    .h(d::DETAIL_ROW)
-                    .items_center()
-                    .justify_center()
-                    .children(|ui| {
-                        ui.text(tr!("no-separate-tasks-yet"))
-                            .type_style(d::LABEL)
-                            .muted();
-                    });
-            }
-            for group in
-                tasks.chunk_by(|a, b| crate::group(a, &m.prefs) == crate::group(b, &m.prefs))
-            {
-                let level = crate::group(group[0], &m.prefs);
-                let title = [
-                    tr!("needs-attention"),
-                    tr!("in-progress"),
-                    tr!("failed"),
-                    tr!("completed"),
-                    tr!("idle"),
-                ][level];
-                ui.row()
-                    .w_fill()
-                    .h(d::SMALL_CONTROL)
-                    .px(space::SM)
-                    .items_center()
-                    .children(|ui| {
-                        ui.text(format!("{title}  {}", group.len()))
-                            .type_style(d::CAPTION)
-                            .muted();
-                    });
-                for s in group {
-                    let row = task_row(ui, m, s, Some(bot));
-                    if crate::click(ui, &row) {
-                        action = Some(Intent::Jump(s.id.clone()));
-                    }
+                .h(d::DETAIL_ROW)
+                .items_center()
+                .justify_center()
+                .children(|ui| {
+                    ui.text(tr!("no-separate-tasks-yet"))
+                        .type_style(d::LABEL)
+                        .muted();
+                });
+        }
+        for group in tasks.chunk_by(|a, b| crate::group(a, &m.prefs) == crate::group(b, &m.prefs)) {
+            let level = crate::group(group[0], &m.prefs);
+            let title = [
+                tr!("needs-attention"),
+                tr!("in-progress"),
+                tr!("failed"),
+                tr!("completed"),
+                tr!("idle"),
+            ][level];
+            ui.row()
+                .w_fill()
+                .h(d::SMALL_CONTROL)
+                .px(space::SM)
+                .items_center()
+                .children(|ui| {
+                    ui.text(format!("{title}  {}", group.len()))
+                        .type_style(d::CAPTION)
+                        .muted();
+                });
+            for s in group {
+                let row = task_row(ui, m, s, Some(bot));
+                if crate::click(ui, &row) {
+                    action = Some(Intent::Jump(s.id.clone()));
                 }
             }
-        });
+        }
+    });
     if bot.every_minutes > 0 || bot.paused || bot.last_error.is_some() {
         ui.column()
             .w_fill()

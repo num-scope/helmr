@@ -1,6 +1,6 @@
 //! The desktop shares chat defaults. Each project's catalog determines what it can use.
 use crate::{
-    I, Model, Prefs, agent,
+    Model, Prefs, agent,
     bot::Preset,
     design::{self as d, Typography, space},
 };
@@ -352,12 +352,7 @@ pub fn supplier(model: &ModelOption) -> String {
     name
 }
 
-pub fn list(
-    ui: &mut Ui,
-    catalog: Option<&Catalog>,
-    choice: &mut Preset,
-    search: Option<&str>,
-) -> bool {
+pub fn list(ui: &mut Ui, catalog: Option<&Catalog>, choice: &mut Preset, search: &str) -> bool {
     let Some(catalog) = catalog else {
         ui.text(tr!("agent-config-unsupported"))
             .type_style(d::LABEL)
@@ -366,7 +361,7 @@ pub fn list(
         return false;
     };
     if catalog.loading {
-        ui.spinner().aria_label(tr!("agent-config-loading"));
+        d::spinner(ui, d::ICON, tr!("agent-config-loading"));
         return false;
     }
     if let Some(message) = &catalog.error {
@@ -374,7 +369,8 @@ pub fn list(
         return false;
     }
 
-    let query = search.unwrap_or("").trim().to_lowercase();
+    let dark = ui.theme().is_dark();
+    let query = search.trim().to_lowercase();
     let mut any = false;
     let mut picked = false;
     for group in catalog.models.chunk_by(|a, b| a.source == b.source) {
@@ -407,9 +403,7 @@ pub fn list(
                 first = false;
                 any = true;
             }
-            let active =
-                matches_choice(choice, model) && (search.is_none() || !choice.model.is_empty());
-            let glyph = if active { I::Check } else { I::Cpu };
+            let active = !choice.model.is_empty() && matches_choice(choice, model);
             let clicked = ui.key(
                 (
                     &model.source.model_provider,
@@ -417,13 +411,11 @@ pub fn list(
                     &model.id,
                 ),
                 |ui| {
-                    let entry = ui.menu_item(&model.name);
-                    let entry = if search.is_some() {
-                        entry.icon(I::Cpu).checked(active)
-                    } else {
-                        entry.icon(glyph)
-                    };
-                    entry.aria_description(&model.id).clicked()
+                    ui.menu_item(&model.name)
+                        .icon(logo(&model.id, dark))
+                        .checked(active)
+                        .aria_description(&model.id)
+                        .clicked()
                 },
             );
             if clicked {

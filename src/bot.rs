@@ -8,6 +8,7 @@ use cpui::Ui;
 pub use helmr_protocol::Bot as Preset;
 use helmr_protocol::{Command, Status};
 use std::path::Path;
+mod crew;
 mod editor;
 mod overview;
 mod rail;
@@ -74,6 +75,14 @@ fn home(m: &Model, id: &str) -> Option<String> {
 }
 fn list_height(ui: &Ui) -> i32 {
     (ui.window_size().1 as i32 - 4 * d::DETAIL_ROW).clamp(2 * d::DETAIL_ROW, 7 * d::DETAIL_ROW)
+}
+
+// Keep the scrollbar in the panel padding so rows line up with the controls above.
+fn panel_scroll<'u, 'a>(ui: &'u mut Ui<'a>) -> cpui::Container<'u, 'a> {
+    ui.scroll()
+        .w_fill()
+        .mr(-d::SCROLLBAR_GUTTER)
+        .scrollbar_gutter()
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -250,7 +259,10 @@ impl Panel {
                 ui.close_dialog(DIALOG);
                 return;
             }
-            Intent::Edit(bot) => {
+            Intent::Edit(mut bot) => {
+                if bot.id.is_empty() && bot.avatar.is_empty() {
+                    bot.avatar = crew::suggest(&m.bots).into();
+                }
                 self.editor = editor::Form::default();
                 self.initial = bot.clone();
                 self.draft = bot;
@@ -395,7 +407,7 @@ impl Panel {
         let mut confirm = false;
         ui.dialog(DIALOG).title(title).children(|ui| {
             if m.saving_bot {
-                ui.spinner().aria_label(tr!("saving"));
+                d::spinner(ui, d::ICON, tr!("saving"));
                 return;
             }
             if !self.error.is_empty() {

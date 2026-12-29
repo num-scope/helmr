@@ -60,13 +60,14 @@ pub const SIDEBAR_LABEL_INSET: i32 = SIDEBAR_ICON_INSET + PROJECT_INDENT;
 pub const SIDEBAR_COLLAPSED: i32 = 78;
 pub const SIDEBAR_MIN: i32 = 190;
 pub const SIDEBAR_WIDTH: i32 = 302;
-// Mirror CPUI's scrollbar gutter across the list, including the sidebar's outer padding.
-pub const SIDEBAR_LIST_INSET: i32 = 14;
+// CPUI reserves the expanded scrollbar and an inset on each side.
+pub const SCROLLBAR_GUTTER: i32 = 14;
+pub const SIDEBAR_LIST_INSET: i32 = SCROLLBAR_GUTTER;
 pub const CHAT_MIN: i32 = 462;
 pub const HOST_BRANCH_MIN: i32 = 264;
 pub const VIEW_MENU_WIDTH: i32 = 184;
 pub const GROUP_MENU_WIDTH: i32 = 264;
-pub const BOT_GROUP_WIDTH: i32 = 152;
+pub const BOT_LABEL_WIDTH: i32 = 80;
 pub const BOT_PICKER_WIDTH: i32 = 376;
 pub const MODEL_PICKER_WIDTH: i32 = 448;
 pub const DETAIL_ROW: i32 = LABEL.line + space::XS + CAPTION.line + 2 * space::SM;

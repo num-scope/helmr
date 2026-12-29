@@ -289,7 +289,13 @@ impl Rail {
                                         });
                                 }
                                 avatar(ui, bot, if narrow { d::SMALL_CONTROL } else { d::ROW });
-                                let detail = if bot.paused {
+                                let detail = if let Some(activity) = workload(jobs) {
+                                    if bot.paused {
+                                        format!("{} · {activity}", tr!("paused"))
+                                    } else {
+                                        activity
+                                    }
+                                } else if bot.paused {
                                     tr!("paused").into()
                                 } else if bot.last_error.is_some() {
                                     tr!("scheduled-task-failed").into()

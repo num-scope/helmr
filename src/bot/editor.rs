@@ -68,7 +68,7 @@ pub(super) fn issue(m: &Model, b: &Preset) -> Option<&'static str> {
     if m.bots.iter().any(|p| p.id != b.id && p.name == name) {
         return Some(tr!("a-bot-on-this-host-already"));
     }
-    if b.avatar.trim().chars().count() > 2 {
+    if b.avatar.trim().chars().count() > 2 && super::crew::find(&b.avatar).is_none() {
         return Some(tr!("avatar-limit"));
     }
     if b.group.trim().len() > 128 {
@@ -106,47 +106,12 @@ pub(super) struct Form {
 }
 
 fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
-    let t = ui.theme();
-    ui.row()
-        .w_fill()
-        .items_center()
-        .gap(space::SM)
-        .children(|ui| {
-            let trigger = if bot.avatar.is_empty() {
-                ui.button(tr!("choose-avatar"))
-                    .aria_label(tr!("choose-avatar"))
-                    .icon(if bot.provider.is_empty() {
-                        I::Smile.into()
-                    } else {
-                        agent::icon(&bot.provider, t.is_dark())
-                    })
-                    .icon_only()
-                    .outline()
-                    .response()
-            } else {
-                ui.button(format!("{:.2}", bot.avatar))
-                    .aria_label(tr!("choose-avatar"))
-                    .outline()
-                    .response()
-            };
-            ui.popover(&trigger).w(d::SIDEBAR_WIDTH).children(|ui| {
-                ui.text_input(&mut bot.avatar)
-                    .placeholder(tr!("enter-up-to-two-characters"))
-                    .aria_label(tr!("custom-avatar"))
-                    .clearable()
-                    .w_fill();
-                ui.row().w_fill().gap(space::XS).children(|ui| {
-                    for a in ["🔍", "🧭", "🛠", "📝", "💡", "🚀"] {
-                        if ui.button(a).small().ghost().w_fill().clicked() {
-                            bot.avatar = a.into();
-                            ui.close_popover();
-                        }
-                    }
-                });
-                if ui.menu_item(tr!("use-agent-icon")).icon(I::Cpu).clicked() {
-                    bot.avatar.clear();
-                }
-            });
+    ui.row().w_fill().items_center().children(|ui| {
+        ui.row()
+            .w(d::BOT_LABEL_WIDTH)
+            .justify_center()
+            .children(|ui| super::crew::picker(ui, bot));
+        ui.row().w_fill().gap(space::SM).children(|ui| {
             ui.text_input(&mut bot.name)
                 .aria_label(tr!("bot-name"))
                 .placeholder(tr!("bot-name"))
@@ -158,7 +123,7 @@ fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
                 .map(|b| &b.group)
                 .filter(|s| !s.is_empty())
                 .collect::<std::collections::BTreeSet<_>>();
-            ui.stack().w(d::BOT_GROUP_WIDTH).h(d::ROW).children(|ui| {
+            ui.stack().w_fill().h(d::ROW).children(|ui| {
                 let entry = ui
                     .text_input(&mut bot.group)
                     .placeholder(tr!("group-optional"))
@@ -189,6 +154,20 @@ fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
                     });
             });
         });
+    });
+}
+
+fn field<R>(ui: &mut Ui, label: &str, controls: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.row().w_fill().items_start().children(|ui| {
+        ui.row()
+            .w(d::BOT_LABEL_WIDTH)
+            .h(d::ROW)
+            .items_center()
+            .children(|ui| {
+                ui.text(label).type_style(d::LABEL);
+            });
+        ui.column().w_fill().gap(space::SM).children(controls)
+    })
 }
 
 fn selector(
@@ -199,40 +178,33 @@ fn selector(
     enabled: bool,
 ) -> cpui::Response {
     let theme = ui.theme();
-    ui.row()
-        .w_fill()
-        .items_center()
-        .gap(space::SM)
-        .children(|ui| {
-            ui.text(label)
-                .w(d::LABEL.size * 4 + space::SM)
-                .type_style(d::LABEL);
-            ui.stack().w_fill().h(d::ROW).children(|ui| {
-                let button = ui
-                    .button("")
-                    .w_fill()
-                    .outline()
-                    .disabled(!enabled)
-                    .aria_label(format!("{label} · {value}"))
-                    .response();
-                ui.row()
-                    .fill()
-                    .items_center()
-                    .px(space::MD)
-                    .gap(space::SM)
-                    .opacity(if enabled { 1. } else { 0.55 })
-                    .children(|ui| {
-                        agent::draw(ui, glyph.into(), theme.muted_foreground);
-                        ui.text(value).type_style(d::LABEL).truncate().w_fill();
-                        if enabled {
-                            ui.icon(I::ChevronDown)
-                                .size(d::STATUS_ICON)
-                                .text_color(theme.muted_foreground);
-                        }
-                    });
-                button
-            })
+    field(ui, label, |ui| {
+        ui.stack().w_fill().h(d::ROW).children(|ui| {
+            let button = ui
+                .button("")
+                .w_fill()
+                .outline()
+                .disabled(!enabled)
+                .aria_label(format!("{label} · {value}"))
+                .response();
+            ui.row()
+                .fill()
+                .items_center()
+                .px(space::MD)
+                .gap(space::SM)
+                .opacity(if enabled { 1. } else { 0.55 })
+                .children(|ui| {
+                    agent::draw(ui, glyph.into(), theme.muted_foreground);
+                    ui.text(value).type_style(d::LABEL).truncate().w_fill();
+                    if enabled {
+                        ui.icon(I::ChevronDown)
+                            .size(d::STATUS_ICON)
+                            .text_color(theme.muted_foreground);
+                    }
+                });
+            button
         })
+    })
 }
 
 impl Form {
@@ -269,14 +241,11 @@ impl Form {
         let height = (ui.window_size().1 as i32 - 4 * d::DETAIL_ROW - d::SMALL_CONTROL)
             .clamp(3 * d::ROW, 4 * d::DETAIL_ROW - space::XS);
         ui.key(self.section, |ui| {
-            ui.scroll()
-                .w_fill()
+            super::panel_scroll(ui)
                 .h(height)
-                .mr(-d::SIDEBAR_LIST_INSET)
                 .scrollbar(cpui::Scrollbar::Scroll)
-                .scrollbar_gutter()
                 .children(|ui| {
-                    ui.column()
+                    crate::motion::page(ui, "section")
                         .w_fill()
                         .gap(space::MD)
                         .children(|ui| match self.section {
@@ -290,17 +259,19 @@ impl Form {
                                     ui.text(tr!("bot-no-memory")).type_style(d::LABEL).muted();
                                     return;
                                 }
-                                ui.textarea(&mut bot.memory)
-                                    .aria_label(tr!("memory"))
-                                    .placeholder(tr!("bot-memory-placeholder"))
-                                    .multiline(7)
-                                    .max_rows(9)
-                                    .w_fill()
-                                    .autofocus();
-                                ui.text(tr!("bot-memory-warning"))
-                                    .type_style(d::CAPTION)
-                                    .muted()
-                                    .w_fill();
+                                field(ui, tr!("memory"), |ui| {
+                                    ui.textarea(&mut bot.memory)
+                                        .aria_label(tr!("memory"))
+                                        .placeholder(tr!("bot-memory-placeholder"))
+                                        .multiline(7)
+                                        .max_rows(9)
+                                        .w_fill()
+                                        .autofocus();
+                                    ui.text(tr!("bot-memory-warning"))
+                                        .type_style(d::CAPTION)
+                                        .muted()
+                                        .w_fill();
+                                });
                             }
                             Section::Schedule => self.schedule(ui, m, bot, height),
                         });
@@ -317,7 +288,7 @@ impl Form {
             agent::icon(&bot.provider, t.is_dark()),
             !m.providers.is_empty(),
         );
-        ui.popover(&menu).w(d::BOT_PICKER_WIDTH).children(|ui| {
+        ui.popover(&menu).w(menu.rect().w).children(|ui| {
             ui.column().w_fill().gap(space::XXS).children(|ui| {
                 for provider in &m.providers {
                     let selected = provider == &bot.provider;
@@ -348,23 +319,29 @@ impl Form {
             .get(&bot.provider)
             .is_some_and(|c| c.model_pick)
             && m.catalogs.contains_key(&bot.provider);
-        let label = if !bot.model.is_empty() {
-            crate::models::model_label(
-                provider_name(&bot.provider),
-                &bot.model,
-                bot.model_source.as_ref(),
+        let (label, glyph) = if !bot.model.is_empty() {
+            (
+                crate::models::model_label(
+                    provider_name(&bot.provider),
+                    &bot.model,
+                    bot.model_source.as_ref(),
+                ),
+                crate::models::logo(&bot.model, t.is_dark()),
             )
         } else if bot.provider.is_empty() {
-            tr!("select-an-agent-first").to_owned()
+            (tr!("select-an-agent-first").to_owned(), I::Layers.into())
         } else {
-            tr!("use-agent-settings").to_owned()
+            (
+                tr!("use-agent-settings").to_owned(),
+                agent::icon(&bot.provider, t.is_dark()),
+            )
         };
-        let trigger = selector(ui, tr!("model"), &label, I::Layers, can_pick);
+        let trigger = selector(ui, tr!("model"), &label, glyph, can_pick);
         if trigger.clicked() {
             self.model_query.clear();
             m.request_models(&bot.provider, &bot.folder);
         }
-        ui.popover(&trigger).w(d::BOT_PICKER_WIDTH).children(|ui| {
+        ui.popover(&trigger).w(trigger.rect().w).children(|ui| {
             if models(ui, m, bot, &mut self.model_query) {
                 ui.close_popover();
             }
@@ -375,12 +352,7 @@ impl Form {
             .is_none_or(|c| c.instructions)
             || !bot.instructions.is_empty()
         {
-            ui.row().w_fill().gap(space::SM).children(|ui| {
-                ui.row().h(d::ROW).items_center().children(|ui| {
-                    ui.text(tr!("instructions"))
-                        .type_style(d::LABEL)
-                        .w(d::LABEL.size * 4 + space::SM);
-                });
+            field(ui, tr!("instructions"), |ui| {
                 ui.textarea(&mut bot.instructions)
                     .aria_label(tr!("instructions"))
                     .placeholder(tr!("bot-role-placeholder"))
@@ -410,7 +382,7 @@ impl Form {
         if trigger.clicked() {
             self.projects = Default::default();
         }
-        ui.popover(&trigger).w(d::BOT_PICKER_WIDTH).children(|ui| {
+        ui.popover(&trigger).w(trigger.rect().w).children(|ui| {
             if let Some(folder) = projects(ui, m, bot, &mut self.projects) {
                 bot.folder = folder;
                 ui.close_popover();
@@ -419,24 +391,21 @@ impl Form {
     }
 
     fn schedule(&mut self, ui: &mut Ui, m: &Model, bot: &mut Preset, height: i32) {
-        ui.row()
-            .w_fill()
-            .items_center()
-            .gap(space::SM)
-            .children(|ui| {
-                ui.text(tr!("frequency")).type_style(d::LABEL).font_medium();
-                ui.spacer();
-                ui.segmented(&mut bot.every_minutes).small().children(|g| {
+        field(ui, tr!("frequency"), |ui| {
+            ui.segmented(&mut bot.every_minutes)
+                .w_fill()
+                .aria_label(tr!("frequency"))
+                .children(|g| {
                     g.item(0, tr!("off"));
                     g.item(60, tr!("hourly"));
                     g.item(1440, tr!("daily"));
                     g.item(10080, tr!("weekly"));
                 });
-            });
+        });
         if bot.every_minutes == 0 {
             ui.column()
                 .w_fill()
-                .h(height - d::SMALL_CONTROL - space::MD)
+                .h(height - d::ROW - space::MD)
                 .justify_center()
                 .gap(space::SM)
                 .items_center()
@@ -449,20 +418,22 @@ impl Form {
                 });
         } else {
             self.project(ui, m, bot);
-            ui.textarea(&mut bot.task)
-                .aria_label(tr!("schedule"))
-                .multiline(3)
-                .max_rows(5)
+            field(ui, tr!("bot-task"), |ui| {
+                ui.textarea(&mut bot.task)
+                    .aria_label(tr!("bot-task"))
+                    .multiline(3)
+                    .max_rows(5)
+                    .w_fill()
+                    .placeholder(tr!("task-to-run-each-time"));
+                ui.text(if bot.paused {
+                    tr!("bot-schedule-paused")
+                } else {
+                    tr!("bot-schedule-hint")
+                })
+                .type_style(d::CAPTION)
                 .w_fill()
-                .placeholder(tr!("task-to-run-each-time"));
-            ui.text(if bot.paused {
-                tr!("bot-schedule-paused")
-            } else {
-                tr!("bot-schedule-hint")
-            })
-            .type_style(d::CAPTION)
-            .w_fill()
-            .muted();
+                .muted();
+            });
         }
     }
 }
@@ -503,12 +474,9 @@ fn models(ui: &mut Ui, m: &mut Model, bot: &mut Preset, query: &mut String) -> b
         bot.model_source = None;
     }
     let height = picker_height(ui);
-    let selected = ui
-        .scroll()
-        .w_fill()
+    let selected = super::panel_scroll(ui)
         .max_h(height)
-        .scrollbar_gutter()
-        .children(|ui| crate::models::list(ui, catalog, bot, Some(query)));
+        .children(|ui| crate::models::list(ui, catalog, bot, query));
     follow || selected
 }
 
@@ -525,146 +493,143 @@ fn projects(
     let height = picker_height(ui);
     let mut selected = None;
     let theme = ui.theme();
-    ui.scroll()
-        .w_fill()
-        .max_h(height)
-        .scrollbar_gutter()
-        .children(|ui| {
-            let mut option = |ui: &mut Ui, folder: &str, label: &str, glyph| {
-                let active = search.next();
-                let row = ui.key(folder, |ui| {
-                    ui.stack().w_fill().h(d::ROW).children(|ui| {
-                        let button = ui.button("").ghost().w_fill().aria_label(label).response();
-                        ui.row()
-                            .fill()
-                            .items_center()
-                            .px(space::SM)
-                            .gap(space::SM)
-                            .rounded(d::radius::ROW)
-                            .bg(theme.accent.alpha(if active { 0.1 } else { 0. }))
-                            .children(|ui| {
-                                ui.icon(glyph)
-                                    .size(d::ICON)
-                                    .text_color(theme.muted_foreground);
-                                ui.text(label).w_fill().truncate().type_style(d::LABEL);
-                                if bot.folder == folder {
-                                    ui.icon(I::Check)
-                                        .size(d::STATUS_ICON)
-                                        .text_color(theme.accent);
-                                }
-                            });
-                        button
-                    })
-                });
-                if row.clicked() || search.picked(ui, &row, active) {
-                    selected = Some(folder.to_owned());
-                }
-            };
-            if term.is_empty() && (bot.every_minutes == 0 || !m.prefs.folder.is_empty()) {
-                if bot.every_minutes == 0 {
-                    option(ui, "", tr!("use-current-project"), I::FolderOpen);
-                }
-                if !m.prefs.folder.is_empty() {
-                    let label = tr!("pin-to-project", project = w.agent_label(&m.prefs.folder));
-                    option(ui, &m.prefs.folder, &label, I::Pin);
-                }
-                ui.separator();
-            }
-            let roots = w
-                .root_projects()
-                .map(|p| (p.folder.as_str(), p.space.as_str()))
-                .collect::<std::collections::HashMap<_, _>>();
-            let mut items = w
-                .root_projects()
-                .map(|p| (p.space.as_str(), p.folder.as_str(), p.folder.as_str(), None))
-                .collect::<Vec<_>>();
-            let current = w.root(&m.prefs.folder);
-            for (path, link) in &w.worktrees {
-                if let Some(&space) = roots.get(link.project.as_str())
-                    && (link.project != current || m.available_trees.contains_key(path))
-                {
-                    items.push((space, &link.project, path, Some(link.branch.as_str())));
-                }
-            }
-            if let Some(&space) = roots.get(current) {
-                for (path, branch) in &m.available_trees {
-                    if !w.worktrees.contains_key(path) && !roots.contains_key(path.as_str()) {
-                        items.push((space, current, path, Some(branch.as_str())));
-                    }
-                }
-            }
-            let order = w
-                .spaces
-                .iter()
-                .enumerate()
-                .map(|(i, n)| (n.as_str(), i))
-                .collect::<std::collections::HashMap<_, _>>();
-            items.sort_by_key(|&(space, root, folder, branch)| {
-                (
-                    order.get(space).copied().unwrap_or(usize::MAX),
-                    root,
-                    branch,
-                    folder,
-                )
-            });
-            let mut last = None;
-            let mut exact_path = false;
-            for (space, root, folder, branch) in items {
-                if term.is_empty() && folder == m.prefs.folder {
-                    continue;
-                }
-                let label = if let Some(branch) = branch {
-                    format!(
-                        "{} · {} · {branch}",
-                        crate::folder(root),
-                        crate::folder(folder)
-                    )
-                } else {
-                    crate::folder(root).to_owned()
-                };
-                let haystack = format!("{space} {label} {folder}").to_lowercase();
-                if !lower.split_whitespace().all(|part| haystack.contains(part)) {
-                    continue;
-                }
-                if last != Some(space) {
+    super::panel_scroll(ui).max_h(height).children(|ui| {
+        let mut option = |ui: &mut Ui, folder: &str, label: &str, glyph| {
+            let active = search.next();
+            let row = ui.key(folder, |ui| {
+                ui.stack().w_fill().h(d::ROW).children(|ui| {
+                    let button = ui.button("").ghost().w_fill().aria_label(label).response();
+                    let focus = crate::motion::state(ui, "project", active);
                     ui.row()
-                        .w_fill()
-                        .h(d::SMALL_CONTROL)
-                        .px(space::SM)
+                        .fill()
                         .items_center()
+                        .px(space::SM)
+                        .gap(space::SM)
+                        .rounded(d::radius::ROW)
+                        .bg(theme.accent.alpha(0.1 * focus))
                         .children(|ui| {
-                            ui.text(space)
-                                .type_style(d::CAPTION)
-                                .muted()
-                                .w_fill()
-                                .truncate();
+                            ui.icon(glyph)
+                                .size(d::ICON)
+                                .text_color(theme.muted_foreground);
+                            ui.text(label).w_fill().truncate().type_style(d::LABEL);
+                            if bot.folder == folder {
+                                ui.icon(I::Check)
+                                    .size(d::STATUS_ICON)
+                                    .text_color(theme.accent);
+                            }
                         });
-                    last = Some(space);
+                    button
+                })
+            });
+            if row.clicked() || search.picked(ui, &row, active) {
+                selected = Some(folder.to_owned());
+            }
+        };
+        if term.is_empty() && (bot.every_minutes == 0 || !m.prefs.folder.is_empty()) {
+            if bot.every_minutes == 0 {
+                option(ui, "", tr!("use-current-project"), I::FolderOpen);
+            }
+            if !m.prefs.folder.is_empty() {
+                let label = tr!("pin-to-project", project = w.agent_label(&m.prefs.folder));
+                option(ui, &m.prefs.folder, &label, I::Pin);
+            }
+            ui.separator();
+        }
+        let roots = w
+            .root_projects()
+            .map(|p| (p.folder.as_str(), p.space.as_str()))
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut items = w
+            .root_projects()
+            .map(|p| (p.space.as_str(), p.folder.as_str(), p.folder.as_str(), None))
+            .collect::<Vec<_>>();
+        let current = w.root(&m.prefs.folder);
+        for (path, link) in &w.worktrees {
+            if let Some(&space) = roots.get(link.project.as_str())
+                && (link.project != current || m.available_trees.contains_key(path))
+            {
+                items.push((space, &link.project, path, Some(link.branch.as_str())));
+            }
+        }
+        if let Some(&space) = roots.get(current) {
+            for (path, branch) in &m.available_trees {
+                if !w.worktrees.contains_key(path) && !roots.contains_key(path.as_str()) {
+                    items.push((space, current, path, Some(branch.as_str())));
                 }
-                exact_path |= folder == term;
-                option(
-                    ui,
-                    folder,
-                    &label,
-                    if branch.is_some() {
-                        I::GitFork
-                    } else {
-                        I::Folder
-                    },
-                );
             }
-            if !exact_path && std::path::Path::new(&term).is_absolute() {
-                option(
-                    ui,
-                    &term,
-                    &tr!("use-folder-term", term = &term),
-                    I::FolderOpen,
-                );
-            } else if last.is_none() && !term.is_empty() {
-                ui.text(tr!("no-matching-projects"))
-                    .muted()
-                    .type_style(d::LABEL);
-            }
+        }
+        let order = w
+            .spaces
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.as_str(), i))
+            .collect::<std::collections::HashMap<_, _>>();
+        items.sort_by_key(|&(space, root, folder, branch)| {
+            (
+                order.get(space).copied().unwrap_or(usize::MAX),
+                root,
+                branch,
+                folder,
+            )
         });
+        let mut last = None;
+        let mut exact_path = false;
+        for (space, root, folder, branch) in items {
+            if term.is_empty() && folder == m.prefs.folder {
+                continue;
+            }
+            let label = if let Some(branch) = branch {
+                format!(
+                    "{} · {} · {branch}",
+                    crate::folder(root),
+                    crate::folder(folder)
+                )
+            } else {
+                crate::folder(root).to_owned()
+            };
+            let haystack = format!("{space} {label} {folder}").to_lowercase();
+            if !lower.split_whitespace().all(|part| haystack.contains(part)) {
+                continue;
+            }
+            if last != Some(space) {
+                ui.row()
+                    .w_fill()
+                    .h(d::SMALL_CONTROL)
+                    .px(space::SM)
+                    .items_center()
+                    .children(|ui| {
+                        ui.text(space)
+                            .type_style(d::CAPTION)
+                            .muted()
+                            .w_fill()
+                            .truncate();
+                    });
+                last = Some(space);
+            }
+            exact_path |= folder == term;
+            option(
+                ui,
+                folder,
+                &label,
+                if branch.is_some() {
+                    I::GitFork
+                } else {
+                    I::Folder
+                },
+            );
+        }
+        if !exact_path && std::path::Path::new(&term).is_absolute() {
+            option(
+                ui,
+                &term,
+                &tr!("use-folder-term", term = &term),
+                I::FolderOpen,
+            );
+        } else if last.is_none() && !term.is_empty() {
+            ui.text(tr!("no-matching-projects"))
+                .muted()
+                .type_style(d::LABEL);
+        }
+    });
     selected
 }
