@@ -1,11 +1,12 @@
 use crate::design::{self as d, Typography, radius, space};
 use crate::{
-    I, Model, Status, Summary, agent, brand, click, group, icon, session_title,
+    I, Model, Status, Summary, agent, brand, click,
+    drafts::TabOrder,
+    group, icon, session_title,
     settings::Panel,
     workspace::{ALL_SPACES, AgentOrder, Project, Scope, View},
 };
 use cpui::{Color, FileDialog, LineCap, LineJoin, Path, StrokeStyle, Ui};
-use helmr_protocol::Kind;
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -1895,29 +1896,6 @@ impl Navigation {
     }
 }
 
-fn session_actions(ui: &mut Ui, m: &Model, session: &Summary) {
-    if icon(ui, I::Copy, "复制已加载的对话") {
-        let text = m
-            .timelines
-            .get(&session.id)
-            .into_iter()
-            .flat_map(|t| &t.items)
-            .filter(|i| matches!(i.kind, Kind::User | Kind::Assistant))
-            .map(|i| i.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if text.trim().is_empty() {
-            ui.toast("还没有可以复制的内容");
-        } else {
-            ui.copy_text(&text);
-            ui.toast("已复制对话");
-        }
-    }
-    if session.status != Status::Closed && d::remove_icon(ui, I::Archive, "结束会话") {
-        ui.open_dialog("close");
-    }
-}
-
 #[derive(Clone, Copy)]
 enum TabStatus {
     Live(usize),
@@ -2005,6 +1983,7 @@ impl TabStatus {
 pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
     struct Tab<'a> {
         id: &'a str,
+        order: TabOrder,
         title: String,
         session: Option<&'a Summary>,
         provider: Option<&'a str>,
@@ -2026,21 +2005,9 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
             if m.prefs.folder.is_empty() && m.prefs.selected.is_empty() {
                 return false;
             }
-            let mut sessions = m
-                .summaries
-                .values()
-                .filter(|s| {
-                    s.cwd == m.prefs.folder
-                        && (s.status != Status::Closed || s.id == m.prefs.selected)
-                })
-                .collect::<Vec<_>>();
-            sessions.sort_by_key(|s| {
-                (
-                    std::cmp::Reverse(m.tab_order.get(&s.id).copied().unwrap_or(s.updated_at)),
-                    &s.id,
-                )
+            let sessions = m.summaries.values().filter(|s| {
+                s.cwd == m.prefs.folder && (s.status != Status::Closed || s.id == m.prefs.selected)
             });
-            let current = m.summaries.get(&m.prefs.selected);
             let mut tabs = Vec::new();
             if let Some(drafts) = m.draft_tabs.get(&m.prefs.folder) {
                 for draft in &drafts.entries {
@@ -2064,6 +2031,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                     };
                     tabs.push(Tab {
                         id: &draft.id,
+                        order: draft.order,
                         title,
                         session: None,
                         provider: draft
@@ -2073,19 +2041,24 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                     });
                 }
             }
-            tabs.extend(sessions.into_iter().map(|s| Tab {
-                id: &s.id,
-                title: session_title(s).to_owned(),
-                session: Some(s),
-                provider: Some(&s.provider),
+            tabs.extend(sessions.map(|s| {
+                Tab {
+                    id: &s.id,
+                    order: m
+                        .tab_order
+                        .get(&s.id)
+                        .copied()
+                        .unwrap_or(TabOrder::History(s.updated_at)),
+                    title: session_title(s).to_owned(),
+                    session: Some(s),
+                    provider: Some(&s.provider),
+                }
             }));
-            // Leave space for the new tab button, overflow menu and session actions.
+            tabs.sort_unstable_by_key(|tab| (tab.order, tab.id));
+            // Leave space for the new tab button and overflow menu.
             let mut controls = d::SMALL_CONTROL + space::XXL + space::XS;
             if tabs.len() > 1 {
                 controls += 2 * d::SMALL_CONTROL + space::SM;
-            }
-            if current.is_some() {
-                controls += 2 * d::SMALL_CONTROL + space::LG;
             }
             let available = ui.available_width() - controls as f32;
             let width = available.max(124.);
@@ -2096,7 +2069,16 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                 .iter()
                 .position(|t| t.id == m.compose_key())
                 .unwrap_or(0);
-            let first = (active_index + 1).saturating_sub(slots);
+            let first = ui.local_mut(
+                ("tab-offset", &m.prefs.host, &m.prefs.folder),
+                || 0usize,
+                |first| {
+                    let min = (active_index + 1).saturating_sub(slots);
+                    let max = active_index.min(tabs.len().saturating_sub(slots));
+                    *first = (*first).clamp(min, max);
+                    *first
+                },
+            );
             for tab in tabs.iter().skip(first).take(slots) {
                 let active = m.compose_key() == tab.id;
                 ui.key(tab.id, |ui| {
@@ -2207,10 +2189,6 @@ pub fn tabs(ui: &mut Ui, m: &mut Model) -> bool {
                 ),
             ) {
                 start = true;
-            }
-            if let Some(session) = current {
-                ui.spacer();
-                session_actions(ui, m, session);
             }
             active_index == first
         });

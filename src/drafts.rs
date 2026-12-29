@@ -1,9 +1,17 @@
 //! Blank tabs live in the desktop until the first message creates a session.
 use crate::{Model, bot::Preset};
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TabOrder {
+    History(u64),
+    Opened(Instant),
+}
 
 pub struct DraftTab {
     pub id: String,
     pub number: u64,
+    pub order: TabOrder,
     initial_model: Option<Preset>,
 }
 
@@ -27,20 +35,21 @@ impl DraftTabs {
         self.entries.push(DraftTab {
             id: uuid::Uuid::new_v4().to_string(),
             number: self.next,
+            order: TabOrder::Opened(Instant::now()),
             initial_model: None,
         });
     }
 
-    fn pop_current(&mut self) -> Option<String> {
+    fn pop_current(&mut self) -> Option<DraftTab> {
         if self.entries.is_empty() {
             return None;
         }
-        let key = self.entries.remove(self.current).id;
+        let tab = self.entries.remove(self.current);
         self.current = self.current.min(self.entries.len().saturating_sub(1));
         if self.entries.is_empty() {
             self.next = 0;
         }
-        Some(key)
+        Some(tab)
     }
 }
 
@@ -115,7 +124,7 @@ impl Model {
             return;
         }
         if let Some(tabs) = self.draft_tabs.get_mut(&self.prefs.folder)
-            && let Some(id) = tabs.pop_current()
+            && let Some(DraftTab { id, .. }) = tabs.pop_current()
         {
             self.options.remove(&id);
             self.choices.remove(&id);
@@ -141,13 +150,15 @@ impl Model {
 
     // A create request locks the current draft through acknowledgement or recovery.
     pub fn bind_draft(&mut self, session: &str) {
-        let Some(key) = self
+        let Some(tab) = self
             .draft_tabs
             .get_mut(&self.prefs.folder)
             .and_then(DraftTabs::pop_current)
         else {
             return;
         };
+        self.tab_order.insert(session.to_owned(), tab.order);
+        let key = tab.id;
         self.options.remove(&key);
         self.home_drafts.remove(&key);
         if let Some(bot) = self.choices.remove(&key)

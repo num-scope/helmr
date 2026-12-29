@@ -159,7 +159,17 @@ impl Controls {
         m: &mut Model,
         bots: &mut crate::bot::Panel,
         working: bool,
+        w: f32,
     ) {
+        if m.can_attach()
+            && !m.pending.contains(&m.prefs.selected)
+            && d::composer_button(ui, "添加附件", I::Paperclip, |btn| {
+                btn.icon_only().tooltip("添加附件").response()
+            })
+            .clicked()
+        {
+            ui.show_file_dialog(("attach", m.file_key()), cpui::FileDialog::open_files());
+        }
         let key = m.compose_key().to_owned();
         let fresh = m.prefs.selected.is_empty();
         let session = m.summaries.get(&m.prefs.selected);
@@ -200,7 +210,6 @@ impl Controls {
             });
         let source = session.and_then(|s| s.model_source.clone());
         let dark = ui.theme().is_dark();
-        let w = ui.available_width();
         let compact = w < 350. || working;
         let limit = if w < 365. || working {
             11
@@ -220,14 +229,11 @@ impl Controls {
             name.into()
         };
         let mark = logo(current.as_ref().map_or(name, |o| &o.id), dark);
-        let trigger = ui
-            .button(short)
-            .aria_label(format!("选择模型，当前为 {name}"))
-            .small()
-            .ghost()
-            .icon(mark)
-            .disabled(!can_change || bound)
-            .response();
+        let trigger = d::composer_button(ui, short, mark, |btn| {
+            btn.aria_label(format!("选择模型，当前为 {name}"))
+                .disabled(!can_change || bound)
+                .response()
+        });
         if current.is_none()
             && let Some(msg) = choice.and_then(|b| m.draft_model(b).err())
         {
@@ -337,13 +343,11 @@ impl Controls {
         let Some(model) = current else {
             if let Some(mode) = settings.permission_mode.as_deref() {
                 let (icon, title, _) = permission_info(&provider, mode);
-                ui.button(title)
-                    .ghost()
-                    .icon(icon)
-                    .small()
-                    .disabled(true)
-                    .tooltip("模型不可用，请重新选择模型")
-                    .response();
+                d::composer_button(ui, title, icon, |btn| {
+                    btn.disabled(true)
+                        .tooltip("模型不可用，请重新选择模型")
+                        .response()
+                });
             }
             return;
         };
@@ -367,19 +371,15 @@ impl Controls {
             } else {
                 &speed
             };
-            let btn = ui
-                .button(text)
-                .small()
-                .ghost()
-                .icon(I::Zap)
-                .aria_label("思考强度与服务等级")
-                .disabled(!can_change);
-            let trigger = if compact || (effort == Some("persistent") && w < 460.) {
-                btn.icon_only().tooltip(&speed)
-            } else {
-                btn
-            }
-            .response();
+            let trigger = d::composer_button(ui, text, I::Zap, |btn| {
+                let btn = btn.aria_label("思考强度与服务等级").disabled(!can_change);
+                if compact || (effort == Some("persistent") && w < 460.) {
+                    btn.icon_only().tooltip(&speed)
+                } else {
+                    btn
+                }
+                .response()
+            });
             let narrow = ui.window_size().1 < 680.;
             let long_label = controls
                 .effort_levels
@@ -509,21 +509,17 @@ impl Controls {
             let (icon, title, description) = permission_info(provider, mode);
             let locked = !fresh && !caps.permission_change && provider == "grok";
             let enabled = can_change && !locked;
-            let btn = ui
-                .button(title)
-                .small()
-                .ghost()
-                .icon(icon)
-                .aria_label("权限控制")
-                .disabled(!enabled);
             let tip = if locked {
                 "更新执行主机后台后可在当前对话修改权限"
             } else {
                 description
             };
-            let trigger = if compact { btn.icon_only() } else { btn }
-                .tooltip(format!("{title} · {tip}"))
-                .response();
+            let trigger = d::composer_button(ui, title, icon, |btn| {
+                let btn = btn.aria_label("权限控制").disabled(!enabled);
+                if compact { btn.icon_only() } else { btn }
+                    .tooltip(format!("{title} · {tip}"))
+                    .response()
+            });
             if trigger.clicked() {
                 self.confirm = None;
             }
@@ -594,15 +590,12 @@ impl Controls {
                 return Some(value);
             }
         } else if provider == "pi" {
-            let btn = ui
-                .button("只读")
-                .small()
-                .ghost()
-                .icon(I::Eye)
-                .disabled(true);
-            if compact { btn.icon_only() } else { btn }
-                .tooltip("当前 Core 未提供 Pi 权限选项，更新执行主机的 Core 后可切换")
-                .response();
+            d::composer_button(ui, "只读", I::Eye, |btn| {
+                if compact { btn.icon_only() } else { btn }
+                    .disabled(true)
+                    .tooltip("当前 Core 未提供 Pi 权限选项，更新执行主机的 Core 后可切换")
+                    .response()
+            });
         }
         None
     }

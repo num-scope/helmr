@@ -27,7 +27,7 @@ impl Panel {
         ui.row()
             .w_fill()
             .px(space::MD)
-            .gap(space::LG)
+            .gap(space::XXS)
             .items_center()
             .children(|ui| {
                 let w = ui.available_width().max(250.);
@@ -40,6 +40,7 @@ impl Panel {
                 ] {
                     ui.row()
                         .items_center()
+                        .px(d::COMPOSER_INSET)
                         .gap(space::XS)
                         .max_w(w * 0.40)
                         .children(|ui| {
@@ -54,14 +55,11 @@ impl Panel {
                 } else {
                     branch.clone()
                 };
-                let trigger = ui
-                    .button(text)
-                    .small()
-                    .icon(I::GitBranch)
-                    .ghost()
-                    .disabled(disabled)
-                    .aria_label(format!("切换分支，当前为 {branch}"))
-                    .response();
+                let trigger = d::composer_button(ui, text, I::GitBranch, |btn| {
+                    btn.disabled(disabled)
+                        .aria_label(format!("切换分支，当前为 {branch}"))
+                        .response()
+                });
                 let Some(tree) = tree else { return };
                 if trigger.clicked() {
                     self.branch_search.clear();

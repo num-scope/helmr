@@ -98,7 +98,7 @@ impl Chat {
                     .items_center()
                     .px(space::XXL)
                     .pt(space::SM)
-                    .pb(space::XL)
+                    .pb(space::SM)
                     .children(|ui| {
                         ui.column()
                             .w_fill()
@@ -324,21 +324,23 @@ impl Chat {
         {
             ui.take_key(Key::Enter);
         }
-        let option_enter = ui
-            .input()
-            .shortcuts
+        // Shift may be released before the frame handles Enter. Leave the key to the textarea.
+        let shortcuts = &ui.input().shortcuts;
+        let shift_enter = shortcuts
+            .iter()
+            .any(|k| k.mods.shift && k.key == Key::Enter.into());
+        let option_enter = shortcuts
             .iter()
             .any(|k| k.mods.alt && k.key == Key::Enter.into());
-        let accept = !modal
-            && !typing
+        let handle_keys = !modal && !typing && !shift_enter;
+        let accept = handle_keys
             && !option_enter
             && self.input.as_ref().is_some_and(|r| self.menu.keys(ui, r));
         let resume = m
             .drafts
             .get(m.compose_key())
             .is_some_and(|text| commands::argument(text, "/resume").is_some());
-        let entered = !modal
-            && !typing
+        let entered = handle_keys
             && (if working && !resume {
                 queue && option_enter
             } else {
@@ -394,9 +396,16 @@ impl Chat {
                     };
                     let r = ui.column().w_fill().px(space::XS).children(|ui| {
                         ui.with_theme(t.with_font_size(m.prefs.settings.body_size), |ui| {
+                            // Leave room for the tabs, welcome or conversation, and composer controls.
+                            let mut height = ui.window_size().1 - 360.;
+                            if has_input {
+                                height -= (d::DETAIL_ROW + 2 * space::SM) as f32;
+                            }
+                            let line = (ui.theme().font_size * 1.5).round();
+                            let rows = (height / line) as u32;
                             ui.textarea(draft)
-                                .multiline(if fresh { 2 } else { 1 })
-                                .max_rows(7)
+                                .multiline(3)
+                                .max_rows(rows.clamp(3, 20))
                                 .unframed()
                                 .w_fill()
                                 .placeholder(placeholder)
@@ -438,17 +447,14 @@ impl Chat {
                         .items_center()
                         .gap(space::SM)
                         .children(|ui| {
-                            if m.can_attach()
-                                && !m.pending.contains(&key)
-                                && icon(ui, I::Paperclip, "添加附件")
-                            {
-                                ui.show_file_dialog(
-                                    ("attach", m.file_key()),
-                                    cpui::FileDialog::open_files(),
-                                );
-                            }
-                            self.controls.show(ui, m, &mut self.bots, working);
-                            ui.spacer();
+                            let width = ui.available_width();
+                            ui.row()
+                                .w_fill()
+                                .items_center()
+                                .gap(space::XXS)
+                                .children(|ui| {
+                                    self.controls.show(ui, m, &mut self.bots, working, width);
+                                });
                             if connecting {
                                 ui.spinner();
                             } else if working {
@@ -491,10 +497,12 @@ impl Chat {
                                     "请先选择模型"
                                 } else if let Some(message) = model_error {
                                     message
-                                } else if m.prefs.settings.command_enter {
-                                    "发送  ⌘↵"
+                                } else if !m.prefs.settings.command_enter {
+                                    "Enter 发送 · Shift + Enter 换行"
+                                } else if cfg!(target_os = "macos") {
+                                    "⌘ Enter 发送 · Shift + Enter 换行"
                                 } else {
-                                    "发送  ↵"
+                                    "Ctrl + Enter 发送 · Shift + Enter 换行"
                                 };
                                 let pressed = ui.stack().size(d::ROW, d::ROW).children(|ui| {
                                     let response = ui

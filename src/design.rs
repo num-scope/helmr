@@ -48,6 +48,7 @@ pub const STATUS_ICON: i32 = 14;
 pub const SEND_ICON: i32 = 18;
 pub const WELCOME_MARK: i32 = 40;
 pub const SMALL_CONTROL: i32 = 28;
+pub const COMPOSER_INSET: i32 = (SMALL_CONTROL - STATUS_ICON) / 2;
 pub const ROW: i32 = 32;
 pub const NAV_ROW: i32 = 36;
 pub const TITLE_BAR: i32 = NAV_ROW + space::MD;
@@ -88,6 +89,20 @@ pub fn apply(theme: &mut Theme) {
     theme.radius_sm = radius::SMALL as f32;
     theme.radius = radius::ROW as f32;
     theme.radius_lg = radius::PANEL as f32;
+}
+
+pub fn composer_button(
+    ui: &mut Ui,
+    label: impl std::fmt::Display,
+    icon: impl Into<cpui::IconSource>,
+    draw: impl FnOnce(Element<'_, '_, cpui::Button>) -> cpui::Response,
+) -> cpui::Response {
+    let mut theme = ui.theme();
+    // CPUI pads small buttons by 1.25 × spacing. Match the inset of an icon-only button.
+    theme.spacing = COMPOSER_INSET as f32 / 1.25;
+    ui.with_theme(theme, |ui| {
+        draw(ui.button(label).small().ghost().icon(icon))
+    })
 }
 
 // Keep destructive ink local to the control. Errors and status indicators use the app theme.

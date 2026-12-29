@@ -374,7 +374,6 @@ impl App for Desktop {
             || [
                 quick::DIALOG,
                 chat::resume::DIALOG,
-                "close",
                 "discard-draft",
                 "project",
                 "space",
@@ -472,19 +471,6 @@ impl App for Desktop {
                         }
                     });
             });
-        ui.dialog("close").title("结束这场对话？").children(|ui| {
-            ui.text("运行中的任务将停止，无法继续发送消息。切换到其他对话后，将无法在应用中重新打开这场对话。")
-                .w_fill();
-            ui.row().w_fill().justify_end().gap(space::SM).children(|ui| {
-                if ui.button("取消").ghost().clicked() {
-                    ui.close_dialog("close");
-                }
-                if d::confirm_removal(ui, "结束会话", false) {
-                    m.close();
-                    ui.close_dialog("close");
-                }
-            });
-        });
         m.flush_workspace();
         if let Some(local) = self.inactive.get_mut("")
             && local.prefs.settings.hosts != m.prefs.settings.hosts

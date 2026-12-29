@@ -1,5 +1,6 @@
 mod registry;
 use crate::client::{Client, Update};
+use crate::drafts::TabOrder;
 use helmr_protocol::{Command as Cmd, Item, Kind, MAX_TEXT, Session, Snapshot, Status, Summary};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -122,7 +123,7 @@ pub struct Model {
     pub connection_error: Option<String>,
     pub error: String,
     pub summaries: HashMap<String, Summary>,
-    pub tab_order: HashMap<String, u64>,
+    pub tab_order: HashMap<String, TabOrder>,
     pub expanded_history: HashSet<String>,
     pub native: crate::chat::resume::Picker,
     pub timelines: HashMap<String, Timeline>,
@@ -465,12 +466,6 @@ impl Model {
             });
         }
     }
-    pub fn close(&mut self) {
-        self.submit(Cmd::Close {
-            session: self.prefs.selected.clone(),
-            op_id: id(),
-        });
-    }
     pub fn resume(&mut self) {
         self.submit(Cmd::Resume {
             session: self.prefs.selected.clone(),
@@ -536,7 +531,13 @@ impl Model {
             if s.status == Status::Closed {
                 self.tab_order.remove(&s.id);
             } else {
-                self.tab_order.entry(s.id.clone()).or_insert(s.updated_at);
+                self.tab_order.entry(s.id.clone()).or_insert_with(|| {
+                    if self.listings_pending > 0 {
+                        TabOrder::History(s.updated_at)
+                    } else {
+                        TabOrder::Opened(std::time::Instant::now())
+                    }
+                });
             }
             self.summaries.insert(s.id.clone(), s);
         }
