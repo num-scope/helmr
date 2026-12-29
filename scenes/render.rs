@@ -667,7 +667,10 @@ fn render() {
                     .nodes
                     .iter()
                     .filter(|(_, node)| node.label().or_else(|| node.value()) == Some(key))
-                    .find_map(|(_, node)| node.bounds())
+                    // A settings row and its control can share the same label.
+                    .filter_map(|(_, node)| node.bounds().map(|bounds| (node, bounds)))
+                    .min_by_key(|(node, _)| !node.supports_action(cpui::accesskit::Action::Click))
+                    .map(|(_, bounds)| bounds)
                     .unwrap_or_else(|| panic!("{id}: missing control {key}"));
                 ctx.input.pointer =
                     Some((((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32));
