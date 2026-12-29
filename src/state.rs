@@ -133,6 +133,7 @@ pub struct Model {
     pub error: String,
     pub summaries: HashMap<String, Summary>,
     pub tab_order: HashMap<String, TabOrder>,
+    pub(crate) reveal_tab: bool,
     pub expanded_history: HashSet<String>,
     pub native: crate::chat::resume::Picker,
     pub timelines: HashMap<String, Timeline>,
@@ -179,6 +180,7 @@ impl Model {
             error: String::new(),
             summaries: HashMap::new(),
             tab_order: HashMap::new(),
+            reveal_tab: false,
             expanded_history: HashSet::new(),
             native: Default::default(),
             timelines: HashMap::new(),
@@ -557,6 +559,7 @@ impl Model {
         self.prefs.read.remove(session);
         self.prefs.bot_names.remove(session);
         if active {
+            self.reveal_tab = true;
             match next {
                 Some((id, true)) => self.select_draft(&id),
                 Some((id, false)) => self.select(id),

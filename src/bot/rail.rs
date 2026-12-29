@@ -18,6 +18,7 @@ impl Rail {
         m: &mut Model,
         open: &mut bool,
         close: &mut sidebar::close::CloseAgent,
+        follow: bool,
     ) {
         if self.host != m.prefs.host {
             *self = Self {
@@ -88,6 +89,7 @@ impl Rail {
 
             return;
         }
+        let active = active_bot(m);
         let mut selected = None;
         let activity = sessions(m);
         let matches = |bot: &Preset, filter: usize| match filter {
@@ -98,6 +100,13 @@ impl Rail {
             3 => bot.paused,
             _ => true,
         };
+        if follow && let Some(bot) = active {
+            self.folded.remove(&bot.id);
+            if !matches(bot, self.filter) {
+                self.filter = 0;
+            }
+        }
+        let active = active.map(|bot| bot.id.as_str());
         let narrow = d::narrow_sidebar(ui);
         let filters = [
             tr!("all-bots"),
@@ -148,13 +157,6 @@ impl Rail {
                     *open = true;
                 }
             });
-        let active = if m.prefs.selected.is_empty() {
-            m.choice().map(|b| b.id.as_str())
-        } else {
-            m.summaries
-                .get(&m.prefs.selected)
-                .and_then(|s| s.bot_id.as_deref())
-        };
         let mut ordered: Vec<_> = m
             .bots
             .iter()
@@ -200,13 +202,7 @@ impl Rail {
                         .rounded(d::radius::ROW)
                         .hover(|s| s.bg(t.foreground.alpha(0.05)))
                         .children_with_response(|ui| {
-                            ui.icon(if folded {
-                                I::ChevronRight
-                            } else {
-                                I::ChevronDown
-                            })
-                            .size(d::ICON)
-                            .text_color(t.muted_foreground);
+                            sidebar::chevron(ui, !folded);
                             ui.text(key)
                                 .w_fill()
                                 .truncate()
@@ -238,12 +234,20 @@ impl Rail {
                         .unwrap_or_default();
                     let tasks = jobs.iter().copied().filter(|s| !s.bot_home);
                     let task_count = tasks.clone().count();
+                    // Keep the selected task visible even outside the four most recent rows.
+                    let extra = if active == Some(&bot.id) && task_count > 4 {
+                        tasks.clone().skip(4).find(|s| s.id == m.prefs.selected)
+                    } else {
+                        None
+                    };
+                    let preview = tasks.take(if extra.is_some() { 3 } else { 4 }).chain(extra);
                     let current = active == Some(&bot.id)
                         && (self.folded.contains(&bot.id)
-                            || !tasks.clone().take(4).any(|s| s.id == m.prefs.selected));
+                            || !preview.clone().any(|s| s.id == m.prefs.selected));
                     let expanded = !self.folded.contains(&bot.id);
                     let reveal = current || self.hovered.as_ref() == Some(&bot.id);
                     ui.key(&bot.id, |ui| {
+                        let focus = crate::motion::state(ui, "current", current);
                         let mut fold = false;
                         let (opened, row) = ui
                             .row()
@@ -253,40 +257,22 @@ impl Rail {
                             .gap(space::SM)
                             .items_center()
                             .rounded(d::radius::ROW)
-                            .bg(t.accent.alpha(if current { 0.11 } else { 0. }))
-                            .hover(|s| s.bg(t.accent.alpha(if current { 0.13 } else { 0.06 })))
+                            .bg(t.accent.alpha(0.11 * focus))
+                            .hover(|s| s.bg(t.accent.alpha(0.06 + 0.07 * focus)))
                             .children_with_response(|ui| {
                                 if tree {
-                                    ui.row()
-                                        .w(d::SMALL_CONTROL)
-                                        .mr(-d::SIDEBAR_ICON_INSET)
-                                        .items_center()
-                                        .children(|ui| {
-                                            if task_count > 0 {
-                                                let label = tr!(
-                                                    "bot-task-count",
-                                                    action = if expanded {
-                                                        tr!("collapse")
-                                                    } else {
-                                                        tr!("expand")
-                                                    },
-                                                    task_count = task_count
-                                                );
-                                                fold = ui
-                                                    .button(&label)
-                                                    .aria_label(&label)
-                                                    .tooltip(&label)
-                                                    .icon(if expanded {
-                                                        I::ChevronDown
-                                                    } else {
-                                                        I::ChevronRight
-                                                    })
-                                                    .icon_only()
-                                                    .small()
-                                                    .ghost()
-                                                    .clicked();
-                                            }
-                                        });
+                                    let label = (task_count > 0).then(|| {
+                                        tr!(
+                                            "bot-task-count",
+                                            action = if expanded {
+                                                tr!("collapse")
+                                            } else {
+                                                tr!("expand")
+                                            },
+                                            task_count = task_count
+                                        )
+                                    });
+                                    fold = sidebar::fold_button(ui, expanded, label.as_deref());
                                 }
                                 avatar(ui, bot, if narrow { d::SMALL_CONTROL } else { d::ROW });
                                 let detail = if let Some(activity) = workload(jobs) {
@@ -324,10 +310,7 @@ impl Rail {
                                         .find(|s| {
                                             !expanded
                                                 || s.bot_home
-                                                || !tasks
-                                                    .clone()
-                                                    .take(4)
-                                                    .any(|task| task.id == s.id)
+                                                || !preview.clone().any(|task| task.id == s.id)
                                         })
                                         .map(|s| crate::group(s, &m.prefs))
                                         .filter(|g| *g < 4);
@@ -406,6 +389,9 @@ impl Rail {
                         if row.hovered() || opened {
                             hovered = Some(bot.id.clone());
                         }
+                        if follow && current {
+                            ui.scroll_into_view(&row);
+                        }
                         ui.context_menu(&row).children(|ui| {
                             if let Some(action) = actions(ui, bot) {
                                 selected = Some(action);
@@ -420,8 +406,11 @@ impl Rail {
                         }
 
                         if task_count > 0 && expanded {
-                            for job in tasks.take(4) {
+                            for job in preview {
                                 let row = task_row(ui, m, job, None);
+                                if follow && job.id == m.prefs.selected {
+                                    ui.scroll_into_view(&row);
+                                }
                                 ui.context_menu(&row)
                                     .children(|ui| close.menu_item(ui, m, job));
                                 if crate::click(ui, &row) {

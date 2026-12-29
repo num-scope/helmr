@@ -27,6 +27,16 @@ pub enum Intent {
     Jump(String),
 }
 pub const DIALOG: &str = "bot-presets";
+
+pub(crate) fn active_bot(m: &Model) -> Option<&Preset> {
+    let id = if m.prefs.selected.is_empty() {
+        &m.choice()?.id
+    } else {
+        m.summaries.get(&m.prefs.selected)?.bot_id.as_ref()?
+    };
+    m.bots.iter().find(|bot| bot.id == *id)
+}
+
 pub fn check(bot: &Preset, m: &Model) -> Result<(), &'static str> {
     if bot.provider.is_empty() {
         return Err(tr!("select-an-agent-first"));

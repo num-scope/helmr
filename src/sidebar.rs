@@ -39,6 +39,7 @@ pub struct Navigation {
     hovered_project: Option<String>,
     bots: crate::bot::Rail,
     shown_chat: String,
+    before_bots: View,
     pub open_bots: bool,
     pub machines: crate::machines::Panel,
     adding_remote: bool,
@@ -67,20 +68,51 @@ pub(crate) fn row_actions(ui: &mut Ui, label: &str, reveal: bool) -> cpui::Respo
         .children(|ui| crate::sized_icon_button(ui, I::More, label, space::XL, None))
 }
 
-fn fold_button(ui: &mut Ui, expandable: bool, folded: bool) -> bool {
-    ui.row()
-        .w(d::SMALL_CONTROL)
+pub(crate) fn chevron(ui: &mut Ui, expanded: bool) {
+    let turn = crate::motion::state(ui, "chevron", expanded);
+    ui.canvas(d::ICON, d::ICON)
+        .pointer_events_none()
+        .paint(|p| {
+            let center = d::ICON as f32 / 2.;
+            let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
+            let tip = (center + 2. * cos, center + 2. * sin);
+            for end in [-4., 4.] {
+                let tail = (center - 2. * cos - end * sin, center - 2. * sin + end * cos);
+                p.line(tail, tip, 1.5, p.theme().muted_foreground);
+            }
+        });
+}
+
+pub(crate) fn fold_button(ui: &mut Ui, expanded: bool, label: Option<&str>) -> bool {
+    ui.stack()
+        .size(d::SMALL_CONTROL, d::SMALL_CONTROL)
         .mr(-d::SIDEBAR_ICON_INSET)
+        .items_center()
+        .justify_center()
         .children(|ui| {
-            if !expandable {
+            let Some(label) = label else {
                 return false;
-            }
-            if folded {
-                icon(ui, I::ChevronRight, tr!("expand"))
-            } else {
-                icon(ui, I::ChevronDown, tr!("collapse"))
-            }
+            };
+            let clicked = ui
+                .button("")
+                .w_fill()
+                .small()
+                .ghost()
+                .aria_label(label)
+                .tooltip(label)
+                .clicked();
+            chevron(ui, expanded);
+            clicked
         })
+}
+
+fn project_toggle(ui: &mut Ui, expandable: bool, folded: bool) -> bool {
+    let label = if folded {
+        tr!("expand")
+    } else {
+        tr!("collapse")
+    };
+    fold_button(ui, !folded, expandable.then_some(label))
 }
 
 fn project_menu(
@@ -475,9 +507,7 @@ pub(crate) fn status(ui: &mut Ui, g: usize) {
         let mut t = ui.theme();
         t.muted_foreground = c;
         ui.with_theme(t, |ui| {
-            ui.spinner()
-                .size(d::STATUS_ICON)
-                .aria_label(tr!("in-progress"));
+            d::spinner(ui, d::STATUS_ICON, tr!("in-progress"));
         });
     } else if g == 0 {
         ui.row()
@@ -803,6 +833,13 @@ impl Navigation {
         peers: &mut HashMap<String, Model>,
     ) {
         let t = ui.theme();
+        if m.prefs.settings.view != View::Bots {
+            self.before_bots = m.prefs.settings.view;
+        }
+        let follow = std::mem::take(&mut m.reveal_tab);
+        if follow {
+            self.follow_tab(m);
+        }
         let (blocked, has_agents) = std::iter::once(&*m)
             .chain(peers.values().filter(|p| p.online))
             .flat_map(|p| p.summaries.values())
@@ -883,6 +920,7 @@ impl Navigation {
                                     continue;
                                 }
                                 let selected = s.folder == m.prefs.workspace.root(&m.prefs.folder);
+                                let focus = crate::motion::state(ui, &s.folder, selected);
                                 let (_, r) = ui
                                     .row()
                                     .h(d::ROW)
@@ -890,9 +928,13 @@ impl Navigation {
                                     .justify_center()
                                     .items_center()
                                     .rounded(radius::ROW)
-                                    .bg(t.foreground.alpha(if selected { 0.1 } else { 0. }))
+                                    .bg(t.foreground.alpha(0.1 * focus))
+                                    .hover(|s| s.bg(t.foreground.alpha(0.05 + 0.05 * focus)))
                                     .children_with_response(|ui| dot(ui, s.color));
                                 ui.tooltip(&r, s.name());
+                                if selected && follow {
+                                    ui.scroll_into_view(&r);
+                                }
                                 if click(ui, &r) {
                                     switch = Some(s.folder.clone());
                                 }
@@ -904,7 +946,11 @@ impl Navigation {
                 return;
             }
             self.toolbar(ui, m, blocked, has_agents);
-            self.content(ui, m, peers, m.prefs.settings.view);
+            let view = m.prefs.settings.view;
+            crate::motion::page(ui, ("sidebar", &m.prefs.host, view))
+                .fill()
+                .gap(0)
+                .children(|ui| self.content(ui, m, peers, view));
             ui.separator();
             ui.row()
                 .w_fill()
@@ -947,10 +993,49 @@ impl Navigation {
                 }
             }
             View::Agents => self.agents(ui, m, peers),
-            View::Bots => self
-                .bots
-                .show(ui, m, &mut self.open_bots, &mut self.close_agent),
+            View::Bots => {
+                let follow = self.shown_chat != m.compose_key();
+                if follow {
+                    m.compose_key().clone_into(&mut self.shown_chat);
+                }
+                self.bots
+                    .show(ui, m, &mut self.open_bots, &mut self.close_agent, follow);
+            }
         });
+    }
+
+    fn follow_tab(&mut self, m: &mut Model) {
+        self.shown_project.clear();
+        self.shown_chat.clear();
+        let mut expanded = false;
+        let target = if m.online
+            && m.bots_enabled
+            && m.prefs.settings.show_bots
+            && let Some(bot) = crate::bot::active_bot(m)
+        {
+            let group = bot.group.clone();
+            expanded = m.prefs.workspace.collapsed_bot_groups.remove(&group);
+            View::Bots
+        } else if m.prefs.selected.is_empty() {
+            View::Spaces
+        } else if self.before_bots == View::Agents
+            || m.prefs.workspace.get(&m.prefs.folder).is_none()
+        {
+            View::Agents
+        } else {
+            View::Spaces
+        };
+        if target == View::Agents
+            && let Some(filter) = self.filter
+            && let Some(s) = m.summaries.get(&m.prefs.selected)
+            && group(s, &m.prefs) != filter
+        {
+            self.set_agent_filter(None, false);
+        }
+        if expanded || target != m.prefs.settings.view {
+            m.prefs.settings.view = target;
+            m.prefs.save();
+        }
     }
 
     pub fn reveal_selection(&mut self) {
@@ -1180,6 +1265,7 @@ impl Navigation {
                         }
                     };
                     let reveal = selected || self.hovered_project.as_ref() == Some(target);
+                    let focus = crate::motion::state(ui, ("project", target), highlight);
                     let (menu_open, r) = ui
                         .row()
                         .w_fill()
@@ -1187,10 +1273,10 @@ impl Navigation {
                         .gap(space::SM)
                         .items_center()
                         .rounded(radius::ROW)
-                        .bg(t.accent.alpha(if highlight { 0.11 } else { 0. }))
-                        .hover(|s| s.bg(t.accent.alpha(if highlight { 0.13 } else { 0.06 })))
+                        .bg(t.accent.alpha(0.11 * focus))
+                        .hover(|s| s.bg(t.accent.alpha(0.06 + 0.07 * focus)))
                         .children_with_response(|ui| {
-                            if fold_button(ui, expandable, folded) {
+                            if project_toggle(ui, expandable, folded) {
                                 toggle = Some(target);
                             }
                             if m.prefs.settings.colors {
@@ -1260,6 +1346,7 @@ impl Navigation {
                                     }
                                 };
                                 let reveal = current || self.hovered_project.as_ref() == Some(cwd);
+                                let focus = crate::motion::state(ui, "worktree", highlight);
                                 let (menu_open, row) = ui
                                     .row()
                                     .w_fill()
@@ -1268,13 +1355,11 @@ impl Navigation {
                                     .gap(space::SM)
                                     .items_center()
                                     .rounded(radius::ROW)
-                                    .bg(t.accent.alpha(if highlight { 0.11 } else { 0. }))
-                                    .hover(|s| {
-                                        s.bg(t.accent.alpha(if highlight { 0.13 } else { 0.06 }))
-                                    })
+                                    .bg(t.accent.alpha(0.11 * focus))
+                                    .hover(|s| s.bg(t.accent.alpha(0.06 + 0.07 * focus)))
                                     .children_with_response(|ui| {
                                         activity::draw_guides(ui, 1);
-                                        if fold_button(ui, activity.has_sessions(cwd), folded) {
+                                        if project_toggle(ui, activity.has_sessions(cwd), folded) {
                                             toggle = Some(cwd);
                                         }
                                         ui.icon(if tree.is_some_and(|t| t.locked) {
@@ -1535,6 +1620,14 @@ impl Navigation {
                             AgentSection::Status(first.level)
                         };
                         let key = (filter, group);
+                        if self.shown_chat != m.prefs.selected
+                            && section.iter().any(|row| {
+                                row.machine.prefs.host == m.prefs.host
+                                    && row.session.id == m.prefs.selected
+                            })
+                        {
+                            self.folded.remove(&key);
+                        }
                         let folded = self.folded.contains(&key);
                         let (_, header) = ui
                             .row()
@@ -1544,13 +1637,7 @@ impl Navigation {
                             .gap(space::SM)
                             .items_center()
                             .children_with_response(|ui| {
-                                ui.icon(if folded {
-                                    I::ChevronRight
-                                } else {
-                                    I::ChevronDown
-                                })
-                                .size(d::ICON)
-                                .text_color(t.muted_foreground);
+                                chevron(ui, !folded);
                                 let label = match &key.1 {
                                     AgentSection::Status(g) => {
                                         ui.row()
@@ -1596,6 +1683,7 @@ impl Navigation {
                         let p = &agent.machine.prefs;
                         let w = &p.workspace;
                         let active = p.host == m.prefs.host && m.prefs.selected == s.id;
+                        let focus = crate::motion::state(ui, ("agent", &p.host, &s.id), active);
                         let pinned = w.pinned.contains(&s.id);
                         let level = agent.level;
                         let host = if p.host.is_empty() {
@@ -1621,8 +1709,8 @@ impl Navigation {
                             .items_center()
                             .gap(space::SM)
                             .rounded(radius::ROW)
-                            .bg(t.accent.alpha(if active { 0.11 } else { 0. }))
-                            .hover(|x| x.bg(t.accent.alpha(if active { 0.11 } else { 0.06 })))
+                            .bg(t.accent.alpha(0.11 * focus))
+                            .hover(|x| x.bg(t.accent.alpha(0.06 + 0.05 * focus)))
                             .children_with_response(|ui| {
                                 agent::mark(ui, &s.provider);
                                 ui.column().w_fill().gap(space::XS).children(|ui| {
@@ -2236,6 +2324,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
                             (active && m.pending.contains("")).then_some(TabStatus::Starting)
                         });
                     let mut closing_tab = false;
+                    let focus = crate::motion::state(ui, "active-tab", active);
                     let (_, r) = ui
                         .row()
                         .w(tab_width)
@@ -2249,8 +2338,8 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
                         })
                         .gap(space::SM)
                         .items_center()
-                        .bg(t.background.alpha(if active { 1. } else { 0. }))
-                        .hover(|x| x.bg(t.background.alpha(if active { 1. } else { 0.45 })))
+                        .bg(t.background.alpha(focus))
+                        .hover(|x| x.bg(t.background.alpha(0.45 + 0.55 * focus)))
                         .children_with_response(|ui| {
                             if let Some(provider) = tab.provider {
                                 agent::mark(ui, provider);
@@ -2364,12 +2453,16 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
         } else {
             m.discard_draft();
         }
-    } else if let Some((id, draft)) = select {
+    } else if let Some((id, draft)) = select
+        && !m.pending.contains("")
+    {
         if draft {
             m.select_draft(&id);
         } else {
             m.select(id);
         }
+        m.reveal_tab = true;
+        ui.request_repaint();
     }
     first_active
 }

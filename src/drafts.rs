@@ -176,6 +176,7 @@ impl Model {
             .entry(self.prefs.folder.clone())
             .or_default()
             .add(&self.prefs.settings.chat);
+        self.reveal_tab = true;
         self.select(String::new());
     }
 
@@ -203,6 +204,7 @@ impl Model {
         if let Some(tabs) = self.draft_tabs.get_mut(&self.prefs.folder)
             && let Some(DraftTab { id, .. }) = tabs.pop_current()
         {
+            self.reveal_tab = true;
             self.options.remove(&id);
             self.choices.remove(&id);
             self.home_drafts.remove(&id);
