@@ -4,7 +4,7 @@ import { render } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   ArrowUp, Bell, Check, ChevronDown, ChevronRight, Circle, Clock,
-  Folder, FolderOpen, FolderPlus, GitBranch, Layers, LayoutGrid, Loader, Monitor,
+  Folder, FolderOpen, FolderPlus, GitBranch, Layers, LayoutGrid, ListFilter, Loader, Monitor,
   PanelLeft, Paperclip, Pencil, Plus, Search, Settings, ShieldCheck, Square, SquarePen, X, Zap,
 } from "lucide-preact";
 import { featured } from "./examples.js";
@@ -19,6 +19,7 @@ const models = {
   Grok: ["Grok Build"],
 };
 const folders = ["helmr", "helmr-search", "helmr-core"];
+const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
 const focusControl = node => node?.focus({ preventScroll: true });
 const titles = {
   review: t.reviewTitle, execution: t.executionTitle, decision: t.decisionTitle, report: t.reportTitle,
@@ -34,7 +35,7 @@ function session(id, project, agent = "Codex") {
   return {
     id, project, agent, model: models[agent][0], title: titles[id] ?? t.newChatTitle,
     draft: "", effort: "High", permission: t.acceptEdits, turns,
-    status: sample?.status, queue: sample?.queue?.map(q => q.text) ?? [],
+    status: sample?.status ?? (id === "report" ? "completed" : "idle"), queue: sample?.queue?.map(q => q.text) ?? [],
   };
 }
 
@@ -43,13 +44,14 @@ function Mark({ chat, model = false }) {
     !model && !chat.turns.length ? "/assets/helmr.svg" : `/assets/${chat.agent.toLowerCase()}.webp`;
   return <img class="agent" alt={chat.agent} src={src}/>;
 }
-function Status({ chat }) {
-  if (chat.status === "working") return <Loader class="running" aria-label={t.working}/>;
-  if (chat.status === "blocked") return <Bell class="waiting" aria-label={t.waiting}/>;
+function Status({ status }) {
+  if (status === "working") return <Loader class="running" aria-label={t.working}/>;
+  if (status === "blocked") return <Bell class="waiting" aria-label={t.waiting}/>;
+  if (status === "completed") return <Circle class="completed" aria-label={t.statuses.completed}/>;
   return <Circle class="idle" aria-label={t.idle}/>;
 }
-function IconButton({ label, children, ...props }) {
-  return <button title={label} aria-label={label} class="icon" {...props}>{children}</button>;
+function IconButton({ label, hint, children, ...props }) {
+  return <button title={hint ? undefined : label} data-hint={hint} aria-label={label} class="icon" {...props}>{children}</button>;
 }
 
 function Picker({ label, value, options, choose, children }) {
@@ -131,7 +133,7 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
           choose={name => { const [agent, model] = name.split(" · "); update({ agent, model }); }}>
           <Mark chat={chat} model/>
         </Picker>
-        <Picker label="Reasoning effort" value={chat.effort} options={["Low", "Medium", "High", "Extra High"]}
+        <Picker label={t.effort} value={chat.effort} options={["Low", "Medium", "High", "Extra High"]}
           choose={effort => update({ effort })}><Zap/></Picker>
         {chat.agent !== "Pi" && <Picker label={t.permissions} value={chat.permission}
           options={[t.readOnly, t.acceptEdits, t.fullAccess]} choose={permission => update({ permission })}>
@@ -151,6 +153,43 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
   </div>;
 }
 
+function AgentList({ chats, selected, filter, setFilter, show, requestClose }) {
+  const [folded, setFolded] = useState([]);
+  const groups = Object.entries(t.statuses)
+    .filter(([, name]) => filter === t.allChats || filter === name)
+    .map(([status, name]) => ({ status, name, entries: chats.filter(c => c.turns.length && c.status === status) }))
+    .filter(group => group.entries.length);
+  useLayoutEffect(() => {
+    setFolded(list => list.filter(status => status !== selected.status));
+  }, [selected.id, selected.status]);
+
+  return <>
+    <div class="agent-filter">
+      <Picker label={t.allChats} value={filter} options={[t.allChats, ...Object.values(t.statuses)]}
+        choose={value => { setFilter(value); setFolded([]); }}/>
+    </div>
+    {!groups.length && <div class="empty-agents">{t.noChats}</div>}
+    {groups.map(({ status, name, entries }) => {
+      const open = !folded.includes(status);
+      return <div key={status} class="agent-group">
+        <button class="agent-heading" aria-expanded={open}
+          onClick={() => setFolded(open ? [...folded, status] : folded.filter(s => s !== status))}>
+          {open ? <ChevronDown/> : <ChevronRight/>}
+          <span class="row-status"><Status status={status}/></span>
+          {name}<div class="spacer"/><span class="project-count">{entries.length}</span>
+        </button>
+        {open && entries.map(c =>
+          <button key={c.id} class="session" aria-current={c.id === selected.id} onClick={() => show(c.id)}
+            onContextMenu={e => requestClose(c, e)}>
+            <Mark chat={c}/>
+            <b>{c.title}<small>{c.project} · {c.agent}</small></b>
+            {c.id === selected.id && <Check/>}
+          </button>)}
+      </div>;
+    })}
+  </>;
+}
+
 function Desktop() {
   const [projects, setProjects] = useState(folders);
   const [chats, setChats] = useState(() => [
@@ -163,6 +202,7 @@ function Desktop() {
   const [tabs, setTabs] = useState(["start", "review", "execution", "decision"]);
   const [active, setActive] = useState("start");
   const [collapsed, setCollapsed] = useState([]);
+  const [agentFilter, setAgentFilter] = useState(null);
   const [panel, setPanel] = useState("");
   const [closing, setClosing] = useState(null);
   const [query, setQuery] = useState("");
@@ -171,6 +211,8 @@ function Desktop() {
   const counter = useRef(0);
   const chat = chats.find(c => c.id === active);
   const fresh = !chat.turns.length;
+  const agents = agentFilter !== null;
+  const agentsHint = agents ? t.backToSpaces : t.viewAgents;
   const blocked = chats.filter(c => c.status === "blocked");
   const update = changes => setChats(list => list.map(c => c === chat ? { ...c, ...changes } : c));
   const toggle = p => setCollapsed(collapsed.includes(p) ? collapsed.filter(v => v !== p) : [...collapsed, p]);
@@ -183,7 +225,6 @@ function Desktop() {
   function create(project) {
     const item = session("draft-" + ++counter.current, project);
     setChats([...chats, item]);
-    setCollapsed(collapsed.filter(p => p !== project && !(project === folders[1] && p === folders[0])));
     show(item.id);
   }
   function requestClose(c, event) {
@@ -235,7 +276,7 @@ function Desktop() {
     const sample = examples[example];
     update({
       title: fresh ? text.split("\n")[0].slice(0, 24) : chat.title,
-      draft: "", turns: [...chat.turns, { text, sample }], status: sample.status, queue: [],
+      draft: "", turns: [...chat.turns, { text, sample }], status: sample.status ?? "idle", queue: [],
     });
     clearTimeout(timer.current);
     setNote(t.demoNotice);
@@ -249,10 +290,27 @@ function Desktop() {
   function row(c) {
     return <button key={c.id} class="session" aria-current={c.id === active} onClick={() => show(c.id)}
       onContextMenu={e => requestClose(c, e)}>
-      <Mark chat={c}/><b>{c.title}</b><span class="row-status"><Status chat={c}/></span>
+      <Mark chat={c}/><b>{c.title}</b><span class="row-status"><Status status={c.status}/></span>
     </button>;
   }
   const tablist = useRef();
+  const sidebar = useRef();
+  useLayoutEffect(() => {
+    if (fresh) setAgentFilter(null);
+    else if (agents && (chat.status === "completed" || agentFilter !== t.statuses[chat.status])) setAgentFilter(t.allChats);
+    if (chat.status === "completed") update({ status: "idle" });
+    setCollapsed(list => list.filter(p => p !== chat.project && !(chat.project === folders[1] && p === folders[0])));
+  }, [active, chat.project]);
+  useLayoutEffect(() => {
+    const list = sidebar.current;
+    const selected = list.querySelector('[aria-current="true"]');
+    if (!selected) return;
+    // The preview is scaled, and worktree rows have their own offset parents.
+    const bounds = list.getBoundingClientRect();
+    const row = selected.getBoundingClientRect();
+    const dy = Math.min(0, row.top - bounds.top) || Math.max(0, row.bottom - bounds.bottom);
+    if (dy) list.scrollTop += dy * list.clientHeight / bounds.height;
+  }, [active, fresh, agentFilter, collapsed, chat.status]);
   useLayoutEffect(() => {
     const list = tablist.current;
     const item = list.querySelector('[aria-current="true"]');
@@ -264,6 +322,10 @@ function Desktop() {
 
   return <div class="workspace" onKeyDown={e => {
     if (e.key === "Escape") setPanel("");
+    if (!panel && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openPanel(t.search);
+    }
   }}>
     <aside inert={!!panel}>
       <div class="window-bar">
@@ -271,31 +333,38 @@ function Desktop() {
       </div>
       <div class="bar">
         <button disabled><LayoutGrid/>{t.spaces}<ChevronDown/></button>
-        {!!blocked.length && <button class="waiting" title={t.waiting} onClick={() => show(blocked[0].id)}><Bell/>{blocked.length}</button>}
+        {!!blocked.length && <button class="waiting" data-hint={t.waitingChats} aria-label={t.waitingChats}
+          onClick={() => setAgentFilter(t.statuses.blocked)}><Bell/>{blocked.length}</button>}
         <div class="spacer"/>
-        <IconButton label={t.search} onClick={() => openPanel(t.search)}><Search/></IconButton>
-        <IconButton label={t.addProject} onClick={() => openPanel(t.addProject)}><FolderPlus/></IconButton>
-        <IconButton label={t.newChat} onClick={() => create(chat.project)}><SquarePen/></IconButton>
+        <IconButton label={agentsHint} hint={agentsHint} aria-pressed={agents}
+          onClick={() => setAgentFilter(agents ? null : t.allChats)}><ListFilter/></IconButton>
+        <IconButton label={t.search} hint={t.searchHint + "  " + searchShortcut} aria-keyshortcuts="Meta+K Control+K"
+          onClick={() => openPanel(t.search)}><Search/></IconButton>
+        <IconButton label={t.addProject} hint={t.addProject} onClick={() => openPanel(t.addProject)}><FolderPlus/></IconButton>
+        <IconButton label={t.newChat} hint={t.newChat} onClick={() => create(chat.project)}><SquarePen/></IconButton>
       </div>
-      <div class="tree">
-        <button class="space" disabled>
-          <Layers/>{t.development}<ChevronDown/><div class="spacer"/><span class="project-count">{projects.length}</span>
-        </button>
-        {projects.map((project, index) =>
-          !(index === 1 && collapsed.includes(folders[0])) &&
-          <div class={index === 1 ? "worktree" : ""} key={project}>
-            <div class="project" aria-current={fresh && project === chat.project}>
-              <button aria-expanded={!collapsed.includes(project)} onClick={() => toggle(project)}>
-                {collapsed.includes(project) ? <ChevronRight/> : <ChevronDown/>}
-                {index === 1 ? <GitBranch/> : <FolderOpen style={{ color: ["#83b9ff", "", "#fb9497"][index] || "#b6d391" }}/>}
-                <b>{project}</b>
-              </button>
-              <IconButton label={t.newIn(project)} onClick={() => create(project)}><Plus/></IconButton>
-            </div>
-            {!collapsed.includes(project) && <div class="sessions">
-              {chats.filter(c => c.project === project && c.turns.length).map(row)}
-            </div>}
-          </div>)}
+      <div class="tree" ref={sidebar}>
+        {agents ? <AgentList chats={chats} selected={chat} filter={agentFilter} setFilter={setAgentFilter}
+          show={show} requestClose={requestClose}/> : <>
+          <button class="space" disabled>
+            <Layers/>{t.development}<ChevronDown/><div class="spacer"/><span class="project-count">{projects.length}</span>
+          </button>
+          {projects.map((project, index) =>
+            !(index === 1 && collapsed.includes(folders[0])) &&
+            <div class={index === 1 ? "worktree" : ""} key={project}>
+              <div class="project" aria-current={fresh && project === chat.project}>
+                <button aria-expanded={!collapsed.includes(project)} onClick={() => toggle(project)}>
+                  {collapsed.includes(project) ? <ChevronRight/> : <ChevronDown/>}
+                  {index === 1 ? <GitBranch/> : <FolderOpen style={{ color: ["#83b9ff", "", "#fb9497"][index] || "#b6d391" }}/>}
+                  <b>{project}</b>
+                </button>
+                <IconButton label={t.newIn(project)} onClick={() => create(project)}><Plus/></IconButton>
+              </div>
+              {!collapsed.includes(project) && <div class="sessions">
+                {chats.filter(c => c.project === project && c.turns.length).map(row)}
+              </div>}
+            </div>)}
+        </>}
       </div>
       <div class="machine">
         <button disabled><Monitor/>{t.computer}<ChevronDown/><i/></button>
@@ -311,7 +380,7 @@ function Desktop() {
             <button onClick={() => show(id)}><Mark chat={c}/><b>{c.title}</b></button>
             <IconButton label={c.turns.length ? t.closeAgentNamed(c.title) : t.closeTab(c.title)}
               onClick={() => c.turns.length ? requestClose(c) : close(id)}>
-              <X/>{c.turns.length > 0 && <Status chat={c}/>}
+              <X/>{c.turns.length > 0 && <Status status={c.status}/>}
             </IconButton>
           </div>;
         })}

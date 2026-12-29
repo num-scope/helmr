@@ -62,10 +62,45 @@
   & aside .bar > button:first-child { font-weight: 500; }
   & aside :is(.bar,.machine) > button:first-child svg:last-of-type, & .space svg:last-of-type { width: 14px; height: 14px; }
   & aside .bar :is(.waiting,svg:last-child:not(:first-child)) { padding: 0; font-size: 12px; gap: 3px; }
+  & aside .bar button[aria-pressed=true] { background: #bcb3ff1f; color: var(--highlight); }
+  & button[data-hint] { position: relative; }
+  & button[data-hint]:is(:hover,:focus-visible)::after {
+    content: attr(data-hint);
+    position: absolute;
+    top: calc(100% + 4px);
+    z-index: 4;
+    padding: 4px 8px;
+    border-radius: 7px;
+    border: 1px solid var(--edge);
+    background: var(--surface);
+    color: #f5f5f7;
+    box-shadow: 0 3px 9px #0004;
+    font: 12px/16px system-ui, sans-serif;
+    white-space: pre;
+    pointer-events: none;
+  }
   & .running { color: #93b5dc; animation: working 2s linear infinite; }
   & .waiting { color: #ffba31; }
+  & .completed { color: #2dd472; fill: currentColor; width: 9px; height: 9px; }
   & .idle { color: #b1b2b8; width: 9px; height: 9px; stroke-width: 4px; }
   & .tree { flex: 1; min-height: 0; overflow: auto; font-size: 13px; }
+  & .agent-filter { display: flex; align-items: center; height: 40px; }
+  & .agent-filter .picker > button::after {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  & .agent-filter .choices { top: 100%; bottom: auto; }
+  & .empty-agents { color: var(--soft); padding: 8px; }
+  & .agent-heading { width: 100%; height: 32px; padding: 0 0 0 6px; gap: 10px; }
+  & .agent-heading > svg { width: 14px; height: 14px; }
+  & .agent-heading .row-status { place-items: center; }
+  & .agent-group .session { height: 54px; padding: 0 8px 0 30px; gap: 9px; }
+  & .agent-group small { display: block; color: var(--soft); font-size: 12px; line-height: 18px; }
+  & .agent-group .session svg { color: var(--highlight); }
   & aside .space { width: 100%; height: 40px; padding-right: 0; }
   & .project-count { min-width: 28px; padding-right: var(--icon-inset); text-align: right; font-size: 12px; color: var(--soft); }
   & .project, & .session { width: 100%; height: 32px; border-radius: 8px; }
@@ -121,7 +156,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding-bottom: 8px;
+    padding-bottom: 0;
     overflow: hidden;
   }
   & .desk:has(.tab:first-child[aria-current=true]) .chat { border-top-left-radius: 0; }
@@ -132,9 +167,9 @@
   & .compose { position: relative; font-size: 12px; line-height: 16px; }
   & .entry, & .question {
     position: relative;
-    background: var(--panel);
+    background: #292a2e;
     padding: 12px;
-    border: 1px solid var(--edge);
+    border: 1px solid #ffffff08;
     border-radius: 16px;
     box-shadow: 0 3px 6px #0003;
   }
