@@ -1,7 +1,6 @@
 //! The native history picker is scoped to one host and agent, independently of global search.
 use super::{I, Key, Model, Typography, Ui, completion, d, radius, space};
-use cpui::Shortcut;
-use helmr_protocol::{Command, CompletionSource, Error, Kind};
+use helmr_protocol::{Command, CompletionSource, Error};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -14,8 +13,63 @@ struct Thread {
     id: String,
     cwd: String,
     title: String,
-    preview: String,
     updated_at: u64,
+}
+
+impl Thread {
+    fn matches(&self, query: &str) -> bool {
+        query.is_empty()
+            || [&self.title, &self.cwd, &self.id]
+                .iter()
+                .any(|text| text.to_lowercase().contains(query))
+    }
+
+    fn row(
+        &self,
+        ui: &mut Ui,
+        provider: &str,
+        selected: bool,
+        show_folder: bool,
+    ) -> cpui::Response {
+        let t = ui.theme();
+        let (_, row) = ui
+            .row()
+            .w_fill()
+            .h(if show_folder {
+                d::DETAIL_ROW
+            } else {
+                d::NAV_ROW
+            })
+            .px(space::MD)
+            .items_center()
+            .gap(space::MD)
+            .rounded(radius::ROW)
+            .bg(t.accent.alpha(if selected { 0.13 } else { 0. }))
+            .hover(|s| s.bg(t.foreground.alpha(0.07)))
+            .children_with_response(|ui| {
+                crate::agent::mark(ui, provider);
+                ui.column().gap(space::XXS).w_fill().children(|ui| {
+                    ui.text(&self.title)
+                        .type_style(d::CONTROL)
+                        .font_medium()
+                        .truncate()
+                        .w_fill();
+                    if show_folder {
+                        ui.text(crate::compact_path(&self.cwd))
+                            .type_style(d::CAPTION)
+                            .muted()
+                            .w_fill()
+                            .truncate();
+                    }
+                });
+                if self.updated_at > 0 {
+                    ui.text(crate::sidebar::age(self.updated_at))
+                        .type_style(d::CAPTION)
+                        .muted();
+                }
+            });
+        row
+    }
 }
 
 #[derive(Default)]
@@ -29,10 +83,9 @@ pub(crate) struct Picker {
     selected: usize,
     ticket: Option<String>,
     next: Option<String>,
-    preview: Option<String>,
-    messages: Vec<(Kind, String)>,
+    reveal: bool,
     pub opening: Option<String>,
-    pub error: String,
+    error: String,
 }
 
 impl Picker {
@@ -51,26 +104,24 @@ impl Picker {
                 .iter()
                 .map(|t| t.id.clone())
                 .collect::<std::collections::HashSet<_>>();
+            let offset = self.rows.len();
             self.rows
                 .extend(rows.into_iter().filter(|r| ids.insert(r.id.clone())));
-            self.next = data["cursor"].as_str().map(str::to_owned);
+            self.next = data["cursor"]
+                .as_str()
+                .filter(|c| !c.is_empty() && Some(*c) != self.next.as_deref())
+                .map(str::to_owned);
+            // Move to the first new match only after the next page has arrived.
+            let query = self.query.trim().to_lowercase();
+            if self.opening.is_none() && self.rows[offset..].iter().any(|r| r.matches(&query)) {
+                self.selected = self.rows[..offset]
+                    .iter()
+                    .filter(|r| r.matches(&query))
+                    .count();
+                self.reveal = true;
+            }
         } else {
-            self.error = "无法读取历史对话".into();
-        }
-    }
-
-    pub fn preview_reply(&mut self, handle: String, data: Value, error: Option<Error>) {
-        if self.preview.as_ref() != Some(&handle) {
-            return;
-        }
-        self.messages = serde_json::from_value(data["messages"].clone()).unwrap_or_default();
-        if self.messages.is_empty() {
-            self.messages.push((
-                Kind::Notice,
-                error
-                    .map(|e| e.message)
-                    .unwrap_or_else(|| "没有可预览的文字".into()),
-            ));
+            self.error = tr!("load-history-failed").into();
         }
     }
 }
@@ -102,9 +153,8 @@ impl Model {
             picker.rows.clear();
             picker.selected = 0;
             picker.next = None;
-            picker.preview = None;
-            picker.messages.clear();
         }
+        picker.ticket = None;
         picker.error.clear();
         let w = &self.prefs.workspace;
         let folders = match picker.scope {
@@ -158,84 +208,105 @@ impl Model {
                 .values()
                 .any(|w| w.project == root);
         let host = if self.prefs.host.is_empty() {
-            "本机"
+            tr!("local")
         } else {
             &self.prefs.host
         };
-        let title = format!("{} 历史对话", crate::provider_name(&p.provider));
+        let title = tr!(
+            "agent-chat-history",
+            agent = crate::provider_name(&p.provider)
+        );
         let mut pick = None;
         let mut fetch = None;
-        let mut preview = None;
         ui.dialog(DIALOG).title(title).children(|ui| {
             let t = ui.theme();
+            let opening = p.opening.is_some();
             let ime = !ui.input().preedit.is_empty();
-            let keys = !p.composing && !ime && p.opening.is_none();
+            let keys = !p.composing && !ime && !opening;
             p.composing = ime;
             let up = keys && ui.take_key(Key::Up);
             let down = keys && ui.take_key(Key::Down);
             let enter = keys && ui.take_key(Key::Enter);
-            let mut show_preview = codex && keys && ui.shortcut_pressed(Shortcut::new('t').ctrl());
+
             ui.row()
                 .w_fill()
                 .items_center()
                 .gap(space::XS)
                 .children(|ui| {
-                    for (scope, label) in [(0, "当前目录"), (1, "同一仓库"), (2, "全部目录")]
+                    let mut scope = p.scope;
+                    if ui.segmented(&mut scope).small().children(|group| {
+                        group.item(0, tr!("current-folder"));
+                        if repo {
+                            group.item(1, tr!("same-repository"));
+                        }
+                        group.item(2, tr!("all-folders"));
+                    }) && !opening
                     {
-                        if scope == 1 && !repo {
-                            continue;
-                        }
-                        let button = ui.button(label);
-                        let button = if scope == p.scope {
-                            button.outline()
-                        } else {
-                            button.ghost()
-                        };
-                        if button.clicked() && scope != p.scope {
-                            p.scope = scope;
-                            fetch = Some(false);
-                        }
+                        p.scope = scope;
+                        fetch = Some(false);
                     }
                     ui.spacer();
+                    ui.icon(if self.prefs.host.is_empty() {
+                        I::Monitor
+                    } else {
+                        I::Server
+                    })
+                    .size(d::STATUS_ICON)
+                    .text_color(t.muted_foreground);
                     ui.text(host).truncate().type_style(d::CAPTION).muted();
                 });
-            let changed = ui
+            let field = ui
                 .text_input(&mut p.query)
                 .icon(I::Search)
-                .placeholder("筛选历史对话")
-                .aria_label("筛选历史对话")
+                .placeholder(tr!("filter-chat-history"))
+                .aria_label(tr!("filter-chat-history"))
                 .clearable()
                 .autofocus()
+                .disabled(opening)
                 .w_fill()
-                .response()
-                .changed();
-            if fetch.is_some() {
-                return;
-            }
-            if changed {
+                .response();
+            if field.changed() {
                 p.selected = 0;
-                p.preview = None;
+                p.reveal = true;
             }
             let query = p.query.trim().to_lowercase();
             let rows = p
                 .rows
                 .iter()
-                .filter(|r| {
-                    query.is_empty()
-                        || format!("{} {} {} {}", r.title, r.preview, r.cwd, r.id)
-                            .to_lowercase()
-                            .contains(&query)
-                })
+                .filter(|r| r.matches(&query))
                 .collect::<Vec<_>>();
-            let n = rows.len();
-
-            if !p.error.is_empty() {
-                ui.text(&p.error).type_style(d::LABEL).text_color(t.danger);
-                if ui.button("重试").outline().clicked() {
-                    fetch = Some(false);
-                }
-            }
-            if n > 0 {
+            let n = if fetch.is_some() { 0 } else { rows.len() };
+            let loading = fetch.is_some() || p.ticket.is_some();
+            // Two rows with paths occupy the same height as three compact rows.
+            let group = 2 * d::DETAIL_ROW;
+            let room = ((ui.window_size().1 as i32 - 268) / group).clamp(2, 3) * group;
+            if n == 0 {
+                ui.column()
+                    .w_fill()
+                    .h(room)
+                    .items_center()
+                    .justify_center()
+                    .gap(space::SM)
+                    .children(|ui| {
+                        if loading {
+                            ui.spinner().aria_label(tr!("loading-chat-history"));
+                        } else if p.error.is_empty() {
+                            let line = if !query.is_empty() {
+                                tr!("no-matching-chats")
+                            } else if p.scope == 2 {
+                                tr!("history-empty")
+                            } else {
+                                tr!("folder-history-empty")
+                            };
+                            ui.text(line).type_style(d::LABEL).muted();
+                        } else {
+                            ui.text(&p.error)
+                                .type_style(d::LABEL)
+                                .text_color(t.danger)
+                                .line_clamp(3);
+                        }
+                    });
+            } else {
                 p.selected = p.selected.min(n - 1);
                 if up {
                     p.selected = (p.selected + n - 1) % n;
@@ -243,157 +314,89 @@ impl Model {
                 if down {
                     p.selected = (p.selected + 1) % n;
                 }
-                let current = rows[p.selected];
-                if up || down {
-                    p.preview = None;
-                }
-                let room =
-                    (ui.window_size().1 as i32 - 296).clamp(2 * d::DETAIL_ROW, 6 * d::DETAIL_ROW);
-                if p.preview.is_some() {
-                    ui.text(&current.title)
-                        .type_style(d::CONTROL)
-                        .font_medium()
-                        .truncate()
-                        .w_fill();
-                    ui.scroll().w_fill().h(room).children(|ui| {
-                        ui.column().w_fill().gap(space::SM).children(|ui| {
-                            if p.messages.is_empty() {
-                                ui.text("正在读取预览…").type_style(d::LABEL).muted();
+                let reveal = std::mem::take(&mut p.reveal) || up || down;
+                let show_folder = p.scope != 0;
+                ui.scroll().w_fill().h(room).children(|ui| {
+                    ui.column().w_fill().gap(0).children(|ui| {
+                        for (i, thread) in rows.iter().enumerate() {
+                            let active = i == p.selected;
+                            let row = thread.row(ui, &p.provider, active, show_folder);
+                            if active && reveal {
+                                ui.scroll_into_view(&row);
                             }
-                            for (kind, text) in &p.messages {
-                                let who = match kind {
-                                    Kind::User => "你",
-                                    Kind::Assistant => "Codex",
-                                    _ => "预览",
-                                };
-                                ui.text(who).type_style(d::CAPTION).text_color(t.accent);
-                                ui.text(text).w_fill().type_style(d::LABEL);
+                            if !opening && crate::click(ui, &row) {
+                                p.selected = i;
+                                pick = Some(thread.handle.clone());
                             }
-                        });
+                        }
                     });
-                } else {
-                    ui.scroll()
-                        .w_fill()
-                        .h(room.min(n as i32 * d::DETAIL_ROW))
-                        .children(|ui| {
-                            ui.column().w_fill().gap(0).children(|ui| {
-                                for (i, r) in rows.iter().enumerate() {
-                                    let active = p.selected == i;
-                                    let (_, row) = ui
-                                        .row()
-                                        .w_fill()
-                                        .h(d::DETAIL_ROW)
-                                        .px(space::MD)
-                                        .items_center()
-                                        .gap(space::SM)
-                                        .rounded(radius::ROW)
-                                        .bg(t.accent.alpha(if active { 0.12 } else { 0. }))
-                                        .hover(|s| s.bg(t.foreground.alpha(0.07)))
-                                        .children_with_response(|ui| {
-                                            crate::agent::mark(ui, &p.provider);
-                                            ui.column().gap(space::XXS).w_fill().children(|ui| {
-                                                ui.text(&r.title)
-                                                    .type_style(d::CONTROL)
-                                                    .font_medium()
-                                                    .truncate()
-                                                    .w_fill();
-                                                let detail = if p.scope == 0
-                                                    && !r.preview.is_empty()
-                                                    && r.preview != r.title
-                                                {
-                                                    r.preview.replace('\n', " ")
-                                                } else {
-                                                    crate::compact_path(&r.cwd)
-                                                };
-                                                ui.text(detail)
-                                                    .type_style(d::CAPTION)
-                                                    .muted()
-                                                    .w_fill()
-                                                    .truncate();
-                                            });
-                                            if r.updated_at > 0 {
-                                                ui.text(crate::sidebar::age(r.updated_at))
-                                                    .type_style(d::CAPTION)
-                                                    .muted();
-                                            }
-                                        });
-                                    if active && (up || down || changed) {
-                                        ui.scroll_into_view(&row);
-                                    }
-                                    if crate::click(ui, &row) {
-                                        pick = Some(r.handle.clone());
-                                    }
-                                }
-                            });
-                        });
-                }
-                ui.row()
-                    .w_fill()
-                    .gap(space::SM)
-                    .items_center()
-                    .children(|ui| {
+                });
+            }
+            ui.row()
+                .w_fill()
+                .gap(space::MD)
+                .items_center()
+                .children(|ui| {
+                    if !loading && !p.error.is_empty() {
+                        if ui
+                            .button(tr!("retry"))
+                            .outline()
+                            .tooltip(&p.error)
+                            .disabled(opening)
+                            .clicked()
+                        {
+                            fetch = Some(p.next.is_some());
+                        }
+                        if n > 0 {
+                            ui.text(tr!("load-history-failed"))
+                                .type_style(d::LABEL)
+                                .text_color(t.danger);
+                        }
+                    } else if loading && n > 0 {
+                        ui.spinner()
+                            .size(d::ICON)
+                            .aria_label(tr!("loading-chat-history"));
+                        ui.text(tr!("loading-chat-history"))
+                            .type_style(d::LABEL)
+                            .muted();
+                    } else if !loading
+                        && p.next.is_some()
+                        && ui
+                            .button(tr!("load-older-chats"))
+                            .icon(I::ChevronDown)
+                            .ghost()
+                            .disabled(opening)
+                            .clicked()
+                    {
+                        fetch = Some(true);
+                    }
+                    ui.spacer();
+                    if n > 0 {
                         ui.text(format!("{} / {n}", p.selected + 1))
                             .type_style(d::CAPTION)
                             .muted();
-                        ui.spacer();
-                        if codex
-                            && ui
-                                .button(if p.preview.is_some() {
-                                    "返回列表"
-                                } else {
-                                    "预览  ⌃T"
-                                })
-                                .ghost()
-                                .clicked()
-                        {
-                            show_preview = true;
-                        }
-                        if ui
-                            .button(if p.opening.is_some() {
-                                "正在打开…"
-                            } else {
-                                "继续对话  ↵"
-                            })
-                            .disabled(p.opening.is_some())
-                            .clicked()
-                            || enter
-                        {
-                            pick = Some(current.handle.clone());
-                        }
-                    });
-                if show_preview {
-                    if p.preview.take().is_none() {
-                        preview = Some(current.handle.clone());
-                        p.preview = preview.clone();
-                        p.messages.clear();
                     }
-                    ui.request_repaint();
-                }
-            } else if p.error.is_empty() && p.ticket.is_none() {
-                let line = if !query.is_empty() {
-                    "没有匹配的历史对话"
-                } else if p.scope == 2 {
-                    "该智能体还没有已保存的对话"
-                } else {
-                    "这个目录没有历史对话，可以切换到「全部目录」"
-                };
-                ui.text(line).type_style(d::LABEL).muted();
-            }
-            if p.ticket.is_some() {
-                ui.text("正在读取历史对话…").type_style(d::LABEL).muted();
-            } else if p.next.is_some()
-                && p.preview.is_none()
-                && ui.button("加载更早的对话").ghost().clicked()
-            {
-                fetch = Some(true);
-            }
+                    if (ui
+                        .button(if opening {
+                            tr!("opening")
+                        } else {
+                            tr!("resume-chat")
+                        })
+                        .disabled(opening || n == 0)
+                        .clicked()
+                        || (enter && n > 0))
+                        && let Some(current) = rows.get(p.selected)
+                    {
+                        pick = Some(current.handle.clone());
+                    }
+                });
         });
         if p.opening.is_some() {
             return false;
         }
         if let Some(handle) = pick {
             if self.pending.contains("") {
-                ui.toast("正在创建对话，请稍后再试");
+                ui.toast(tr!("chat-creation-busy"));
                 return false;
             }
             let op_id = Uuid::new_v4().to_string();
@@ -414,16 +417,37 @@ impl Model {
             if self.submit(cmd) {
                 self.native.opening = Some(op_id);
             } else {
-                self.native.error = self.error.clone();
+                ui.toast(tr!("submit-failed"));
             }
         } else if let Some(more) = fetch {
             self.load_threads(more);
-        } else if let Some(handle) = preview
-            && !self.submit(Command::Preview { handle })
-        {
-            self.native.preview = None;
-            self.native.error = self.error.clone();
         }
         false
     }
+}
+
+#[test]
+fn older_chats_select_the_first_new_match_and_ignore_stale_pages() {
+    use serde_json::json;
+
+    let row = |id: &str, title: &str| {
+        json!({
+            "id": id, "handle": id, "title": title, "cwd": "/project", "updated_at": 1
+        })
+    };
+    let mut picker = Picker {
+        query: "search".into(),
+        ticket: Some("first".into()),
+        ..Default::default()
+    };
+    let first = json!({"items":[row("a","Setup"), row("b","Search")], "cursor":"older"});
+    picker.receive("first".into(), first, None);
+    picker.ticket = Some("more".into());
+    let more = json!({"items":[row("b","Search"), row("c","Tests"), row("d","Search UI")]});
+    picker.receive("stale".into(), more.clone(), None);
+    assert_eq!(picker.next.as_deref(), Some("older"));
+    picker.receive("more".into(), more, None);
+    assert_eq!(picker.rows.len(), 4);
+    assert_eq!(picker.selected, 1);
+    assert!(picker.next.is_none());
 }

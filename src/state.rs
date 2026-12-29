@@ -710,8 +710,27 @@ impl Model {
                         self.native.receive(ticket, v, r.error);
                         continue;
                     }
-                    if let Cmd::Preview { handle } = cmd {
-                        self.native.preview_reply(handle, v, r.error);
+                    if let Cmd::OpenThread { op_id, .. } = cmd {
+                        if self.native.opening.as_ref() == Some(&op_id) {
+                            self.native.opening = None;
+                            if let Ok(info) = serde_json::from_value::<Session>(v) {
+                                let key = info.summary.id.clone();
+                                let resume = info.summary.status == Status::Failed
+                                    && info.capabilities.resume;
+                                self.summary(info.summary);
+                                self.select(key);
+                                if resume {
+                                    self.resume();
+                                }
+                                self.native = Default::default();
+                            } else {
+                                self.toast = Some(
+                                    r.error
+                                        .map(|e| e.message)
+                                        .unwrap_or_else(|| tr!("resume-chat-failed").into()),
+                                );
+                            }
+                        }
                         continue;
                     }
                     if let Cmd::Complete { cwd, source } = cmd {
@@ -834,24 +853,6 @@ impl Model {
                                     self.prefs.remember_permission(&s.cwd, &s.provider, &mode);
                                 }
                                 self.summary(s);
-                            }
-                        }
-                        Cmd::OpenThread { op_id, .. } => {
-                            if self.native.opening.as_ref() == Some(&op_id) {
-                                self.native.opening = None;
-                                if let Ok(info) = serde_json::from_value::<Session>(v) {
-                                    let key = info.summary.id.clone();
-                                    let resume = info.summary.status == Status::Failed
-                                        && info.capabilities.resume;
-                                    self.summary(info.summary);
-                                    self.select(key);
-                                    if resume {
-                                        self.resume();
-                                    }
-                                    self.native = Default::default();
-                                } else {
-                                    self.native.error = self.error.clone();
-                                }
                             }
                         }
                         Cmd::Create { op_id, .. } => {
