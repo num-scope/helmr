@@ -1,4 +1,5 @@
 /** @jsxImportSource preact */
+import { t } from "./demo-locale.js";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   ArrowDown, Check, ChevronDown, ChevronRight, Circle, ClipboardList, Clock3, CodeXml, Copy,
@@ -7,15 +8,15 @@ import {
 
 function CopyText({ text }) {
   const [state, setState] = useState("");
-  return <button class="icon copy" aria-label={state || "复制"} title={state || "复制"} onClick={async () => {
+  return <button class="icon copy" aria-label={state || t.copy} title={state || t.copy} onClick={async () => {
     try {
       await navigator.clipboard.writeText(text);
-      setState("已复制");
+      setState(t.copied);
     } catch {
-      setState("复制失败");
+      setState(t.copyFailed);
     }
     setTimeout(() => setState(""), 1600);
-  }}>{state ? state === "已复制" ? <Check/> : <X/> : <Copy/>}</button>;
+  }}>{state ? state === t.copied ? <Check/> : <X/> : <Copy/>}</button>;
 }
 
 function Inline({ text }) {
@@ -42,8 +43,8 @@ function Code({ label, text }) {
     <div class="code-bar">
       <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <ChevronDown/> : <ChevronRight/>}{label}</button>
       <div class="spacer"/>
-      <button class="icon" aria-label="显示行号" aria-pressed={numbers} onClick={() => setNumbers(!numbers)}><ListOrdered/></button>
-      <button class="icon" aria-label="自动换行" aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText/></button>
+      <button class="icon" aria-label={t.lineNumbers} aria-pressed={numbers} onClick={() => setNumbers(!numbers)}><ListOrdered/></button>
+      <button class="icon" aria-label={t.wrap} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText/></button>
       <CopyText text={text}/>
     </div>
     {open && <pre class={wrap ? "wrap" : ""}>{text.split("\n").map((line, i) => <div>
@@ -65,7 +66,7 @@ function Review({ patch }) {
     {!!added && <span class="added">+{added}</span>}{!!removed && <span class="removed">−{removed}</span>}
   </span>;
   return <div class="review">
-    <div class="code-bar"><FileDiff/><strong>本轮变更 · {files.length} 个文件</strong>
+    <div class="code-bar"><FileDiff/><strong>{t.changes(files.length)}</strong>
       <div class="spacer"/>
       {changes(files.reduce((n, f) => n+f.added, 0), files.reduce((n, f) => n+f.removed, 0))}
       <CopyText text={patch}/>
@@ -88,7 +89,7 @@ function Review({ patch }) {
         })}</pre>
       </Fold>;
     })}
-    {files.length > 3 && <button onClick={() => setAll(!all)}>{all ? "收起" : "展开其余 " + (files.length - 3) + " 个文件"}</button>}
+    {files.length > 3 && <button onClick={() => setAll(!all)}>{all ? t.collapse : t.showMore(files.length - 3)}</button>}
   </div>;
 }
 
@@ -97,27 +98,27 @@ function Steps({ items, running }) {
   const calls = items.filter(i => i.meta?.activity);
   const command = items.find(i => i.meta?.type === "commandExecution" && !i.meta.activity);
   const body = <>
-    <Fold opened title={<><ListChecks/>执行计划 · {plan.meta.plan.filter(p => p.status === "completed").length}/{plan.meta.plan.length}</>}>
+    <Fold opened title={<><ListChecks/>{t.plan} · {plan.meta.plan.filter(p => p.status === "completed").length}/{plan.meta.plan.length}</>}>
       {plan.meta.plan.map(p => <div class="plan">
         {p.status === "completed" ? <Check/> : p.status === "inProgress" ? <ChevronRight/> : <Circle/>}{p.step}
       </div>)}
     </Fold>
-    <Fold opened title={<><TextQuote/>{running ? "正在思考" : "思考摘要"}</>}>
+    <Fold opened title={<><TextQuote/>{running ? t.thinking : t.thought}</>}>
       <div class="thought"><Inline text={items.find(i => i.kind === "progress").text}/></div>
     </Fold>
-    <Fold title={<><FileSearch/>查看文件与搜索 · {calls.length} 项</>}>
+    <Fold title={<><FileSearch/>{t.explored(calls.length)}</>}>
       {calls.map(i => <Code label={i.meta.title} text={i.text}/>)}
     </Fold>
     {items.filter(i => i.kind === "diff" && !i.meta.aggregate).map(i => <Fold title={<><FileDiff/>{i.meta.title}</>}>
       <Code label="diff" text={i.text}/>
     </Fold>)}
     <Fold opened={running} title={<><Terminal/>{command.meta.title}</>}>
-      <Code label="命令" text={command.text}/>
-      <Code label="输出" text={items.find(i => i.kind === "tool_result").text}/>
+      <Code label={t.command} text={command.text}/>
+      <Code label={t.output} text={items.find(i => i.kind === "tool_result").text}/>
     </Fold>
   </>;
-  return <Fold opened={running} className="steps" title={running ? <><Loader class="running"/>正在处理 · 6 个步骤</>
-    : <><Clock3/>{plan.elapsed ? "已用时 1 分 22 秒 · 7 个步骤" : "执行记录"}</>}>{body}</Fold>;
+  return <Fold opened={running} className="steps" title={running ? <><Loader class="running"/>{t.inProgress}</>
+    : <><Clock3/>{plan.elapsed ? t.elapsed : t.activity}</>}>{body}</Fold>;
 }
 
 // The flowchart in the search replay example.
@@ -132,12 +133,12 @@ function Report({ text }) {
     )}</tbody></table>
     <div class={"diagram code-block" + (zoom ? " zoom" : "")}>
       <div class="code-bar">mermaid<div class="spacer"/>
-        <button aria-label={zoom ? "缩小图表" : "放大图表"} onClick={() => setZoom(!zoom)}>{zoom ? <X/> : <Maximize2/>}</button>
-        <button onClick={() => setRaw(!raw)}><CodeXml/>{raw ? "预览" : "源码"}</button>
+        <button aria-label={zoom ? t.zoomOut : t.zoomIn} onClick={() => setZoom(!zoom)}>{zoom ? <X/> : <Maximize2/>}</button>
+        <button onClick={() => setRaw(!raw)}><CodeXml/>{raw ? t.preview : t.source}</button>
         <CopyText text={source.slice(11,-4)}/>
       </div>
       {raw ? <pre>{source.slice(11,-4)}</pre> :
-        <svg class="flow" viewBox="0 0 640 178" role="img" aria-label="搜索流程图">
+        <svg class="flow" viewBox="0 0 640 178" role="img" aria-label={t.flow}>
           <defs><marker id="head" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" stroke="none" fill="#ccc"/></marker></defs>
           <g marker-end="url(#head)"><path d="M128 89H170"/><path d="M272 89L340 39"/><path d="M272 89L340 139"/><path d="M474 139H514"/></g>
           <g fill="#36384b" stroke="#bab1ff">
@@ -146,9 +147,9 @@ function Report({ text }) {
             <rect x="514" y="113" width="115" height="52" rx="3"/>
           </g>
           <g text-anchor="middle" fill="currentColor" stroke="none" font-size="14">
-            <text x="70" y="94">输入变化</text><text x="221" y="94">为空？</text>
-            <text x="299" y="53">是</text><text x="299" y="132">否</text>
-            <text x="407" y="44">清空结果</text><text x="407" y="144">等待 240 ms</text><text x="572" y="144">执行搜索</text>
+            <text x="70" y="94">{t.inputChanged}</text><text x="221" y="94">{t.empty}</text>
+            <text x="299" y="53">{t.yes}</text><text x="299" y="132">{t.no}</text>
+            <text x="407" y="44">{t.clear}</text><text x="407" y="144">{t.delay}</text><text x="572" y="144">{t.runSearch}</text>
           </g>
         </svg>}
     </div>
@@ -158,13 +159,13 @@ function Report({ text }) {
 function Question({ question, finish }) {
   const [answer, set] = useState("");
   return <div class="question">
-    <div class="code-bar"><ClipboardList/>等待你的回答<div class="spacer"/><button onClick={() => finish()}>停止任务</button></div>
+    <div class="code-bar"><ClipboardList/>{t.answerPrompt}<div class="spacer"/><button onClick={() => finish()}>{t.stopTask}</button></div>
     <strong>{question.question}</strong>
     {question.options.map(o => <label>
       <input type="radio" name="decision" checked={answer === o.label} onChange={() => set(o.label)}/>{o.label}
     </label>)}
-    <input type="text" aria-label="自定义回答" value={answer} onInput={e => set(e.currentTarget.value)} placeholder="输入其他回答"/>
-    <button class="primary-action" disabled={!answer.trim()} onClick={() => finish(answer.trim())}>提交回答</button>
+    <input type="text" aria-label={t.customAnswer} value={answer} onInput={e => set(e.currentTarget.value)} placeholder={t.answerPlaceholder}/>
+    <button class="primary-action" disabled={!answer.trim()} onClick={() => finish(answer.trim())}>{t.submit}</button>
   </div>;
 }
 
@@ -183,7 +184,8 @@ function Turn({ turn, running }) {
     </div>}
     {sample?.key === "review" && <Review patch={items.at(-1).text}/>}
     {answer && <div class="answered"><Check/>{answer}</div>}
-    {stopped && <div class="stopped">已停止</div>}
+    {turn.guidance?.map(text => <><div class="bubble">{text}</div><CopyText text={text}/></>)}
+    {stopped && <div class="stopped">{t.stopped}</div>}
   </article>;
 }
 
@@ -193,7 +195,7 @@ export function Conversation({ chat, finish }) {
   const [current, setCurrent] = useState(turns.length - 1);
   const [latest, setLatest] = useState(true);
   const end = () => { scroll.current.scrollTop = scroll.current.scrollHeight; };
-  useLayoutEffect(end, [turns.length, status]);
+  useLayoutEffect(end, [turns.length, turns.at(-1)?.guidance?.length, status]);
   function track() {
     const el = scroll.current;
     const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
@@ -206,8 +208,8 @@ export function Conversation({ chat, finish }) {
       <div class="messages" ref={scroll} onScroll={track}>
         {turns.map((turn, i) => <Turn key={i} turn={turn} running={status === "working" && i === turns.length - 1}/>)}
       </div>
-      {turns.length > 1 && <div class="rail" aria-label="对话时间线">
-        {turns.map((turn, i) => <button aria-current={i === current} aria-label={"跳转到 " + turn.text}
+      {turns.length > 1 && <div class="rail" aria-label={t.timeline}>
+        {turns.map((turn, i) => <button aria-current={i === current} aria-label={t.jump(turn.text)}
           onClick={() => {
             const el = scroll.current;
             el.scrollTop = el.children[i].offsetTop - 16;
@@ -215,7 +217,7 @@ export function Conversation({ chat, finish }) {
           <i/><span>{turn.text}{turn.reply && <small>{turn.reply.split("\n")[0]}</small>}</span>
         </button>)}
       </div>}
-      {!latest && <button class="latest icon" aria-label="回到最新消息" onClick={end}><ArrowDown/></button>}
+      {!latest && <button class="latest icon" aria-label={t.latest} onClick={end}><ArrowDown/></button>}
     </div>
     {status === "blocked" && <Question question={turns.at(-1).sample.items.at(-1).meta.questions[0]} finish={finish}/>}
   </>;

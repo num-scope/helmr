@@ -89,6 +89,18 @@ nav a {
 nav a:hover { background: rgb(255 255 255 / 7%); color: white; }
 nav svg { width: 14px; height: 14px; }
 .menu { display: none; }
+.language {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #d0d2df;
+  font-size: 14px;
+  white-space: nowrap;
+  padding: 9px 4px;
+}
+.language svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.language:hover { color: white; }
+:lang(en) .intro p { max-width: 660px; }
 
 .actions {
   display: flex;
@@ -404,12 +416,21 @@ dialog button {
   .sky { height: 760px; }
 }
 
+@media (min-width: 721px) and (max-width: 910px) {
+  .site-header { gap: 8px; }
+  .site-header nav a { padding-inline: 7px; font-size: 13px; }
+  .site-header .button { padding-inline: 12px; }
+}
 @media (max-width: 720px) {
   :root { --container: calc(100% - 40px); scroll-padding-top: 84px; }
   .site-header, footer { width: calc(100% - 24px); }
   .site-header { top: 12px; height: 54px; padding: 0 10px 0 15px; gap: 6px; }
   .brand { font-size: 18px; gap: 8px; }
   .brand img { width: 23px; height: 23px; }
+  .language { font-size: 13px; }
+  .site-header .button { padding-inline: 12px; white-space: nowrap; }
+  html:lang(en) h1 { font-size: clamp(26px, 8.4vw, 46px); }
+  html:lang(en) .intro p span { display: inline; }
   .menu:not([hidden]) { display: grid; place-items: center; width: 36px; height: 36px; font-size: 18px; }
   #nav {
     display: none;
@@ -464,6 +485,9 @@ dialog button {
 }
 
 @media (max-width: 370px) {
+  .site-header { padding-inline: 10px 6px; gap: 4px; }
+  .site-header .button { padding-inline: 9px; font-size: 13px; }
+  .language svg { display: none; }
   .intro p { font-size: 15px; }
   .actions .button { padding-inline: 12px; font-size: 13px; }
   .states { gap: 15px; }
