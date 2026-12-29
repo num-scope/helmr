@@ -8,7 +8,7 @@ icon: Terminal
 
 所有命令都从 `helmr` 开始。在桌面安装包中，直接运行 `helmr` 会打开应用。只安装了 Core 时，直接运行会显示帮助。使用 `helmr --help` 查看命令，使用 `helmr daemon --help` 查看本机后台操作。
 
-安装包不会自动修改 `PATH`。按下面一种方式把程序所在目录加入当前终端的 `PATH`。请保留同目录下的配套程序。若要长期使用，请将该目录加入用户的 `PATH`。
+安装包不会自动修改 `PATH`。macOS 用户可直接从 Helmr 菜单安装命令。其他平台可以按下面的说明配置 `PATH`，请保留同目录下的配套程序。
 
 ### Windows
 
@@ -35,7 +35,11 @@ export PATH="$dir/squashfs-root/usr/bin:$PATH"
 
 ### macOS
 
-如果你把 Helmr 装在「应用程序」目录，请在终端设置下面的路径。应用放在其他位置时，替换成实际的 `Helmr.app` 路径。
+将 Helmr 放到「应用程序」目录并打开，在屏幕顶部选择「Helmr → 安装 helmr 命令…」，确认安装位置。打开新的终端窗口，运行 `helmr --version` 验证。
+
+如果应用的 `PATH` 已包含 `~/.local/bin`，Helmr 会优先在这里创建符号链接。否则使用 `/usr/local/bin`，macOS 可能要求管理员授权。安装不会覆盖已有的同名文件。链接指向应用内的命令行工具，原位更新应用后仍可使用。
+
+如果只想在当前终端使用，也可以直接设置路径。应用放在其他位置时，替换成实际的 `Helmr.app` 路径。
 
 ```sh
 export PATH="/Applications/Helmr.app/Contents/MacOS:$PATH"

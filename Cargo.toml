@@ -45,6 +45,7 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "block2", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep",
+    "NSApplication", "NSMenu", "NSMenuItem", "NSAlert", "NSButton", "NSControl", "NSResponder", "NSView",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSObject", "NSString"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = [

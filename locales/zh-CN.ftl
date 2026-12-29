@@ -617,6 +617,15 @@ search-empty = 没有匹配项，试试空间名、项目名或操作名称
 select-open-esc-close = ↑ ↓ 选择     ↵ 打开     Esc 关闭
 
 ## Settings
+install-cli-menu = 安装 helmr 命令…
+install-cli-title = 安装 helmr 命令？
+install-cli-detail = 将在 { $path } 创建指向当前应用内命令行工具的符号链接。安装到系统目录时，macOS 可能会要求管理员授权。
+install-cli-confirm = 安装
+install-cli-ready = helmr 命令已安装
+install-cli-success = 已在 { $path } 创建链接。请打开新的终端窗口，运行 helmr --version 验证安装。
+install-cli-failed = 无法安装 helmr 命令
+install-cli-conflict = { $path } 已存在，未覆盖。请确认该路径下的文件或链接后重试。
+install-cli-missing = 未找到可执行的 helmr 命令。请从完整的 Helmr.app 中安装。
 general = 通用
 appearance = 外观
 shortcuts = 快捷键

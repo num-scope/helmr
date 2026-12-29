@@ -6,6 +6,8 @@ mod actions;
 mod agent;
 mod bot;
 mod chat;
+#[cfg(target_os = "macos")]
+mod cli_menu;
 #[cfg(not(all(test, feature = "scenes")))]
 use helmr_client as client;
 #[cfg(all(test, feature = "scenes"))]
@@ -100,6 +102,8 @@ fn main() -> Result<(), cpui::Error> {
 
 #[derive(Default)]
 struct Desktop {
+    #[cfg(target_os = "macos")]
+    cli_menu: cli_menu::Menu,
     initial: Option<Prefs>,
     inactive: std::collections::HashMap<String, Model>,
     model: Option<Model>,
@@ -316,6 +320,8 @@ impl App for Desktop {
             self.model = Some(connect(ui, prefs));
         }
         let m = self.model.as_mut().unwrap();
+        #[cfg(target_os = "macos")]
+        self.cli_menu.sync(m.prefs.settings.language);
         m.poll();
         self.settings.updates.tick(ui, &m.prefs.settings.proxy);
         if ui.window() == settings::window() {

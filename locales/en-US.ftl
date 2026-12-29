@@ -665,6 +665,15 @@ search-empty = No matches. Try a space, project or action name.
 select-open-esc-close = ↑ ↓ Select     ↵ Open     Esc Close
 
 ## Settings
+install-cli-menu = Install helmr Command…
+install-cli-title = Install the helmr command?
+install-cli-detail = Create a symbolic link at { $path } to the command-line tool in this app. macOS may ask for administrator approval for a system-wide installation.
+install-cli-confirm = Install
+install-cli-ready = The helmr command is installed
+install-cli-success = The link is available at { $path }. Open a new terminal window and run helmr --version to verify the installation.
+install-cli-failed = Could not install the helmr command
+install-cli-conflict = { $path } already exists and was left unchanged. Check the file or link before trying again.
+install-cli-missing = The helmr executable could not be found. Install the command from a complete Helmr.app bundle.
 general = General
 appearance = Appearance
 shortcuts = Shortcuts
