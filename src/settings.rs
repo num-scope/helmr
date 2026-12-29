@@ -1,6 +1,7 @@
 use crate::design::{self as d, Typography, radius, space};
 use crate::{I, Model, icon, sidebar::Navigation};
 use cpui::{Appearance, Color, Key, KeyCode, Options, Place, Shortcut, Theme, Ui, Window};
+pub(crate) mod agents;
 
 #[derive(Default, PartialEq, Eq, Hash, Clone, Copy)]
 enum Section {
@@ -10,17 +11,19 @@ enum Section {
     Keys,
     Alerts,
     Updates,
+    Agents,
     Machines,
     Bots,
 }
 
 impl Section {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::General,
         Self::Appearance,
         Self::Keys,
         Self::Alerts,
         Self::Updates,
+        Self::Agents,
         Self::Bots,
         Self::Machines,
     ];
@@ -32,6 +35,7 @@ impl Section {
             Self::Keys => tr!("shortcuts"),
             Self::Alerts => tr!("notifications"),
             Self::Updates => tr!("updates"),
+            Self::Agents => tr!("agent-settings"),
             Self::Machines => tr!("hosts"),
             Self::Bots => crate::workspace::View::Bots.name(),
         }
@@ -58,6 +62,7 @@ impl Section {
                 tr!("notifications-search-terms")
             }
             Self::Machines => tr!("hosts-search-terms"),
+            Self::Agents => tr!("agent-search-terms"),
             Self::Bots => tr!("bots-search-terms"),
         };
         terms.contains(query)
@@ -70,6 +75,7 @@ pub fn window() -> Window {
 
 #[derive(Default)]
 pub struct Panel {
+    agent_host: Option<String>,
     pub(crate) updates: crate::updates::Updates,
     section: Section,
     query: String,
@@ -170,6 +176,7 @@ impl Panel {
         self.conflict.clear();
         self.query.clear();
         self.dismiss = false;
+        self.agent_host = None;
         let options = Options::new(tr!("settings"))
             .size(858, 580)
             .min_size(680, 448)
@@ -318,7 +325,7 @@ impl Panel {
                             .gap(space::XXS)
                             .children(|ui| {
                                 for section in results {
-                                    if query.is_empty() && section == Section::Bots {
+                                    if query.is_empty() && section == Section::Agents {
                                         ui.row()
                                             .py(space::SM)
                                             .w_fill()
@@ -330,6 +337,7 @@ impl Panel {
                                         Section::Keys => I::Keyboard,
                                         Section::Alerts => I::Bell,
                                         Section::Updates => I::Refresh,
+                                        Section::Agents => I::Cpu,
                                         Section::Bots => I::MessageSquare,
                                         Section::Machines => I::Server,
                                     };
@@ -399,6 +407,9 @@ impl Panel {
                 self.recording = None;
                 self.conflict.clear();
             }
+            if self.section != Section::Agents {
+                self.agent_host = None;
+            }
             ui.key(self.section, |ui| {
                 ui.scroll().fill().children(|ui| {
                     ui.column()
@@ -410,7 +421,7 @@ impl Panel {
                         .children(|ui| {
                             let title = match self.section {
                                 Section::General => Some(tr!("interface-language")),
-                                Section::Keys | Section::Machines => None,
+                                Section::Keys | Section::Machines | Section::Agents => None,
                                 Section::Appearance => Some(tr!("theme-and-colors")),
                                 Section::Alerts => Some(tr!("system-notifications")),
                                 Section::Updates => Some(tr!("update-mode")),
@@ -438,6 +449,13 @@ impl Panel {
                                 Section::Keys => self.shortcuts(ui, m),
                                 Section::Alerts => alerts(ui, m, notifications),
                                 Section::Machines => nav.machines.manage(ui, m, peers),
+                                Section::Agents => {
+                                    let entering = self.agent_host.as_ref() != Some(&m.prefs.host);
+                                    if entering {
+                                        self.agent_host = Some(m.prefs.host.clone());
+                                    }
+                                    agents::show(ui, m, entering);
+                                }
                                 Section::Bots => self.bots(ui, m, nav),
                             }
                         });

@@ -19,8 +19,12 @@ pub struct Panel {
     removing: String,
 }
 
-fn name(host: &str) -> &str {
-    if host.is_empty() { "此电脑" } else { host }
+pub(crate) fn name(host: &str) -> &str {
+    if host.is_empty() {
+        tr!("this-computer")
+    } else {
+        host
+    }
 }
 
 fn glyph(host: &str) -> I {
@@ -42,7 +46,7 @@ fn overlay_icon(ui: &mut Ui, icon: I, size: i32, color: cpui::Color) {
     });
 }
 
-fn hosts(m: &Model) -> impl Iterator<Item = &str> {
+pub(crate) fn hosts(m: &Model) -> impl Iterator<Item = &str> {
     std::iter::once("").chain(m.prefs.settings.hosts.iter().map(String::as_str))
 }
 

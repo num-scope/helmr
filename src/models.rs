@@ -44,7 +44,8 @@ impl Model {
 
     pub fn first_model(&self) -> Option<Preset> {
         for agent in &self.providers {
-            if !self.capabilities.get(agent).is_some_and(|c| c.model_pick)
+            if self.prefs.hidden_agents.contains(agent)
+                || !self.capabilities.get(agent).is_some_and(|c| c.model_pick)
                 || !self.catalogs.contains_key(agent)
             {
                 continue;
@@ -85,7 +86,7 @@ impl Model {
                 cwd.into(),
                 Catalog {
                     loading: sent,
-                    error: (!sent).then(|| "无法读取智能体配置".into()),
+                    error: (!sent).then(|| tr!("agent-config-unreadable").into()),
                     ..Default::default()
                 },
             );
@@ -95,17 +96,17 @@ impl Model {
     pub fn draft_model(&self, choice: &Preset) -> Result<Option<&ModelOption>, &'static str> {
         if !choice.id.is_empty() {
             if !self.bots_enabled {
-                return Err("此主机已停用机器人");
+                return Err(tr!("host-bots-disabled"));
             }
             if !choice.folder.is_empty() && choice.folder != self.prefs.folder {
-                return Err("工作目录已更改，请重新选择机器人");
+                return Err(tr!("bot-folder-changed"));
             }
             let current = self.bots.iter().find(|b| b.id == choice.id);
             if choice.paused || current.is_some_and(|b| b.paused) {
-                return Err("机器人已暂停");
+                return Err(tr!("bot-paused"));
             }
             if current.is_none_or(|b| b.revision != choice.revision) {
-                return Err("机器人已更改或删除，请重新选择");
+                return Err(tr!("bot-reselect"));
             }
         }
         if !self
@@ -116,16 +117,16 @@ impl Model {
             return Ok(None);
         }
         if !self.catalogs.contains_key(&choice.provider) {
-            return Err("此主机暂不支持读取智能体配置");
+            return Err(tr!("agent-config-unsupported"));
         }
         let Some(catalog) = self
             .catalog(&choice.provider, &self.prefs.folder)
             .filter(|c| !c.loading)
         else {
-            return Err("正在读取智能体配置");
+            return Err(tr!("agent-config-loading"));
         };
         if catalog.error.is_some() {
-            return Err("请检查智能体的模型配置");
+            return Err(tr!("check-agent-config"));
         }
         catalog
             .models
@@ -133,9 +134,9 @@ impl Model {
             .find(|model| matches_choice(choice, model))
             .map(Some)
             .ok_or(if !choice.id.is_empty() {
-                "请在机器人中重新选择模型"
+                tr!("bot-reselect-model")
             } else {
-                "请选择当前配置中的模型"
+                tr!("reselect-model")
             })
     }
 }
@@ -197,14 +198,14 @@ pub fn list(
     search: Option<&str>,
 ) -> bool {
     let Some(catalog) = catalog else {
-        ui.text("此主机暂不支持读取智能体配置")
+        ui.text(tr!("agent-config-unsupported"))
             .type_style(d::LABEL)
             .w_fill()
             .muted();
         return false;
     };
     if catalog.loading {
-        ui.spinner().aria_label("正在读取智能体配置");
+        ui.spinner().aria_label(tr!("agent-config-loading"));
         return false;
     }
     if let Some(message) = &catalog.error {
@@ -272,7 +273,9 @@ pub fn list(
         }
     }
     if !any {
-        ui.text("没有匹配的模型").type_style(d::LABEL).muted();
+        ui.text(tr!("no-matching-models"))
+            .type_style(d::LABEL)
+            .muted();
     }
     picked
 }

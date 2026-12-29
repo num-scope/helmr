@@ -20,6 +20,9 @@ pub struct Prefs {
     pub host: String,
     pub workspace: crate::workspace::Workspace,
     pub settings: crate::workspace::Settings,
+    // Each host has its own desktop file. Shared appearance and shortcuts live in Settings.
+    #[serde(skip_serializing_if = "HashSet::is_empty")]
+    pub hidden_agents: HashSet<String>,
     pub dark: Option<bool>,
     pub collapsed: bool,
     pub folder: String,
@@ -143,6 +146,7 @@ pub struct Model {
     pub catalogs: HashMap<String, HashMap<String, crate::models::Catalog>>,
     pub completions: crate::chat::completion::Cache,
     pub providers: Vec<String>,
+    pub agents: crate::settings::agents::Detection,
     pub drafts: HashMap<String, String>,
     pub skill_aliases: HashMap<String, crate::chat::completion::SkillAliases>,
     pub files: HashMap<String, Vec<String>>,
@@ -188,6 +192,7 @@ impl Model {
             catalogs: HashMap::new(),
             completions: Default::default(),
             providers: Vec::new(),
+            agents: Default::default(),
             drafts: HashMap::new(),
             skill_aliases: HashMap::new(),
             files: HashMap::new(),
@@ -562,6 +567,7 @@ impl Model {
                     self.error.clear();
                 }
                 Update::Connected => {
+                    self.agents = Default::default();
                     self.install_request = None;
                     self.installing = false;
                     self.online = true;
@@ -587,6 +593,7 @@ impl Model {
                     }
                 }
                 Update::Offline(message) => {
+                    self.agents = Default::default();
                     self.install_request = None;
                     self.installing = false;
                     self.online = false;
@@ -615,6 +622,10 @@ impl Model {
                         continue;
                     }
                     let v = r.result.unwrap_or_default();
+                    if matches!(cmd, Cmd::InspectProviders {} | Cmd::SetProviderPath { .. }) {
+                        self.agent_reply(cmd, v, r.error);
+                        continue;
+                    }
                     if let Cmd::Threads { ticket, .. } = cmd {
                         self.native.receive(ticket, v, r.error);
                         continue;
@@ -677,6 +688,7 @@ impl Model {
                     }
                     match cmd {
                         Cmd::Providers {} => {
+                            self.agents.supported = Some(v["provider_settings"] == true);
                             self.completions.enabled = v["completions"] == true;
                             self.completions.codex_commands = v["codex_commands"] == true;
                             self.completions.native_history = v["native_history"] == true;

@@ -22,8 +22,12 @@ struct ModelScope<'a> {
 }
 
 impl ModelScope<'_> {
-    fn includes(&self, agent: &str) -> bool {
-        self.fresh || agent == self.provider
+    fn includes(&self, m: &Model, agent: &str) -> bool {
+        if self.fresh {
+            !m.prefs.hidden_agents.contains(agent)
+        } else {
+            agent == self.provider
+        }
     }
 }
 
@@ -49,32 +53,48 @@ fn logo(model: &str, dark: bool) -> cpui::IconSource {
     agent::icon(family, dark)
 }
 
-fn label(value: &str) -> &str {
+const EFFORT: &str = "Reasoning effort";
+
+// Effort names stay in English across locales. The agent receives the original ID.
+fn effort_label(value: &str) -> &str {
     match value {
-        "none" | "off" => "关闭",
-        "minimal" => "极低",
-        "low" => "低",
-        "medium" => "中",
-        "high" => "高",
-        "xhigh" => "超高",
-        "max" => "最高",
-        "ultra" => "极致",
+        "none" => "None",
+        "off" => "Off",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra High",
+        "max" => "Max",
+        "ultra" => "Ultra",
         "persistent" => "Persistent",
-        "fast" => "快速",
-        "standard" => "标准",
-        "native" | "pi-native" => "跟随配置",
-        "read-only" => "监督",
-        "workspace-write" => "自动接受修改",
-        "auto-review" => "自动",
-        "danger-full-access" => "完全访问",
-        "on-request" => "按需审批",
-        "always-approve" => "始终批准",
-        "auto" => "自动审批",
         _ => value,
     }
 }
 
-fn picker(ui: &mut Ui, title: &str, values: &[String], current: Option<&str>) -> Option<String> {
+fn label(value: &str) -> &str {
+    match value {
+        "fast" => tr!("fast"),
+        "standard" => tr!("standard"),
+        "native" | "pi-native" => tr!("use-configuration"),
+        "read-only" => tr!("supervised"),
+        "workspace-write" => tr!("accept-edits"),
+        "auto-review" => tr!("auto"),
+        "danger-full-access" => tr!("full-access"),
+        "on-request" => tr!("on-request"),
+        "always-approve" => tr!("always-approve"),
+        "auto" => tr!("auto-approve"),
+        _ => value,
+    }
+}
+
+fn picker(
+    ui: &mut Ui,
+    title: &str,
+    values: &[String],
+    current: Option<&str>,
+    display: fn(&str) -> &str,
+) -> Option<String> {
     let mut answer = None;
     if !values.is_empty() {
         ui.column().w_fill().gap(space::XXS).children(|ui| {
@@ -83,7 +103,7 @@ fn picker(ui: &mut Ui, title: &str, values: &[String], current: Option<&str>) ->
             });
             for value in values {
                 if ui
-                    .menu_item(label(value))
+                    .menu_item(display(value))
                     .checked(Some(value.as_str()) == current)
                     .clicked()
                 {
@@ -98,29 +118,20 @@ fn picker(ui: &mut Ui, title: &str, values: &[String], current: Option<&str>) ->
 fn permission_info<'a>(provider: &str, mode: &'a str) -> (I, &'a str, &'static str) {
     let (icon, description) = match mode {
         "read-only" if provider == "pi" => {
-            return (I::Eye, "只读", "仅启用 read、grep、find、ls 工具");
+            return (I::Eye, tr!("read-only"), tr!("pi-read-only-hint"));
         }
-        "on-request" if provider == "pi" => (
-            I::UserCheck,
-            "读取和搜索无需审批，修改文件或执行命令前询问你",
-        ),
-        "danger-full-access" if provider == "pi" => (
-            I::Unlock,
-            "允许 Pi 使用内置工具修改文件和执行命令，无需审批",
-        ),
-        "pi-native" => (
-            I::Shield,
-            "由 Pi 选择工具、扩展和 MCP，恢复对话时可能沿用历史工具",
-        ),
-        "read-only" => (I::Eye, "默认只读，写入时需你批准"),
-        "workspace-write" => (I::Edit, "可修改工作区，额外权限由你审批"),
-        "auto-review" => (I::ShieldCheck, "可修改工作区，由 Codex 审核额外权限"),
-        "danger-full-access" => (I::Unlock, "文件和网络访问不受限，命令免审批"),
-        "on-request" => (I::UserCheck, "工具请求权限时，由你确认"),
-        "auto" => (I::ShieldCheck, "由 Grok 评估风险，必要时询问你"),
-        "always-approve" => (I::Infinity, "批准所有工具调用，不再询问"),
-        "native" => (I::Shield, "沿用智能体配置，可能包含完全访问"),
-        _ => (I::Shield, "使用执行主机上的智能体权限配置"),
+        "on-request" if provider == "pi" => (I::UserCheck, tr!("pi-on-request-hint")),
+        "danger-full-access" if provider == "pi" => (I::Unlock, tr!("pi-full-access-hint")),
+        "pi-native" => (I::Shield, tr!("pi-native-hint")),
+        "read-only" => (I::Eye, tr!("supervised-hint")),
+        "workspace-write" => (I::Edit, tr!("accept-edits-hint")),
+        "auto-review" => (I::ShieldCheck, tr!("auto-review-hint")),
+        "danger-full-access" => (I::Unlock, tr!("full-access-hint")),
+        "on-request" => (I::UserCheck, tr!("on-request-hint")),
+        "auto" => (I::ShieldCheck, tr!("grok-auto-hint")),
+        "always-approve" => (I::Infinity, tr!("always-approve-hint")),
+        "native" => (I::Shield, tr!("use-configuration-hint")),
+        _ => (I::Shield, tr!("host-permissions-hint")),
     };
     (icon, label(mode), description)
 }
@@ -163,8 +174,8 @@ impl Controls {
     ) {
         if m.can_attach()
             && !m.pending.contains(&m.prefs.selected)
-            && d::composer_button(ui, "添加附件", I::Paperclip, |btn| {
-                btn.icon_only().tooltip("添加附件").response()
+            && d::composer_button(ui, tr!("attach-files"), I::Paperclip, |btn| {
+                btn.icon_only().tooltip(tr!("attach-files")).response()
             })
             .clicked()
         {
@@ -204,9 +215,9 @@ impl Controls {
             .map(|o| o.name.as_str())
             .or(fallback)
             .unwrap_or(if provider == "fake" {
-                "模拟模型"
+                tr!("mock-model")
             } else {
-                "选择模型"
+                tr!("choose-model")
             });
         let source = session.and_then(|s| s.model_source.clone());
         let dark = ui.theme().is_dark();
@@ -230,7 +241,7 @@ impl Controls {
         };
         let mark = logo(current.as_ref().map_or(name, |o| &o.id), dark);
         let trigger = d::composer_button(ui, short, mark, |btn| {
-            btn.aria_label(format!("选择模型，当前为 {name}"))
+            btn.aria_label(tr!("current-model", name = name))
                 .disabled(!can_change || bound)
                 .response()
         });
@@ -271,7 +282,7 @@ impl Controls {
                                     .text_input(&mut self.search)
                                     .icon(I::Search)
                                     .clearable()
-                                    .placeholder("搜索智能体或模型")
+                                    .placeholder(tr!("search-agents-or-models"))
                                     .w_fill()
                                     .response();
                                 if trigger.clicked() {
@@ -281,12 +292,12 @@ impl Controls {
                                 if fresh
                                     && m.bots_enabled
                                     && m.prefs.settings.show_bots
-                                    && icon(ui, I::Layers, "机器人")
+                                    && icon(ui, I::Layers, tr!("bots"))
                                 {
                                     open_bot = true;
                                     ui.close_popover();
                                 }
-                                if icon(ui, I::Refresh, "重新读取模型") {
+                                if icon(ui, I::Refresh, tr!("reload-models")) {
                                     m.submit(helmr_protocol::Command::Providers {});
                                     for agent in m.providers.clone() {
                                         if fresh || agent == provider {
@@ -345,7 +356,7 @@ impl Controls {
                 let (icon, title, _) = permission_info(&provider, mode);
                 d::composer_button(ui, title, icon, |btn| {
                     btn.disabled(true)
-                        .tooltip("模型不可用，请重新选择模型")
+                        .tooltip(tr!("model-unavailable"))
                         .response()
                 });
             }
@@ -362,18 +373,25 @@ impl Controls {
                 .service_tier
                 .as_deref()
                 .or(controls.default_service_tier.as_deref());
-            let mut speed = label(effort.or(tier).unwrap_or("思考强度")).to_string();
+            let short = effort
+                .map(effort_label)
+                .or_else(|| tier.map(label))
+                .unwrap_or(EFFORT);
+            let mut speed = short.to_owned();
             if effort.is_some() && tier == Some("fast") {
-                speed.push_str(" · 快速");
+                speed.push_str(tr!("fast-suffix"));
             }
-            let text = if w < 460. {
-                label(effort.or(tier).unwrap_or("思考强度"))
-            } else {
-                &speed
-            };
+            let text = if w < 460. { short } else { &speed };
             let trigger = d::composer_button(ui, text, I::Zap, |btn| {
-                let btn = btn.aria_label("思考强度与服务等级").disabled(!can_change);
-                if compact || (effort == Some("persistent") && w < 460.) {
+                let title = if controls.effort_levels.is_empty() {
+                    tr!("service-tier")
+                } else if controls.service_tiers.is_empty() {
+                    EFFORT
+                } else {
+                    tr!("effort-and-tier")
+                };
+                let btn = btn.aria_label(title).disabled(!can_change);
+                if compact || (matches!(effort, Some("persistent" | "xhigh")) && w < 460.) {
                     btn.icon_only().tooltip(&speed)
                 } else {
                     btn
@@ -384,7 +402,7 @@ impl Controls {
             let long_label = controls
                 .effort_levels
                 .iter()
-                .any(|level| level == "persistent");
+                .any(|level| matches!(level.as_str(), "persistent" | "xhigh"));
             let selected = ui
                 .popover(&trigger)
                 .side(cpui::Side::Top)
@@ -408,10 +426,7 @@ impl Controls {
                         let mut e = None;
                         if levels.len() as f32 * row_height + d::SMALL_CONTROL as f32 > height {
                             ui.row().px(space::SM).children(|ui| {
-                                ui.text("思考强度")
-                                    .type_style(d::CAPTION)
-                                    .font_medium()
-                                    .muted();
+                                ui.text(EFFORT).type_style(d::CAPTION).font_medium().muted();
                             });
                             let columns = if levels.len() > 6 && !long_label {
                                 3
@@ -422,7 +437,8 @@ impl Controls {
                                 for row in levels.chunks(columns) {
                                     ui.row().w_fill().gap(space::XS).children(|ui| {
                                         for value in row {
-                                            let btn = ui.button(label(value)).w_fill().small();
+                                            let btn =
+                                                ui.button(effort_label(value)).w_fill().small();
                                             let btn = if Some(value.as_str()) == effort {
                                                 btn.icon(I::Check).outline()
                                             } else {
@@ -439,12 +455,12 @@ impl Controls {
                                 }
                             });
                         } else {
-                            e = picker(ui, "思考强度", levels, effort);
+                            e = picker(ui, EFFORT, levels, effort, effort_label);
                         }
                         if !levels.is_empty() && !tiers.is_empty() {
                             ui.separator();
                         }
-                        let t = picker(ui, "服务等级", tiers, tier);
+                        let t = picker(ui, tr!("service-tier"), tiers, tier, label);
                         if e.is_some() || t.is_some() {
                             ui.close_popover();
                         }
@@ -510,12 +526,12 @@ impl Controls {
             let locked = !fresh && !caps.permission_change && provider == "grok";
             let enabled = can_change && !locked;
             let tip = if locked {
-                "更新执行主机后台后可在当前对话修改权限"
+                tr!("permissions-need-core")
             } else {
                 description
             };
             let trigger = d::composer_button(ui, title, icon, |btn| {
-                let btn = btn.aria_label("权限控制").disabled(!enabled);
+                let btn = btn.aria_label(tr!("permissions")).disabled(!enabled);
                 if compact { btn.icon_only() } else { btn }
                     .tooltip(format!("{title} · {tip}"))
                     .response()
@@ -537,15 +553,16 @@ impl Controls {
                         .as_ref()
                         .filter(|(owner, mode)| owner == &key && modes.contains(mode))
                     {
-                        ui.text(format!("允许{}？", label(danger))).font_semibold();
+                        ui.text(tr!("allow-mode", mode = label(danger)))
+                            .font_semibold();
                         ui.text(if danger == "pi-native" {
-                            "Pi 可能沿用历史工具并加载扩展或 MCP，修改文件和执行命令时可能不再询问。"
+                            tr!("pi-native-confirmation")
                         } else if danger == "auto" {
-                            "由 Grok 自动判断工具调用风险，并在需要时请求确认。"
+                            tr!("grok-auto-confirmation")
                         } else if danger == "always-approve" {
-                            "本次对话将自动批准所有工具调用。"
+                            tr!("always-approve-confirmation")
                         } else {
-                            "本次对话可以访问工作区外的文件和网络，执行命令无需审批。"
+                            tr!("full-access-confirmation")
                         })
                         .w_fill()
                         .type_style(d::LABEL);
@@ -554,10 +571,10 @@ impl Controls {
                             .justify_end()
                             .gap(space::SM)
                             .children(|ui| {
-                                if ui.button("取消").ghost().clicked() {
+                                if ui.button(tr!("cancel")).ghost().clicked() {
                                     ui.close_popover();
                                 }
-                                if ui.button("确认允许").primary().clicked() {
+                                if ui.button(tr!("allow")).primary().clicked() {
                                     updated = Some(danger.clone());
                                     ui.close_popover();
                                 }
@@ -590,10 +607,10 @@ impl Controls {
                 return Some(value);
             }
         } else if provider == "pi" {
-            d::composer_button(ui, "只读", I::Eye, |btn| {
+            d::composer_button(ui, tr!("read-only"), I::Eye, |btn| {
                 if compact { btn.icon_only() } else { btn }
                     .disabled(true)
-                    .tooltip("当前 Core 未提供 Pi 权限选项，更新执行主机的 Core 后可切换")
+                    .tooltip(tr!("pi-permissions-need-core"))
                     .response()
             });
         }
@@ -603,7 +620,7 @@ impl Controls {
     fn filters(&mut self, ui: &mut Ui, m: &Model, scope: &ModelScope) -> bool {
         let mut changed = false;
         if let Some(ModelFilter::Agent(id)) = &self.filter
-            && (!scope.includes(id) || !m.providers.contains(id))
+            && (!scope.includes(m, id) || !m.providers.contains(id))
         {
             self.filter = None;
             changed = true;
@@ -618,11 +635,16 @@ impl Controls {
         theme.secondary_foreground = theme.foreground;
         ui.with_theme(theme, |ui| {
             ui.column().w(d::ROW).h_fill().children(|ui| {
-                changed |= self.filter_button(ui, ModelFilter::Favorites, "收藏", I::Star.into());
+                changed |= self.filter_button(
+                    ui,
+                    ModelFilter::Favorites,
+                    tr!("favorites"),
+                    I::Star.into(),
+                );
                 let mut agents = m
                     .providers
                     .iter()
-                    .filter(|id| scope.includes(id))
+                    .filter(|id| scope.includes(m, id))
                     .peekable();
                 if agents.peek().is_none() {
                     return;
@@ -688,7 +710,7 @@ impl Controls {
         let mut favorite = None;
         let favorites = self.filter == Some(ModelFilter::Favorites);
         for agent in &m.providers {
-            if !scope.includes(agent)
+            if !scope.includes(m, agent)
                 || matches!(&self.filter, Some(ModelFilter::Agent(id)) if id != agent)
             {
                 continue;
@@ -696,8 +718,9 @@ impl Controls {
             let matches_agent =
                 agent.contains(&query) || provider_name(agent).to_lowercase().contains(&query);
             let Some(catalog) = m.catalog(agent, &m.prefs.folder) else {
-                show_mock |=
-                    agent == "fake" && !favorites && (matches_agent || "模拟模型".contains(&query));
+                show_mock |= agent == "fake"
+                    && !favorites
+                    && (matches_agent || tr!("mock-model").contains(&query));
                 continue;
             };
             loading |= catalog.loading;
@@ -755,7 +778,7 @@ impl Controls {
                 favorite = Some((agent.clone(), model.id.clone(), model.source.clone()));
             }
         }
-        if show_mock && ui.menu_item("模拟模型").icon(I::Cpu).clicked() {
+        if show_mock && ui.menu_item(tr!("mock-model")).icon(I::Cpu).clicked() {
             chosen = Some(Preset {
                 provider: "fake".into(),
                 ..Default::default()
@@ -763,12 +786,14 @@ impl Controls {
             ui.close_popover();
         }
         if empty && !loading {
-            let desc = if favorites && query.is_empty() {
-                "暂无收藏"
+            let desc = if scope.fresh && m.all_agents_hidden() {
+                tr!("agents-disabled-hint")
+            } else if favorites && query.is_empty() {
+                tr!("no-favorites-yet")
             } else if !query.is_empty() {
-                "没有匹配的模型"
+                tr!("no-matching-models")
             } else {
-                error.map_or("未找到可用的本地模型", String::as_str)
+                error.map_or(tr!("no-local-models-found"), String::as_str)
             };
             ui.column()
                 .w_fill()
@@ -781,7 +806,7 @@ impl Controls {
                 });
         }
         if loading {
-            ui.spinner().size(d::ICON).aria_label("读取模型");
+            ui.spinner().size(d::ICON).aria_label(tr!("loading-models"));
         }
         if let Some(key) = favorite {
             let stars = &mut m.prefs.favorites;
@@ -844,9 +869,9 @@ fn model_row(
                 r.clicked()
             });
             let name = if starred {
-                "取消收藏"
+                tr!("remove-from-favorites")
             } else {
-                "收藏模型"
+                tr!("add-model-to-favorites")
             };
             let mut theme = ui.theme();
             theme.foreground = if starred {

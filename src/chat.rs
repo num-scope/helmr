@@ -273,13 +273,21 @@ impl Chat {
         let queue = working && m.timelines.get(&key).is_some_and(|t| t.can_queue);
         let queued = m.timelines.get(&key).map_or(0, |t| t.queue.len());
         let full = queue && queued >= helmr_protocol::MAX_QUEUED;
+        let hidden = fresh && m.all_agents_hidden() && m.choice().is_none();
         let needs_agent = fresh
             && m.choice()
                 .is_none_or(|choice| !m.capabilities.contains_key(&choice.provider));
         if !modal && m.online {
             let cwd = m.prefs.folder.clone();
             let providers = if fresh {
-                m.providers.clone()
+                m.providers
+                    .iter()
+                    .filter(|id| {
+                        !m.prefs.hidden_agents.contains(*id)
+                            || m.choice().is_some_and(|p| p.provider == **id)
+                    })
+                    .cloned()
+                    .collect()
             } else {
                 m.summaries
                     .get(&key)
@@ -429,10 +437,12 @@ impl Chat {
                         && (needs_agent || model_error.is_some())
                         && (!draft.trim().is_empty() || has_input)
                     {
-                        ui.toast(if m.providers.is_empty() {
-                            "请先配置智能体"
+                        ui.toast(if hidden {
+                            tr!("agents-disabled-hint")
+                        } else if m.providers.is_empty() {
+                            tr!("set-up-an-agent-first")
                         } else {
-                            model_error.unwrap_or("请先选择模型")
+                            model_error.unwrap_or(tr!("select-a-model-first"))
                         });
                     }
                     let can_send = ready && (!draft.trim().is_empty() || has_input);

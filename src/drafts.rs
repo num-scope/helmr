@@ -54,6 +54,43 @@ impl DraftTabs {
 }
 
 impl Model {
+    pub fn all_agents_hidden(&self) -> bool {
+        !self.providers.is_empty()
+            && self
+                .providers
+                .iter()
+                .all(|id| self.prefs.hidden_agents.contains(id))
+    }
+
+    pub fn show_agent(&mut self, provider: &str, visible: bool) {
+        if visible {
+            self.prefs.hidden_agents.remove(provider);
+        } else {
+            self.prefs.hidden_agents.insert(provider.to_owned());
+            for tabs in self.draft_tabs.values_mut() {
+                for tab in &mut tabs.entries {
+                    // Keep text, attachments and explicit bot bindings. Never touch live sessions.
+                    if self
+                        .choices
+                        .get(&tab.id)
+                        .is_some_and(|p| p.id.is_empty() && p.provider == provider)
+                    {
+                        self.choices.remove(&tab.id);
+                        self.options.remove(&tab.id);
+                        tab.initial_model = None;
+                    } else if tab
+                        .initial_model
+                        .as_ref()
+                        .is_some_and(|p| p.provider == provider)
+                    {
+                        tab.initial_model = None;
+                    }
+                }
+            }
+        }
+        self.prefs.save();
+    }
+
     pub fn ensure_draft(&mut self) {
         if self.prefs.selected.is_empty() && !self.prefs.folder.is_empty() {
             let tabs = self
