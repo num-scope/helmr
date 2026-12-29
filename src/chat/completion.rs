@@ -69,7 +69,7 @@ fn token(text: &str, caret: usize) -> Option<Token> {
     let line = typed.rfind('\n').map_or(0, |i| i + 1);
     let (start, files) =
         if typed[line..].starts_with('/') && !typed[line..].contains(char::is_whitespace) {
-            if typed[line + 1..].contains('/') {
+            if !typed[line..].is_ascii() || typed[line + 1..].contains('/') {
                 return None;
             }
             (line, false)
@@ -266,6 +266,7 @@ impl Model {
 
 #[derive(PartialEq)]
 enum Kind {
+    Bot(usize),
     File,
     Folder,
     Command,
@@ -300,11 +301,7 @@ fn command_rows(
     };
     if bots {
         add(
-            if query.starts_with('机') {
-                "/机器人"
-            } else {
-                "/bot"
-            },
+            "/bot",
             if existing {
                 tr!("delegate-to-bot")
             } else {
@@ -329,8 +326,8 @@ fn command_rows(
         items
             .iter()
             .filter(|c| {
-                c.invocation != "/resume"
-                    && !matches!(c.invocation.as_str(), "/bot" | "/机器人")
+                c.invocation.is_ascii()
+                    && !matches!(c.invocation.as_str(), "/resume" | "/bot")
                     && (fast.is_none() || c.invocation != "/fast")
                     // Older hosts may advertise Codex actions this client cannot execute.
                     && (!codex || c.skill || c.invocation == "/review"
@@ -341,7 +338,7 @@ fn command_rows(
     let mut result = rows(&Completions::Commands(commands), query);
     for row in &mut result {
         if row.kind == Kind::Command
-            && (matches!(row.value.as_str(), "/resume" | "/bot" | "/机器人")
+            && (matches!(row.value.as_str(), "/resume" | "/bot")
                 || (row.value == "/fast" && fast.is_some()))
         {
             row.kind = Kind::Local;
@@ -357,8 +354,7 @@ fn rows(data: &Completions, query: &str) -> Vec<Row> {
     } else {
         query
     };
-    let skills_only =
-        !files && matches!(query.to_lowercase().as_str(), "skills" | "skill" | "技能");
+    let skills_only = !files && matches!(query.to_lowercase().as_str(), "skills" | "skill");
     let pattern = Atom::new(
         query,
         CaseMatching::Ignore,
@@ -477,6 +473,7 @@ fn rows(data: &Completions, query: &str) -> Vec<Row> {
 #[derive(Default)]
 pub(super) struct Menu {
     pub(super) local: Option<String>,
+    pub(super) mention: Option<String>,
     active: Option<Token>,
     dismissed: bool,
     selected: usize,
@@ -489,8 +486,12 @@ pub(super) struct Menu {
 }
 
 impl Menu {
+    pub(super) fn is_open(&self) -> bool {
+        self.panel.is_some() && !self.dismissed
+    }
+
     pub(super) fn keys(&mut self, ui: &mut Ui, input: &Response) -> bool {
-        if self.panel.is_none() || self.dismissed || !input.focused() {
+        if !self.is_open() || !input.focused() {
             return false;
         }
         if ui.key_pressed_on(input, Key::Escape) && ui.take_key(Key::Escape) {
@@ -575,15 +576,20 @@ impl Menu {
             m.fast_mode()
         };
         let elapsed = self.changed.map_or(Duration::ZERO, |t| t.elapsed());
-        let mut hint = "";
+        let mut hint = String::new();
         let mut revision = None;
         let previous = self.revision;
+        let selected_bot = self
+            .rows
+            .get(self.selected)
+            .filter(|row| accept && matches!(row.kind, Kind::Bot(_)))
+            .map(|row| row.value.clone());
         self.loading = false;
         match m.candidates(ui, active, opened, elapsed) {
-            Err(e) => hint = e,
+            Err(e) => hint = e.to_owned(),
             Ok((req, searching)) => match &req.result {
                 None => self.loading = true,
-                Some(Err(e)) => hint = e,
+                Some(Err(e)) => hint = e.clone(),
                 Some(Ok(result)) => {
                     revision = Some(req.at);
                     self.loading = searching;
@@ -600,7 +606,6 @@ impl Menu {
                             ),
                             _ => rows(result, &active.query),
                         };
-                        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
                         self.scroll = true;
                     }
                 }
@@ -614,6 +619,30 @@ impl Menu {
                 command_rows(&[], &active.query, fast, resume, codex, existing, bots)
             };
         }
+        if active.files {
+            // The bot list can change independently of the host's cached file results.
+            self.rows.retain(|row| !matches!(row.kind, Kind::Bot(_)));
+            if bots && !m.pending.contains(&m.prefs.selected) {
+                let query = active.query.to_lowercase();
+                let matches = m
+                    .bots
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| {
+                        !b.paused && (query.is_empty() || b.name.to_lowercase().contains(&query))
+                    })
+                    .take(if query.is_empty() { 3 } else { 60 })
+                    .map(|(i, bot)| Row {
+                        label: bot.name.clone(),
+                        detail: crate::provider_name(&bot.provider).to_owned(),
+                        value: bot.id.clone(),
+                        kind: Kind::Bot(i),
+                        hits: Vec::new(),
+                    });
+                self.rows.splice(0..0, matches);
+            }
+        }
+        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         if self.rows.is_empty() && hint.is_empty() {
             if !self.loading {
                 self.panel = None;
@@ -623,15 +652,44 @@ impl Menu {
                 tr!("finding-project-files")
             } else {
                 tr!("loading-commands-and-skills")
-            };
+            }
+            .to_owned();
         }
-        let (panel, clicked) = popup(ui, card, &self.rows, self.selected, self.scroll, hint);
+        let (panel, clicked) = popup(
+            ui,
+            card,
+            &self.rows,
+            self.selected,
+            self.scroll,
+            &hint,
+            &m.bots,
+        );
         self.panel = Some(panel);
         self.scroll = false;
+        let keyboard_pick = self.rows.get(self.selected).is_some_and(|row| {
+            if matches!(row.kind, Kind::Bot(_)) || selected_bot.is_some() {
+                selected_bot.as_ref() == Some(&row.value)
+            } else {
+                previous == revision
+            }
+        });
         if let Some(row) = clicked
-            .or_else(|| (accept && !changed && previous == revision).then_some(self.selected))
+            .or_else(|| (accept && !changed && keyboard_pick).then_some(self.selected))
             .and_then(|i| self.rows.get(i))
         {
+            if matches!(row.kind, Kind::Bot(_)) {
+                self.mention = Some(row.value.clone());
+                let mut range = active.range.clone();
+                let before = &m.drafts[m.compose_key()][..range.start];
+                if before.ends_with(' ') && matches!(next, None | Some(' ')) {
+                    range.start -= 1;
+                } else if (before.is_empty() || before.ends_with('\n')) && next == Some(' ') {
+                    range.end += 1;
+                }
+                ui.replace_text(input, range, "");
+                self.dismissed = true;
+                return;
+            }
             if row.kind == Kind::Local && standalone {
                 self.local = Some(row.value.clone());
                 self.dismissed = true;
@@ -659,7 +717,7 @@ impl Menu {
                 if row.kind == Kind::Skill
                     && matches!(
                         row.label.as_str(),
-                        "/resume" | "/fast" | "/compact" | "/review" | "/bot" | "/机器人"
+                        "/resume" | "/fast" | "/compact" | "/review" | "/bot"
                     )
                 {
                     row.value.clone()
@@ -688,6 +746,7 @@ fn popup(
     selected: usize,
     scroll: bool,
     hint: &str,
+    bots: &[crate::bot::Preset],
 ) -> (cpui::Rect, Option<usize>) {
     let t = ui.theme();
     let anchor = card.rect();
@@ -730,6 +789,7 @@ fn popup(
             ui.scroll().w_fill().h(d::ROW * n).children(|ui| {
                 for (i, row) in rows.iter().enumerate() {
                     let (icon, tag) = match row.kind {
+                        Kind::Bot(_) => (I::Layers, tr!("bots")),
                         Kind::File => (I::File, ""),
                         Kind::Folder => (I::Folder, ""),
                         Kind::Command | Kind::Local => (I::Terminal, tr!("command")),
@@ -761,9 +821,13 @@ fn popup(
                             .rounded(radius::ROW)
                             .bg(t.accent.alpha(0.11 * focus));
                         content.children(|ui| {
-                            ui.icon(icon)
-                                .size(d::STATUS_ICON)
-                                .text_color(t.muted_foreground.mix(t.accent, focus));
+                            if let Kind::Bot(index) = row.kind {
+                                crate::bot::avatar(ui, &bots[index], d::STATUS_ICON);
+                            } else {
+                                ui.icon(icon)
+                                    .size(d::STATUS_ICON)
+                                    .text_color(t.muted_foreground.mix(t.accent, focus));
+                            }
                             row.draw(ui);
                             if !tag.is_empty() {
                                 ui.row()
@@ -846,13 +910,11 @@ fn completion_respects_caret_and_command_boundaries() {
     assert!(active.files);
     assert_eq!(&text[active.range], "@src/示例");
     assert_eq!(token("/review", 7).unwrap().query, "review");
-    for name in ["/bot", "/机器人"] {
-        let query = token(name, name.len()).unwrap().query;
-        let choices = command_rows(&[], &query, None, false, false, true, true);
-        assert!(choices[0].kind == Kind::Local);
-        assert_eq!(choices[0].value, name);
-        assert!(command_rows(&[], &query, None, false, false, true, false).is_empty());
-    }
+    let query = token("/bot", 4).unwrap().query;
+    let choices = command_rows(&[], &query, None, false, false, true, true);
+    assert!(choices[0].kind == Kind::Local);
+    assert_eq!(choices[0].value, "/bot");
+    assert!(command_rows(&[], &query, None, false, false, true, false).is_empty());
     let multiline = "建议先检查\n/rev";
     assert_eq!(
         &multiline[token(multiline, multiline.len()).unwrap().range],
@@ -863,6 +925,7 @@ fn completion_respects_caret_and_command_boundaries() {
         "https://host/x",
         "a/b",
         "内容 /review",
+        "/中文",
         "/usr/bin",
         "/review 参数",
         "@src/lib.rs ",

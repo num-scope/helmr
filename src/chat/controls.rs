@@ -145,14 +145,8 @@ fn permission_picker(
 }
 
 impl Controls {
-    pub(super) fn show(
-        &mut self,
-        ui: &mut Ui,
-        m: &mut Model,
-        bots: &mut crate::bot::Panel,
-        busy: bool,
-    ) {
-        let mut w = ui.available_width();
+    pub(super) fn show(&mut self, ui: &mut Ui, m: &mut Model, busy: bool) {
+        let w = ui.available_width();
         if m.can_attach()
             && !m.pending.contains(&m.prefs.selected)
             && d::composer_button(ui, tr!("attach-files"), I::Paperclip, |btn| {
@@ -164,57 +158,21 @@ impl Controls {
         }
         let key = m.compose_key().to_owned();
         let fresh = m.prefs.selected.is_empty();
-        let target = m.delegate_target();
-        let delegating = target.is_some();
-        let enabled = m.bots_enabled && m.prefs.settings.show_bots;
-        if enabled || delegating {
-            let bot = target.map(|t| &t.bot).or_else(|| crate::bot::active_bot(m));
-            let name = bot.map_or(tr!("bots"), |b| b.name.as_str());
-            let label = if name.chars().count() > 9 {
-                format!("{name:.8}…")
-            } else {
-                name.to_owned()
-            };
-            let hint = if fresh {
-                tr!("choose-bot")
-            } else {
-                tr!("delegate-to-bot")
-            };
-            let compact = !delegating && w < 445.;
-            let locked = m.pending.contains(&m.prefs.selected);
-            let trigger = d::composer_button(ui, &label, crate::bot::mark(bot), |btn| {
-                let btn = btn
-                    .aria_label(hint)
-                    .tooltip(format!("{hint} · {name}"))
-                    .disabled(locked || !enabled || !m.online);
-                if compact {
-                    btn.icon_only().response()
-                } else {
-                    btn.response()
-                }
-            });
-            if !locked && enabled && m.online {
-                bots.quick_picker(ui, m, &trigger);
-            }
-            w -= trigger.rect().w + space::XXS as f32;
-            if let Some(target) = m.delegate_target() {
-                let info = format!(
-                    "{} · {}",
-                    crate::provider_name(&target.bot.provider),
-                    crate::folder(target.cwd(&m.prefs.folder))
-                );
-                if !locked && icon(ui, I::Close, tr!("cancel-dispatch")) {
-                    m.delegates.remove(&key);
-                    m.focus = true;
-                    ui.request_repaint();
-                }
-                ui.text(info)
-                    .w_fill()
-                    .truncate()
-                    .muted()
-                    .type_style(d::CAPTION);
-                return;
-            }
+        if let Some(target) = m.delegate_target() {
+            let info = format!(
+                "{} · {} · {}",
+                target.bot.name,
+                provider_name(&target.bot.provider),
+                crate::folder(target.cwd(&m.prefs.folder))
+            );
+            let label = ui
+                .text(&info)
+                .w_fill()
+                .truncate()
+                .type_style(d::LABEL)
+                .response();
+            ui.tooltip(&label, info);
+            return;
         }
         let session = m.summaries.get(&m.prefs.selected);
         let choice = m.choice();
@@ -322,9 +280,11 @@ impl Controls {
                                     }
                                 }
                             });
-                        let (_, results) = ui.scroll().fill().children_with_response(|ui| {
-                            selected = self.list(ui, m, &scope, current.as_ref(), rows * d::ROW);
-                        });
+                        let (_, results) =
+                            d::panel_scroll(ui).h_fill().children_with_response(|ui| {
+                                selected =
+                                    self.list(ui, m, &scope, current.as_ref(), rows * d::ROW);
+                            });
                         if reset {
                             ui.set_scroll_offset(&results, 0);
                         }
@@ -542,20 +502,27 @@ impl Controls {
                 self.confirm = None;
             }
             let mut updated = None;
+            let confirmation = self
+                .confirm
+                .as_ref()
+                .filter(|(owner, mode)| owner == &key && modes.contains(mode))
+                .map(|(_, mode)| mode.clone());
+            // Menu descriptions are single-line. Only the confirmation text can wrap.
             ui.popover(&trigger)
                 .side(cpui::Side::Top)
-                .w(288)
+                .w(if confirmation.is_some() {
+                    cpui::Sizing::Fixed(336.)
+                } else {
+                    cpui::Sizing::Fit
+                })
                 .children(|ui| {
                     if !enabled {
                         ui.close_popover();
                         return;
                     }
-                    if let Some((_, danger)) = self
-                        .confirm
-                        .as_ref()
-                        .filter(|(owner, mode)| owner == &key && modes.contains(mode))
-                    {
+                    if let Some(danger) = confirmation.as_deref() {
                         ui.text(tr!("allow-mode", mode = label(danger)))
+                            .w_fill()
                             .font_semibold();
                         ui.text(if danger == "pi-native" {
                             tr!("pi-native-confirmation")
@@ -582,7 +549,7 @@ impl Controls {
                                     ui.close_popover();
                                 }
                                 if ui.button(tr!("allow")).primary().clicked() {
-                                    updated = Some(danger.clone());
+                                    updated = Some(danger.to_owned());
                                     ui.close_popover();
                                 }
                             });
@@ -849,7 +816,6 @@ fn model_row(
     ui.row()
         .w_fill()
         .items_center()
-        .pr(space::SM)
         .gap(space::XS)
         .children(|ui| {
             let picked = ui.stack().w_fill().h(d::ROW).children(|ui| {

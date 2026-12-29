@@ -1,6 +1,7 @@
 pub(crate) mod commands;
 pub(crate) mod completion;
 mod controls;
+mod recall;
 pub(crate) mod resume;
 mod review;
 mod steps;
@@ -27,6 +28,8 @@ pub struct Chat {
     cache: HashMap<(String, String), (u64, bool, Document)>,
     pub(super) media: crate::media::Media,
     input: Option<Response>,
+    editor: String,
+    recall: Option<recall::Preview>,
     menu: completion::Menu,
     pub bots: crate::bot::Panel,
     controls: controls::Controls,
@@ -449,6 +452,12 @@ impl Chat {
     ) {
         let key = m.prefs.selected.clone();
         let fresh = key.is_empty();
+        if self.editor != m.compose_key() {
+            m.compose_key().clone_into(&mut self.editor);
+            self.input = None;
+            self.recall = None;
+            self.menu = Default::default();
+        }
         let t = ui.theme();
         let delegating = m.delegate_target().is_some();
         let working = !delegating && matches!(status, Status::Working | Status::Blocked);
@@ -534,17 +543,16 @@ impl Chat {
             .iter()
             .any(|k| k.mods.alt && k.key == Key::Enter.into());
         let handle_keys = !modal && !typing && !shift_enter;
+        let disabled = (fresh || delegating) && m.pending.contains(&key);
+        if handle_keys && !disabled {
+            self.recall_keys(ui, m);
+        }
         let accept = handle_keys
             && !option_enter
             && self.input.as_ref().is_some_and(|r| self.menu.keys(ui, r));
-        let resume = !delegating
-            && m.drafts
-                .get(m.compose_key())
-                .is_some_and(|text| commands::argument(text, "/resume").is_some());
-        let bot_command = m.drafts.get(m.compose_key()).is_some_and(|text| {
-            commands::argument(text, "/bot").is_some()
-                || commands::argument(text, "/机器人").is_some()
-        });
+        let text = self.composer_text(m);
+        let resume = !delegating && commands::argument(text, "/resume").is_some();
+        let bot_command = commands::argument(text, "/bot").is_some();
         let local = resume || bot_command;
         let force_queue = option_enter && queue && !local;
         let mode = if !working || local {
@@ -598,8 +606,13 @@ impl Chat {
                         .delegate_target()
                         .is_some_and(|target| target.quote.is_some());
                     let has_input = m.files.get(&m.file_key()).is_some_and(|f| !f.is_empty());
-                    let editor = m.compose_key().to_owned();
-                    let draft = m.drafts.entry(editor.clone()).or_default();
+                    let draft = match &mut self.recall {
+                        Some(preview) => &mut preview.text,
+                        None => m.drafts.entry(self.editor.clone()).or_default(),
+                    };
+                    let mentions = m.bots_enabled
+                        && m.prefs.settings.show_bots
+                        && m.bots.iter().any(|bot| !bot.paused);
                     let placeholder = if delegating {
                         tr!("dispatch-placeholder")
                     } else if steer {
@@ -612,6 +625,10 @@ impl Chat {
                         tr!("connecting-placeholder")
                     } else if working {
                         tr!("working-placeholder")
+                    } else if fresh && mentions {
+                        tr!("new-chat-mentions-placeholder")
+                    } else if mentions {
+                        tr!("reply-mentions-placeholder")
                     } else if fresh {
                         tr!("new-chat-placeholder")
                     } else {
@@ -634,12 +651,12 @@ impl Chat {
                             let line = (ui.theme().font_size * 1.5).round();
                             let rows = (height / line) as u32;
                             ui.textarea(draft)
-                                .multiline(3)
-                                .max_rows(rows.clamp(3, 20))
+                                .multiline(2)
+                                .max_rows(rows.clamp(2, 20))
                                 .unframed()
                                 .w_fill()
                                 .placeholder(placeholder)
-                                .disabled((fresh || delegating) && m.pending.contains(&key))
+                                .disabled(disabled)
                                 .response()
                         })
                     });
@@ -650,12 +667,10 @@ impl Chat {
                         }
                         m.focus = false;
                     }
-                    let pasted = r.pasted();
-                    if r.changed()
-                        && let Some(aliases) = m.skill_aliases.get_mut(&editor)
-                    {
-                        aliases.retain_matches(draft);
+                    if !modal && !typing && !disabled {
+                        recall::ctrl_c(ui, &r, draft);
                     }
+                    let pasted = r.pasted();
                     if self.input.is_some_and(|previous| previous.id() != r.id()) {
                         self.menu = Default::default();
                     }
@@ -674,6 +689,13 @@ impl Chat {
                         });
                     }
                     let has_draft = !draft.trim().is_empty() || has_input || quoted;
+                    if r.changed() {
+                        if self.recall.is_some() {
+                            self.accept_recall(m);
+                        } else if let Some(aliases) = m.skill_aliases.get_mut(&self.editor) {
+                            aliases.retain_matches(&m.drafts[&self.editor]);
+                        }
+                    }
                     let can_send =
                         (ready && has_draft && !steering && !(mode == SendMode::Queue && full))
                             || (bot_command && m.online && !m.pending.contains(&key));
@@ -697,10 +719,30 @@ impl Chat {
                                         theme.disabled_opacity = 1.;
                                     }
                                     ui.with_theme(theme, |ui| {
-                                        self.controls.show(ui, m, &mut self.bots, busy);
+                                        self.controls.show(ui, m, busy);
                                     });
                                 });
                             if delegating {
+                                let font = cpui::Font::ui(t.font_size_sm);
+                                let width = ui
+                                    .font_system()
+                                    .measure(font, tr!("cancel"))
+                                    .max(ui.font_system().measure(font, tr!("dispatch")))
+                                    .ceil()
+                                    + t.spacing * 2.5;
+                                if ui
+                                    .button(tr!("cancel"))
+                                    .small()
+                                    .outline()
+                                    .w(width)
+                                    .tooltip(tr!("cancel-dispatch"))
+                                    .disabled(m.pending.contains(&key))
+                                    .clicked()
+                                {
+                                    m.delegates.remove(&key);
+                                    m.focus = true;
+                                    ui.request_repaint();
+                                }
                                 let hint = model_error.unwrap_or(if !ready_files {
                                     tr!("attachments-unsupported")
                                 } else {
@@ -709,6 +751,7 @@ impl Chat {
                                 let pressed = ui
                                     .button(tr!("dispatch"))
                                     .small()
+                                    .w(width)
                                     .primary()
                                     .tooltip(hint)
                                     .disabled(!can_send)
@@ -781,7 +824,13 @@ impl Chat {
                             send = can_send && (entered || pressed);
                         });
                 });
-            if modal || typing || entered || send || !m.online || (fresh && m.pending.contains(""))
+            if modal
+                || typing
+                || entered
+                || send
+                || self.recall.is_some()
+                || !m.online
+                || (fresh && m.pending.contains(""))
             {
                 self.menu = Default::default();
             } else if let Some(input) = &self.input {
@@ -793,6 +842,13 @@ impl Chat {
         if delegating != m.delegate_target().is_some() {
             self.menu = Default::default();
             return;
+        }
+        if let Some(id) = self.menu.mention.take() {
+            self.bots.mention(ui, m, &id);
+            return;
+        }
+        if send {
+            self.accept_recall(m);
         }
         if (send || picked.is_some()) && self.local_command(ui, m, picked) {
             return;

@@ -30,11 +30,6 @@ pub enum Intent {
 }
 pub const DIALOG: &str = "bot-presets";
 
-pub(crate) fn mark(bot: Option<&Preset>) -> cpui::IconSource {
-    bot.and_then(|b| crew::find(&b.avatar))
-        .map_or_else(|| I::Layers.into(), |portrait| (&*portrait.image).into())
-}
-
 pub(crate) fn active_bot(m: &Model) -> Option<&Preset> {
     let id = if m.prefs.selected.is_empty() {
         &m.choice()?.id
@@ -190,92 +185,16 @@ impl Panel {
         self.quote = quote;
     }
 
-    pub fn quick_picker(&mut self, ui: &mut Ui, m: &mut Model, trigger: &cpui::Response) {
-        if m.bots.is_empty() {
-            if trigger.clicked() {
-                self.picker(ui, m, None);
-            }
-            return;
-        }
-        let fresh = m.prefs.selected.is_empty();
-        let mut chosen = None;
-        let mut browse = false;
-        let mut clear = false;
-        ui.popover(trigger)
-            .side(cpui::Side::Top)
-            .w(d::BOT_PICKER_WIDTH)
-            .children(|ui| {
-                ui.text(if fresh {
-                    tr!("choose-bot")
-                } else {
-                    tr!("dispatch-scope")
-                })
-                .w_fill()
-                .mx(space::SM)
-                .my(space::XS)
-                .type_style(d::CAPTION)
-                .muted();
-                let activity = sessions(m);
-                let mut choices = m.bots.iter().collect::<Vec<_>>();
-                choices.sort_by_key(|bot| {
-                    (
-                        bot.paused || check(bot, m).is_err(),
-                        !bot.folder.is_empty() && bot.folder != m.prefs.folder,
-                        &bot.name,
-                    )
-                });
-                let limit = if ui.window_size().1 < 650. { 2 } else { 4 };
-                for bot in choices.into_iter().take(limit) {
-                    let issue = check(bot, m).err();
-                    let status = if bot.paused {
-                        tr!("paused").to_owned()
-                    } else if let Some(issue) = issue {
-                        issue.to_owned()
-                    } else {
-                        activity
-                            .get(bot.id.as_str())
-                            .and_then(|v| workload(v))
-                            .unwrap_or_else(|| tr!("idle").into())
-                    };
-                    let detail = format!(
-                        "{} · {} · {status}",
-                        provider_name(&bot.provider),
-                        editor::project_name(m, bot)
-                    );
-                    if ui
-                        .menu_item(&bot.name)
-                        .icon(mark(Some(bot)))
-                        .description(detail)
-                        .disabled(bot.paused || issue.is_some())
-                        .clicked()
-                    {
-                        chosen = Some(bot.clone());
-                    }
-                }
-                ui.menu_separator();
-                if fresh && m.is_bot_chat() {
-                    clear = ui.menu_item(tr!("clear-bot")).icon(I::Close).clicked();
-                }
-                browse = ui.menu_item(tr!("all-bots")).icon(I::Search).clicked();
-            });
-        if let Some(bot) = chosen {
+    pub(crate) fn mention(&mut self, ui: &mut Ui, m: &mut Model, id: &str) {
+        if let Some(bot) = m.bots.iter().find(|b| b.id == id).cloned() {
             *self = Self {
                 picker_key: m.compose_key().to_owned(),
                 ..Default::default()
             };
             self.launch(ui, m, bot, Launch::Use, false);
-        } else if browse {
-            self.picker(ui, m, None);
-        } else if clear {
-            let key = m.compose_key().to_owned();
-            m.choices.remove(&key);
-            m.home_drafts.remove(&key);
-            m.options.remove(&key);
-            m.ensure_draft();
-            m.focus = true;
-            ui.request_repaint();
         }
     }
+
     fn push(&mut self, ui: &mut Ui, page: Page) {
         if ui.is_dialog_open(DIALOG) {
             self.stack.push(self.page);

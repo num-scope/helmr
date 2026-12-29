@@ -86,7 +86,7 @@ impl Chat {
         else {
             return false;
         };
-        if let Some(rest) = argument(text, "/bot").or_else(|| argument(text, "/机器人")) {
+        if let Some(rest) = argument(text, "/bot") {
             if !m.bots_enabled || !m.prefs.settings.show_bots {
                 ui.toast(if m.bots_enabled {
                     tr!("bots-are-hidden")

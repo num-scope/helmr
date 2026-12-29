@@ -73,7 +73,7 @@ impl Panel {
                 open = ui
                     .popover(&trigger)
                     .side(cpui::Side::Top)
-                    .w(d::BOT_PICKER_WIDTH)
+                    .w(d::BRANCH_PICKER_WIDTH)
                     .children(|ui| {
                         let input = ui
                             .text_input(&mut self.branch_search)
