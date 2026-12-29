@@ -300,11 +300,17 @@ impl Panel {
             .bg(pane)
             .px(d::SETTINGS_INSET)
             .children(|ui| {
-                ui.row()
-                    .w_fill()
-                    .h(d::SETTINGS_HEADER)
-                    .drag_window()
-                    .children(|_| {});
+                let bar = ui.title_bar_insets();
+                let search_margin = if bar.left > 0. {
+                    ui.row()
+                        .w_fill()
+                        .h(bar.height.max(d::SETTINGS_HEADER as f32))
+                        .drag_window()
+                        .children(|_| {});
+                    0
+                } else {
+                    (d::SETTINGS_HEADER - d::SMALL_CONTROL) / 2
+                };
                 let mut field = t;
                 field.spacing = (space::XS + space::XXS) as f32;
                 field.control_height = d::SMALL_CONTROL as f32;
@@ -317,6 +323,7 @@ impl Panel {
                         .placeholder(tr!("search-settings"))
                         .aria_label(tr!("search-settings"))
                         .clearable()
+                        .my(search_margin)
                         .w_fill()
                         .response()
                 });
