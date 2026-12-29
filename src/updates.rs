@@ -10,8 +10,7 @@ use std::{
 };
 use velopack::{
     Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed,
-    bundle::Manifest,
-    sources::{HttpSource, UpdateSource},
+    bundle::Manifest, sources::UpdateSource,
 };
 
 mod core;
@@ -24,6 +23,7 @@ const PERIOD: Duration = Duration::from_secs(24 * 3600);
 struct SignedSource {
     base: String,
     key: VerifyingKey,
+    agent: ureq::Agent,
 }
 
 #[derive(serde::Deserialize)]
@@ -71,7 +71,9 @@ impl UpdateSource for SignedSource {
         _: &str,
     ) -> Result<VelopackAssetFeed, Error> {
         let url = format!("{}/latest/{channel}.json", self.base);
-        let bytes = ureq::get(&url)
+        let bytes = self
+            .agent
+            .get(&url)
             .config()
             .timeout_global(Some(Duration::from_secs(20)))
             .build()
@@ -91,8 +93,17 @@ impl UpdateSource for SignedSource {
         file: &Path,
         progress: Option<mpsc::Sender<i16>>,
     ) -> Result<(), Error> {
-        HttpSource::new(format!("{}/v{}", self.base, asset.Version))
-            .download_release_entry(asset, file, progress)
+        let url = format!("{}/v{}/{}", self.base, asset.Version, asset.FileName);
+        let mut response = self.agent.get(&url).call()?;
+        let mut reader = response.body_mut().with_config().limit(asset.Size).reader();
+        let mut output = std::fs::File::create(file)?;
+        if std::io::copy(&mut reader, &mut output)? != asset.Size {
+            return Err(Error::InvalidPackage("unexpected package size".into()));
+        }
+        if let Some(tx) = progress {
+            let _ = tx.send(100);
+        }
+        Ok(())
     }
 }
 
@@ -102,17 +113,22 @@ struct Package {
     downloaded: bool,
 }
 
-fn check(download: bool) -> Result<Option<Package>, &'static str> {
+fn check(download: bool, proxy: &crate::proxy::Settings) -> Result<Option<Package>, &'static str> {
     let key = PUBLIC_KEY
         .and_then(|v| STANDARD.decode(v).ok())
         .and_then(|b| VerifyingKey::from_bytes(b.as_slice().try_into().ok()?).ok())
         .ok_or(tr!("invalid-update-public-key"))?;
+    let base = ENDPOINT
+        .filter(|v| v.starts_with("https://"))
+        .ok_or(tr!("invalid-update-url"))?
+        .trim_end_matches('/');
     let source = SignedSource {
-        base: ENDPOINT
-            .filter(|v| v.starts_with("https://"))
-            .ok_or(tr!("invalid-update-url"))?
-            .trim_end_matches('/')
-            .to_owned(),
+        base: base.to_owned(),
+        agent: ureq::Agent::config_builder()
+            .proxy(proxy.resolve(base, false)?)
+            .https_only(true)
+            .build()
+            .into(),
         key,
     };
     let manager = UpdateManager::new(source, None, None).map_err(|_| tr!("enable-updates-hint"))?;
@@ -198,7 +214,7 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub fn tick(&mut self, ui: &mut Ui) {
+    pub fn tick(&mut self, ui: &mut Ui, proxy: &crate::proxy::Settings) {
         if PUBLIC_KEY.is_none() {
             return;
         }
@@ -255,14 +271,14 @@ impl Updates {
         }
         // Shared by all windows. Opening Settings must never start a second check.
         if self.next.is_none_or(|next| next <= now) {
-            self.start(ui, Action::Check);
+            self.start(ui, Action::Check, proxy);
         }
         if let Some(next) = self.next {
             ui.request_repaint_after(next.duration_since(now).unwrap_or_default());
         }
     }
 
-    fn start(&mut self, ui: &Ui, action: Action) {
+    fn start(&mut self, ui: &Ui, action: Action, proxy: &crate::proxy::Settings) {
         if self.worker.is_some() {
             return;
         }
@@ -276,6 +292,7 @@ impl Updates {
         let (tx, result) = mpsc::channel();
         self.worker = Some(Worker { action, result });
         self.error = None;
+        let proxy = proxy.clone();
         let wake = ui.waker();
         std::thread::spawn(move || {
             let result = if let Some(package) = package {
@@ -284,7 +301,7 @@ impl Updates {
                 helmr_client::pause_for_update(false);
                 result.map(|()| None)
             } else {
-                check(download)
+                check(download, &proxy)
             };
             let _ = tx.send(result);
             wake.wake();
@@ -298,6 +315,7 @@ fn release_feed_is_bound_to_the_platform_and_content() {
     let key = SigningKey::from_bytes(&[41; 32]);
     let source = SignedSource {
         base: String::new(),
+        agent: ureq::Agent::new_with_defaults(),
         key: key.verifying_key(),
     };
     let feed = serde_json::json!({"Assets": [{

@@ -32,7 +32,9 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 velopack = { version = "=1.2.161", features = ["public-utils"] }
-ureq = "3.4"
+ureq = { version = "3.6.1", features = ["socks-proxy"] }
+proxy_cfg = "0.4.2"
+keyring = "4.2"
 ed25519-dalek = "2"
 base64 = "0.22"
 sha2 = "0.10"

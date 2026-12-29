@@ -2,6 +2,7 @@ use crate::design::{self as d, Typography, radius, space};
 use crate::{I, Model, icon, sidebar::Navigation};
 use cpui::{Appearance, Color, Key, KeyCode, Options, Place, Shortcut, Theme, Ui, Window};
 pub(crate) mod agents;
+mod network;
 
 #[derive(Default, PartialEq, Eq, Hash, Clone, Copy)]
 enum Section {
@@ -10,6 +11,7 @@ enum Section {
     Appearance,
     Keys,
     Alerts,
+    Network,
     Updates,
     Agents,
     Machines,
@@ -17,11 +19,12 @@ enum Section {
 }
 
 impl Section {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::General,
         Self::Appearance,
         Self::Keys,
         Self::Alerts,
+        Self::Network,
         Self::Updates,
         Self::Agents,
         Self::Bots,
@@ -34,6 +37,7 @@ impl Section {
             Self::Appearance => tr!("appearance"),
             Self::Keys => tr!("shortcuts"),
             Self::Alerts => tr!("notifications"),
+            Self::Network => tr!("network"),
             Self::Updates => tr!("updates"),
             Self::Agents => tr!("agent-settings"),
             Self::Machines => tr!("hosts"),
@@ -62,6 +66,7 @@ impl Section {
                 tr!("notifications-search-terms")
             }
             Self::Machines => tr!("hosts-search-terms"),
+            Self::Network => tr!("network-search-terms"),
             Self::Agents => tr!("agent-search-terms"),
             Self::Bots => tr!("bots-search-terms"),
         };
@@ -76,6 +81,7 @@ pub fn window() -> Window {
 #[derive(Default)]
 pub struct Panel {
     agent_host: Option<String>,
+    network: Option<network::Form>,
     pub(crate) updates: crate::updates::Updates,
     section: Section,
     query: String,
@@ -177,6 +183,7 @@ impl Panel {
         self.query.clear();
         self.dismiss = false;
         self.agent_host = None;
+        self.network = None;
         let options = Options::new(tr!("settings"))
             .size(858, 580)
             .min_size(680, 448)
@@ -224,6 +231,7 @@ impl Panel {
             }
         }
         if self.dismiss {
+            self.network = None;
             ui.close_window();
             return;
         }
@@ -336,6 +344,7 @@ impl Panel {
                                         Section::Appearance => I::Sun,
                                         Section::Keys => I::Keyboard,
                                         Section::Alerts => I::Bell,
+                                        Section::Network => I::Globe,
                                         Section::Updates => I::Refresh,
                                         Section::Agents => I::Cpu,
                                         Section::Bots => I::MessageSquare,
@@ -410,6 +419,9 @@ impl Panel {
             if self.section != Section::Agents {
                 self.agent_host = None;
             }
+            if self.section != Section::Network {
+                self.network = None;
+            }
             ui.key(self.section, |ui| {
                 ui.scroll().fill().children(|ui| {
                     ui.column()
@@ -424,6 +436,7 @@ impl Panel {
                                 Section::Keys | Section::Machines | Section::Agents => None,
                                 Section::Appearance => Some(tr!("theme-and-colors")),
                                 Section::Alerts => Some(tr!("system-notifications")),
+                                Section::Network => Some(tr!("network-proxy")),
                                 Section::Updates => Some(tr!("update-mode")),
                                 Section::Bots => Some(if m.prefs.host.is_empty() {
                                     tr!("this-computer")
@@ -436,6 +449,12 @@ impl Panel {
                             }
                             match self.section {
                                 Section::General => general(ui, m),
+                                Section::Network => {
+                                    let proxy = &mut m.prefs.settings.proxy;
+                                    self.network
+                                        .get_or_insert_with(|| network::Form::new(proxy))
+                                        .show(ui, proxy);
+                                }
                                 Section::Updates => {
                                     let local = if m.prefs.host.is_empty() {
                                         Some(&*m)
@@ -443,7 +462,11 @@ impl Panel {
                                         peers.get("")
                                     };
                                     let version = local.and_then(|m| m.client.server_version());
-                                    self.updates.show(ui, version.as_deref());
+                                    self.updates.show(
+                                        ui,
+                                        version.as_deref(),
+                                        &m.prefs.settings.proxy,
+                                    );
                                 }
                                 Section::Appearance => appearance(ui, m),
                                 Section::Keys => self.shortcuts(ui, m),

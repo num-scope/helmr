@@ -118,7 +118,7 @@ impl Updates {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, running: Option<&str>) {
+    pub fn show(&mut self, ui: &mut Ui, running: Option<&str>, proxy: &crate::proxy::Settings) {
         self.core.refresh(ui);
         let app = PUBLIC_KEY.is_some() && ENDPOINT.is_some();
         let core = self.core.enabled();
@@ -150,10 +150,10 @@ impl Updates {
                         .clicked()
                     {
                         if app {
-                            self.start(ui, Action::Check);
+                            self.start(ui, Action::Check, proxy);
                         }
                         if core {
-                            self.core.start(ui, CoreAction::Check);
+                            self.core.start(ui, CoreAction::Check, proxy);
                         }
                     }
                 },
@@ -208,6 +208,7 @@ impl Updates {
                                 } else {
                                     Action::Download
                                 },
+                                proxy,
                             );
                         }
                     }
@@ -249,7 +250,7 @@ impl Updates {
                 }
             });
             if install {
-                self.core.start(ui, CoreAction::Install);
+                self.core.start(ui, CoreAction::Install, proxy);
             }
         });
     }

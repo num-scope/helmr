@@ -13,7 +13,7 @@ pub(super) enum Action {
     Install,
 }
 
-fn run(action: Action) -> Result<CoreStatus, String> {
+fn run(action: Action, proxy: &crate::proxy::Settings) -> Result<CoreStatus, String> {
     let mut cmd = Command::new(helmr_client::core_path().ok_or(tr!("local-core-not-found"))?);
     #[cfg(windows)]
     {
@@ -21,6 +21,12 @@ fn run(action: Action) -> Result<CoreStatus, String> {
         cmd.creation_flags(0x08000000);
     }
     cmd.arg("update");
+    if action != Action::Status {
+        proxy.configure_update(
+            &mut cmd,
+            super::ENDPOINT.unwrap_or("https://helmr.wu-clan.cc/updates"),
+        )?;
+    }
     match action {
         Action::Status => {
             cmd.arg("--status");
@@ -78,7 +84,7 @@ impl Core {
         self.status.as_ref()?.available.as_deref()
     }
 
-    pub fn start(&mut self, ui: &Ui, action: Action) {
+    pub fn start(&mut self, ui: &Ui, action: Action, proxy: &crate::proxy::Settings) {
         if self.worker.is_some() || !self.enabled() {
             return;
         }
@@ -88,8 +94,9 @@ impl Core {
             self.error = None;
         }
         let wake = ui.waker();
+        let proxy = proxy.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(run(action));
+            let _ = tx.send(run(action, &proxy));
             wake.wake();
         });
     }
@@ -128,7 +135,7 @@ impl Core {
         let next = self.next.get_or_insert(now + Duration::from_secs(45));
         if now >= *next {
             *next = now + PERIOD;
-            self.start(ui, Action::Status);
+            self.start(ui, Action::Status, &Default::default());
         }
         ui.request_repaint_after(self.next.unwrap().saturating_duration_since(now));
     }
@@ -138,7 +145,7 @@ impl Core {
             .refreshed
             .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
         {
-            self.start(ui, Action::Status);
+            self.start(ui, Action::Status, &Default::default());
         }
     }
 }

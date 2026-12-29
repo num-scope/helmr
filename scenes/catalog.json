@@ -146,6 +146,7 @@
   "语言与智能体": [
     {"key": "followup", "label": "任务进行时发送消息", "preferences": true, "w": 858, "h": 580},
     {"key": "language", "label": "界面语言", "preferences": true, "w": 858, "h": 580, "press": ["语言"]},
+    {"key": "proxy", "label": "自定义网络代理", "preferences": true, "w": 858, "h": 580, "press": ["网络", "代理模式", "自定义", "身份验证"]},
     {"key": "agentsettings", "label": "智能体管理", "preferences": true, "w": 858, "h": 580, "press": ["智能体"]},
     {"key": "agentpath", "label": "可执行文件路径", "preferences": true, "w": 858, "h": 580, "english": true, "press": ["Agents", "Codex executable path"]},
     {"key": "effortzh", "label": "中文界面 · Reasoning effort", "fresh": true, "press": ["Reasoning effort"]},

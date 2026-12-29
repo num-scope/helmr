@@ -24,6 +24,7 @@ mod markdown;
 mod media;
 mod models;
 mod notifications;
+mod proxy;
 mod quick;
 mod settings;
 mod sidebar;
@@ -316,7 +317,7 @@ impl App for Desktop {
         }
         let m = self.model.as_mut().unwrap();
         m.poll();
-        self.settings.updates.tick(ui);
+        self.settings.updates.tick(ui, &m.prefs.settings.proxy);
         if ui.window() == settings::window() {
             self.settings.updates.unsaved =
                 std::iter::once(&*m)

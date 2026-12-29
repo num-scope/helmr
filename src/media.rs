@@ -88,9 +88,9 @@ fn clipboard_file(image: cpui::ClipboardImage) -> Option<PathBuf> {
     Some(path)
 }
 
-fn load(path: &str) -> Option<Bitmap> {
+fn load(path: &str, proxy: &crate::proxy::Settings) -> Option<Bitmap> {
     if http(path) {
-        return remote::load(path);
+        return remote::load(path, proxy);
     }
     let path = Path::new(path);
     let info = path.metadata().ok()?;
@@ -148,6 +148,7 @@ fn decode(bytes: &[u8]) -> Option<Bitmap> {
 pub struct Media {
     viewer: Option<viewer::Viewer>,
     editor: Editor,
+    proxy: crate::proxy::Settings,
     remote: bool,
     cwd: PathBuf,
     cache: HashMap<String, Option<Bitmap>>,
@@ -219,6 +220,14 @@ impl Media {
 
     pub fn enter(&mut self, m: &Model) {
         self.editor.clone_from(&m.prefs.settings.editor);
+        if self.proxy != m.prefs.settings.proxy {
+            self.proxy.clone_from(&m.prefs.settings.proxy);
+            self.cache
+                .retain(|path, image| !http(path) || image.is_some());
+            if self.loading.as_ref().is_some_and(|(path, _)| http(path)) {
+                self.loading = None;
+            }
+        }
         self.remote = !m.prefs.host.is_empty();
         self.cwd = m
             .summaries
@@ -266,11 +275,12 @@ impl Media {
         }
         if self.loading.is_none() {
             let file = path.to_owned();
+            let proxy = self.proxy.clone();
             let (tx, rx) = mpsc::channel();
             let wake = ui.waker();
             self.loading = Some((file.clone(), rx));
             std::thread::spawn(move || {
-                let _ = tx.send(load(&file));
+                let _ = tx.send(load(&file, &proxy));
                 wake.wake();
             });
         }
