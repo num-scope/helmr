@@ -27,6 +27,25 @@ def version(root, name):
     return next(p["version"] for p in json.loads(result)["packages"] if p["name"] == name)
 
 
+def build_windows_desktop(flags, resources):
+    # Velopack shortcuts use icon 0 of the main executable, even with vpk --icon.
+    rc = shutil.which("rc.exe")
+    if not rc:
+        sdk = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10/bin"
+        rc = max(sdk.glob("10.*/x64/rc.exe"), default=None)
+    if not rc:
+        sys.exit("Windows SDK resource compiler (rc.exe) not found")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        shutil.copy2(resources / "Helmr.ico", work)
+        (work / "Helmr.rc").write_text('1 ICON "Helmr.ico"\n', encoding="ascii")
+        subprocess.run([rc, "/nologo", "/fo", "Helmr.res", "Helmr.rc"], cwd=work, check=True)
+        subprocess.run([
+            "cargo", "rustc", *flags, "--bin", "helmr-desktop", "--",
+            "-C", f"link-arg={work / 'Helmr.res'}",
+        ], cwd=ROOT, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("channel", choices=TARGETS)
@@ -41,8 +60,12 @@ def main():
         sys.exit("Core and its CLI must match")
     if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ["GITHUB_REF_NAME"] != f"v{release}":
         sys.exit("Release tag must match the Cargo version")
-    for root in (CORE, ROOT):
-        subprocess.run(["cargo", "build", "--release", "--locked", "--target", target], cwd=root, check=True)
+    flags = ["--release", "--locked", "--target", target]
+    subprocess.run(["cargo", "build", *flags], cwd=CORE, check=True)
+    if sys.platform == "win32":
+        build_windows_desktop(flags, resources)
+    else:
+        subprocess.run(["cargo", "build", *flags], cwd=ROOT, check=True)
 
     out = ROOT / "target/packages" / channel
     out.mkdir(parents=True, exist_ok=True)
@@ -92,8 +115,15 @@ def main():
             subprocess.run(["codesign", "--verify", "--strict", "--deep", check / "Helmr.app"], check=True)
             packaged = check / "Helmr.app/Contents/MacOS"
         elif sys.platform == "win32":
+            import ctypes
+
             shutil.unpack_archive(next(out.glob("*Portable.zip")), check)
             packaged = check / "current"
+            desktop = str(packaged / "helmr-desktop.exe")
+            icon_handle = ctypes.c_void_p()
+            if ctypes.windll.shell32.ExtractIconExW(desktop, 0, ctypes.byref(icon_handle), None, 1) != 1:
+                sys.exit("Cannot extract the shortcut icon from helmr-desktop.exe")
+            ctypes.windll.user32.DestroyIcon(icon_handle)
         else:
             check.mkdir()
             subprocess.run([next(out.glob("*.AppImage")), "--appimage-extract"],
