@@ -58,12 +58,13 @@ enum ProjectAction {
 }
 
 pub(crate) fn row_actions(ui: &mut Ui, label: &str, reveal: bool) -> cpui::Response {
+    let alpha = crate::motion::state(ui, "row-actions", reveal);
     ui.row()
         .w(d::SMALL_CONTROL)
-        .opacity(if reveal { 1. } else { 0. })
+        .opacity(alpha)
         .hover(|s| s.opacity(1.))
         // The ellipsis and plus have wider side bearings than the toolbar glyphs.
-        .children(|ui| crate::sized_icon_button(ui, I::More, label, space::XL))
+        .children(|ui| crate::sized_icon_button(ui, I::More, label, space::XL, None))
 }
 
 fn fold_button(ui: &mut Ui, expandable: bool, folded: bool) -> bool {
@@ -923,18 +924,11 @@ impl Navigation {
     }
 
     fn search_control(&mut self, ui: &mut Ui, m: &Model) {
-        let mut t = ui.theme();
-        t.font_size_sm = d::SEND_ICON as f32 - 2.;
         let hint = crate::actions::search_keys(&m.prefs.settings);
-        if ui.with_theme(t, |ui| {
-            ui.button(tr!("search"))
-                .icon(I::Search)
-                .icon_only()
-                .ghost()
-                .small()
-                .tooltip(tr!("search-shortcut", hint = hint))
-                .clicked()
-        }) {
+        let tooltip = tr!("search-shortcut", hint = hint);
+        if crate::sized_icon_button(ui, I::Search, tr!("search"), d::SEND_ICON, Some(&tooltip))
+            .clicked()
+        {
             self.quick.open(ui);
         }
     }
@@ -1066,7 +1060,7 @@ impl Navigation {
                         if icon(ui, I::Layers, tr!("browse-bot-templates")) {
                             m.bot_pick = Some(crate::bot::Intent::Templates);
                         }
-                        if crate::sized_icon_button(ui, I::Plus, tr!("new-bot"), space::XL)
+                        if crate::sized_icon_button(ui, I::Plus, tr!("new-bot"), space::XL, None)
                             .clicked()
                         {
                             m.bot_pick = Some(crate::bot::Intent::Edit(Default::default()));

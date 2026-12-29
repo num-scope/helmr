@@ -136,20 +136,18 @@ fn icon(ui: &mut Ui, i: I, label: &str) -> bool {
 }
 
 fn icon_button(ui: &mut Ui, i: I, label: &str) -> Response {
-    sized_icon_button(ui, i, label, d::ICON)
+    sized_icon_button(ui, i, label, d::ICON, None)
 }
 
-fn sized_icon_button(ui: &mut Ui, i: I, label: &str, size: i32) -> Response {
-    // CPUI sizes button glyphs two pixels above the control font.
-    let mut theme = ui.theme();
-    theme.font_size_sm = (size - 2) as f32;
+fn sized_icon_button(ui: &mut Ui, i: I, label: &str, size: i32, hint: Option<&str>) -> Response {
+    let mut theme = d::icon_button_theme(ui.theme(), size);
+    theme.control_height = theme.control_height_sm;
     ui.with_theme(theme, |ui| {
         ui.button(label)
             .icon(i)
             .icon_only()
-            .small()
             .ghost()
-            .tooltip(label)
+            .tooltip(hint.unwrap_or(label))
             .response()
     })
 }

@@ -135,6 +135,13 @@ pub fn apply(theme: &mut Theme) {
     theme.radius_lg = radius::PANEL as f32;
 }
 
+// CPUI draws regular button icons 2 px larger than the control font.
+// Its small font also sizes tooltips, so leave that and the user's text scale alone.
+pub fn icon_button_theme(mut theme: Theme, glyph_size: i32) -> Theme {
+    theme.font_size = (glyph_size - 2) as f32;
+    theme
+}
+
 pub fn composer_button(
     ui: &mut Ui,
     label: impl std::fmt::Display,
@@ -142,6 +149,8 @@ pub fn composer_button(
     draw: impl FnOnce(Element<'_, '_, cpui::Button>) -> cpui::Response,
 ) -> cpui::Response {
     let mut theme = ui.theme();
+    theme.muted = theme.border_strong;
+    theme.foreground = theme.foreground.mix(theme.muted_foreground, 0.6);
     // CPUI pads small buttons by 1.25 × spacing. Match the inset of an icon-only button.
     theme.spacing = COMPOSER_INSET as f32 / 1.25;
     ui.with_theme(theme, |ui| {
@@ -201,4 +210,43 @@ pub fn confirm_removal(ui: &mut Ui, label: &str, disabled: bool) -> bool {
     ui.with_theme(confirmation(ui.theme()), |ui| {
         ui.button(label).danger().disabled(disabled).clicked()
     })
+}
+
+#[test]
+fn icon_buttons_keep_the_standard_tooltip_size() {
+    const SIZES: [i32; 3] = [ICON, SEND_ICON, space::XL];
+    struct Toolbar;
+    impl cpui::App for Toolbar {
+        fn ui(&mut self, ui: &mut Ui) {
+            ui.row().children(|ui| {
+                ui.button("Reference").tooltip("New bot");
+                for size in SIZES {
+                    crate::sized_icon_button(ui, IconName::Plus, "New bot", size, None);
+                }
+            });
+        }
+    }
+
+    let mut theme = Theme::light();
+    apply(&mut theme);
+    theme.motion = 0.;
+    let mut ctx = cpui::Context::new(theme);
+    let mut screen = cpui::Offscreen::new(360., 120., 1.).unwrap();
+    ctx.frame(&mut screen, &mut Toolbar);
+    // Keyboard focus shows the same tooltip without waiting for the hover delay.
+    let mut next_tooltip = || {
+        ctx.input.push_key(cpui::Key::Tab);
+        ctx.frame(&mut screen, &mut Toolbar);
+        let tree = ctx.accessibility();
+        let (_, tip) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == cpui::accesskit::Role::Tooltip)
+            .expect("focused button tooltip");
+        tip.bounds().unwrap().size()
+    };
+    let reference = next_tooltip();
+    for size in SIZES {
+        assert_eq!(next_tooltip(), reference, "{size}px icon");
+    }
 }

@@ -326,7 +326,6 @@ pub(super) fn card(
                                     title = title,
                                     file = &file.path
                                 ))
-                                .tooltip(&file.path)
                                 .clicked()
                                 && !expanded.remove(&id)
                             {

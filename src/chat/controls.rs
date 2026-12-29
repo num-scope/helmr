@@ -625,8 +625,7 @@ impl Controls {
             self.filter = None;
             changed = true;
         }
-        let mut theme = ui.theme();
-        theme.font_size = d::ICON as f32;
+        let mut theme = d::icon_button_theme(ui.theme(), d::SEND_ICON);
         // Center the icon without reserving space for a visible label.
         theme.spacing = 0.0;
         theme.secondary = theme
@@ -806,7 +805,7 @@ impl Controls {
                 });
         }
         if loading {
-            ui.spinner().size(d::ICON).aria_label(tr!("loading-models"));
+            d::spinner(ui, d::ICON, tr!("loading-models"));
         }
         if let Some(key) = favorite {
             let stars = &mut m.prefs.favorites;
