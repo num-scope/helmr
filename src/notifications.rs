@@ -1,6 +1,9 @@
 use crate::Model;
 use cpui::{Ui, Waker};
-use std::sync::{Arc, Mutex, mpsc};
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
+};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -23,9 +26,27 @@ pub struct Notice {
 }
 
 #[derive(Clone, Copy, Default)]
+pub enum Preview {
+    #[default]
+    Idle,
+    Sending,
+    Finished(Result<(), &'static str>, Instant),
+}
+
+#[derive(Clone, Copy, Default)]
 pub struct Feedback {
-    pub pending: bool,
-    pub error: Option<&'static str>,
+    pub preview: Preview,
+    pub background_error: Option<&'static str>,
+}
+
+impl Feedback {
+    fn complete(&mut self, preview: bool, result: Result<(), &'static str>) {
+        if preview {
+            self.preview = Preview::Finished(result, Instant::now() + Duration::from_secs(12));
+        } else {
+            self.background_error = result.err();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -58,18 +79,28 @@ impl Center {
         }
     }
 
-    pub fn feedback(&self) -> Feedback {
-        *self.feedback.lock().unwrap()
+    pub fn feedback(&self, ui: &mut Ui) -> Feedback {
+        let mut state = self.feedback.lock().unwrap();
+        if let Preview::Finished(_, until) = state.preview {
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                state.preview = Preview::Idle;
+            } else {
+                ui.request_repaint_after(remaining);
+            }
+        }
+        *state
     }
 
     pub fn preview(&mut self, ui: &Ui) {
-        if self.feedback().pending {
-            return;
+        {
+            let mut state = self.feedback.lock().unwrap();
+            if matches!(state.preview, Preview::Sending) {
+                return;
+            }
+            state.preview = Preview::Sending;
+            state.background_error = None;
         }
-        *self.feedback.lock().unwrap() = Feedback {
-            pending: true,
-            error: None,
-        };
         self.send(
             ui,
             Notice {
@@ -94,23 +125,20 @@ impl Center {
             std::thread::spawn(move || {
                 for (notice, wake) in rx {
                     let result = platform::deliver(notice.title, &notice.body);
-                    let mut state = feedback.lock().unwrap();
-                    if notice.session.is_none() {
-                        state.pending = false;
-                    }
-                    state.error = result.err();
-                    drop(state);
+                    feedback
+                        .lock()
+                        .unwrap()
+                        .complete(notice.session.is_none(), result);
                     wake.wake();
                 }
             });
             tx
         });
         if sender.try_send((notice, ui.waker())).is_err() {
-            let mut state = self.feedback.lock().unwrap();
-            if preview {
-                state.pending = false;
-            }
-            state.error = Some(tr!("notification-busy"));
+            self.feedback
+                .lock()
+                .unwrap()
+                .complete(preview, Err(tr!("notification-busy")));
         }
     }
 }

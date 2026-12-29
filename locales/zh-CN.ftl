@@ -754,6 +754,8 @@ task-completed = 任务完成
 bot-task-failed = 运行异常
 preview-notification = 预览通知
 sending-notification = 正在发送系统通知
+notification-submitted = 系统已接收通知。若未看到横幅，请检查系统通知设置
+notification-submitted-macos = 系统已接收通知。屏幕共享或专注模式可能会隐藏横幅
 
 ## Sidebar
 show-more = 展开更多

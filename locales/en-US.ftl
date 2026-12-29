@@ -802,6 +802,8 @@ task-completed = Task completed
 bot-task-failed = Task failed
 preview-notification = Preview notification
 sending-notification = Sending notification
+notification-submitted = Submitted to the system. If no banner appears, check your notification settings.
+notification-submitted-macos = Submitted to macOS. Screen sharing or Focus may hide the banner.
 
 ## Sidebar
 show-more = Show more

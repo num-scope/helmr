@@ -25,11 +25,11 @@ impl Section {
         Self::Appearance,
         Self::Keys,
         Self::Alerts,
-        Self::Network,
-        Self::Updates,
         Self::Agents,
         Self::Bots,
         Self::Machines,
+        Self::Network,
+        Self::Updates,
     ];
 
     fn name(self) -> &'static str {
@@ -353,12 +353,6 @@ impl Panel {
                             .gap(space::XXS)
                             .children(|ui| {
                                 for section in results {
-                                    if query.is_empty() && section == Section::Agents {
-                                        ui.row()
-                                            .py(space::SM)
-                                            .w_fill()
-                                            .children(|ui| ui.separator());
-                                    }
                                     let icon = match section {
                                         Section::General => I::Settings,
                                         Section::Appearance => I::Sun,
@@ -1077,6 +1071,8 @@ impl Panel {
 }
 
 fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::Center) {
+    use crate::notifications::Preview;
+
     let s = &mut m.prefs.settings;
     let attention = if cfg!(target_os = "macos") {
         tr!("dock-attention")
@@ -1097,7 +1093,7 @@ fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::
             });
         }
     });
-    let status = notifications.feedback();
+    let mut status = notifications.feedback(ui);
     ui.row()
         .w_fill()
         .pt(space::LG)
@@ -1109,15 +1105,36 @@ fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::
                 .small()
                 .outline()
                 .icon(I::Bell)
-                .disabled(status.pending)
+                .disabled(matches!(status.preview, Preview::Sending))
                 .clicked()
             {
                 notifications.preview(ui);
+                status = notifications.feedback(ui);
             }
-            if status.pending {
-                d::spinner(ui, d::ICON, tr!("sending-notification"));
-            } else if let Some(error) = status.error {
-                ui.text(error).type_style(d::CAPTION).muted().w_fill();
+            let message = match status.preview {
+                Preview::Idle => status.background_error,
+                Preview::Sending => {
+                    d::spinner(ui, d::ICON, tr!("sending-notification"));
+                    Some(tr!("sending-notification"))
+                }
+                Preview::Finished(Ok(()), _) if cfg!(target_os = "macos") => {
+                    Some(tr!("notification-submitted-macos"))
+                }
+                Preview::Finished(Ok(()), _) => Some(tr!("notification-submitted")),
+                Preview::Finished(Err(error), _) => Some(error),
+            };
+            if let Some(message) = message {
+                ui.text(message).type_style(d::LABEL).muted().w_fill();
             }
         });
+    if !matches!(status.preview, Preview::Idle) {
+        block(ui, |ui| {
+            detail_row(
+                ui,
+                tr!("notification-preview"),
+                tr!("notification-example"),
+                |_| {},
+            );
+        });
+    }
 }
