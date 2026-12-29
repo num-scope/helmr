@@ -697,23 +697,12 @@ impl Chat {
                 });
             return;
         };
-        let mut history = false;
-        if view.before.is_some() {
-            ui.row().w_fill().justify_center().children(|ui| {
-                history = ui
-                    .button(tr!("load-older-messages"))
-                    .ghost()
-                    .small()
-                    .disabled(view.loading || !m.online)
-                    .clicked();
-            });
-        }
         if self.cache.len() > 300 {
             self.cache.clear();
         }
         let active = m.summaries.get(key).and_then(|s| s.active_turn_id.as_ref());
         let rows = steps::rows(&view.items, active.map(String::as_str), view.interrupted);
-        let list = ui.stack().fill().children(|ui| {
+        let (list, history) = ui.stack().fill().children(|ui| {
             let (list, area) = ui.column().fill().children_with_response(|ui| {
                 ui.list(rows.len())
                     .estimated_row_height(96)
@@ -809,7 +798,41 @@ impl Chat {
                 active.map(String::as_str),
                 modal,
             );
-            list
+            let mut history = false;
+            if let Some(before) = view.before
+                && m.online
+                && view.synced
+                && !modal
+                && let Some(metrics) = ui.scroll_metrics(&list)
+                && metrics.viewport > 0.
+                && metrics.offset <= 160.
+                && (metrics.max_offset() == 0. || !ui.is_scrolled_to_end(&list))
+            {
+                // Leaving the top drops this state, allowing a failed request to be retried.
+                let previous = ui.local_mut(
+                    "history",
+                    || None,
+                    |cursor| match *cursor {
+                        Some(last) if last != before => cursor.take(),
+                        _ => cursor.replace(before),
+                    },
+                );
+                if previous.is_some_and(|cursor| cursor != before) {
+                    // Metrics still describe the previous page. Let row_key restore the anchor.
+                    ui.request_repaint();
+                } else if view.loading || previous.is_none() {
+                    history = !view.loading;
+                    ui.row()
+                        .absolute()
+                        .inset_x(0)
+                        .top(space::XS)
+                        .justify_center()
+                        .children(|ui| {
+                            d::spinner(ui, d::ICON, tr!("loading-older-messages"));
+                        });
+                }
+            }
+            (list, history)
         });
         if ui.is_scrolled_to_end(&list)
             && !modal
