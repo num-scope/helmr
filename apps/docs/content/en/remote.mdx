@@ -1,0 +1,48 @@
+---
+title: SSH hosts
+description: Manage projects from your computer while agents work directly on the machine where the code lives.
+icon: Server
+---
+
+## Check the connection
+
+Replace `build-server` with your SSH alias. Configure the host, port, and other options in your local `~/.ssh/config`.
+
+```text
+Host build-server
+    HostName dev.example.com
+    User developer
+    Port 22
+```
+
+Connect with SSH normally first to verify the host identity and complete authentication. Helmr connects noninteractively. This check should print the remote user and working directory without asking for a password.
+
+```sh
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes build-server 'whoami && pwd'
+```
+
+## Add a host
+
+1. Open the host menu at the bottom of the sidebar and choose **Add host**.
+2. Select an SSH alias or enter `user@host`. Specify the port in SSH configuration.
+3. Select the host. If prompted to install `helmr-core`, verify the host and platform before confirming.
+4. Once connected, add a remote directory such as `/home/developer/web` in **Spaces**.
+
+Release builds include remote service packages for ARM64 and x86_64 on macOS and Linux. If a development build lacks a package, connect from a [packaged app](./install.mdx) or build Core from source on the remote host.
+
+## Check where a task runs
+
+Check the host and project below the input before sending a task. Models, file suggestions, and skills come from that host. For example, `@README` searches the remote project and `/` lists commands and skills from the remote agent.
+
+Choose **This computer** to switch back. Removing a host in **Manage hosts** disconnects it and leaves SSH configuration and remote tasks intact.
+
+## Compare host capabilities
+
+After setting up your `PATH` in the [CLI guide](./cli.mdx), query both hosts.
+
+```sh
+helmr providers
+helmr --host build-server providers
+```
+
+If only the remote host lacks `completions`, update its service. Restarting the local service leaves the remote process unchanged.

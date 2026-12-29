@@ -1,25 +1,29 @@
 import type { Metadata } from "next";
+import { readFileSync } from "node:fs";
 import type { ReactNode } from "react";
 import { DocsLayout } from "fumadocs-ui/layouts/notebook";
 import { RootProvider } from "fumadocs-ui/provider/next";
 import icon from "../../landing/public/assets/helmr.svg";
-import { source } from "../lib/source";
+import { source, english } from "../lib/source";
 import { Brand, Search } from "./navigation";
 import { translations } from "../lib/zh";
 import "./global.css";
 
+const language = readFileSync("../language.js", "utf8");
+
 export const metadata: Metadata = {
-  title: { default: "Helmr 使用文档", template: "%s · Helmr 使用文档" },
   icons: { icon: icon.src },
 };
 
-export default function Layout({ children }: { children: ReactNode }) {
+export function DocsRoot({ lang, children }: { lang: "en" | "zh-CN"; children: ReactNode }) {
+  const docs = lang === "en" ? english : source;
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang={lang} suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: language }} /></head>
       <body>
-        <RootProvider i18n={{ translations }} search={{ SearchDialog: Search }}>
+        <RootProvider i18n={{ locale: lang, translations: lang === "en" ? {} : translations }} search={{ SearchDialog: Search }}>
           <DocsLayout
-            tree={source.getPageTree()}
+            tree={docs.getPageTree()}
             nav={{ mode: "top" }}
             slots={{ navTitle: Brand }}
             githubUrl="https://github.com/num-scope/helmr"

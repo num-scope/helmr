@@ -1,0 +1,39 @@
+---
+title: Spaces, projects, and worktrees
+description: Group related projects into spaces and give parallel changes their own working directories.
+icon: Folders
+---
+
+## Choose a structure
+
+Suppose your website uses separate repositories for the frontend and API. Create a Website space for both. When you need to fix login while building a new frontend page, create a Git worktree for one of those tasks.
+
+| Level | Purpose | Example |
+| --- | --- | --- |
+| Space | Group related projects | Website |
+| Project | Set the agent's working directory | `web`, `api` |
+| Worktree | Check out a branch in a separate directory | `fix/login` |
+| Chat | Keep the context for one task | Reproduce a login failure |
+
+<Screenshot name="spacesEn" alt="In Spaces, select a project or worktree in the sidebar and start a chat." />
+
+## Add a project
+
+In **Spaces**, choose **New space** from the space menu and click **Add project**. Select a local directory or enter the absolute path to the project on the remote host.
+
+Select a project or worktree and start a new chat. Check the host and project below the input before sending your first message.
+
+## Work on two branches at once
+
+1. Open the worktree menu in a Git project with at least one commit. Choose **New worktree**.
+2. Name a new branch such as `fix/login`, or select a local branch that isn't checked out in another worktree.
+3. Verify the directory, create the worktree, and open a new chat there.
+4. Return to the original project to continue your earlier work. To revisit the fix, select its branch under **Open worktree**.
+
+<Callout title="Two chats can edit the same files">
+  Chats in one directory have separate histories but share files. A worktree created from the current commit has its own directory and starts without uncommitted changes or untracked files.
+</Callout>
+
+## Remove a worktree
+
+Wait for tasks in the directory to finish and check its status. Removing the worktree deletes its directory and keeps the branch and commits. Helmr stops if there are changes or extra files. Deal with those files first, then refresh the worktree list.

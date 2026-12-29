@@ -1,0 +1,94 @@
+---
+title: Install and update
+description: Install Helmr on Windows, Linux, or macOS, check for updates, and manage the local service.
+icon: Download
+---
+
+## Choose a package
+
+Open [Helmr releases](https://github.com/num-scope/helmr/releases). Find the file for your system and processor in the latest stable release. If no release is available, build from source below.
+
+| Platform | Filename ending | Installation |
+| --- | --- | --- |
+| Windows x64 | `win-x64-Setup.exe` | Run the installer |
+| Linux x64 | `.AppImage` | Make the file executable and run it from a writable directory |
+| macOS Apple silicon | `osx-arm64-Setup.pkg` | Follow the installer prompts |
+| macOS Intel | `osx-x64-Setup.pkg` | Follow the installer prompts |
+
+The package includes the local service and CLI. On first launch, Helmr starts or connects to the service. Install Git and your agents on the host where tasks run. Remote projects also require a local SSH client.
+
+## Automatic updates
+
+Open **Settings → Updates** to see the desktop and local Core versions. You can update them independently and choose a mode for each.
+
+| Mode | Desktop | Local Core |
+| --- | --- | --- |
+| Automatic | Check, download, and verify automatically. Restart to install. | Check and install compatible releases automatically. |
+| Notify only | Notify when available. Download and install manually. | Notify when available. Click the update button to install. |
+| Off | Check manually | Check manually |
+
+In automatic and notification modes, the desktop checks at launch and every 24 hours while running. Opening settings does not trigger another check.
+
+Core checks about 15 seconds after the service starts and every six hours after that. Checks continue after you quit the desktop app while the service runs.
+
+Click **Check now** to check both components, even when automatic checks are off. The page shows the last check time and links to release notes.
+
+### Update local Core
+
+Use the update button in the Helmr Core section or run [`helmr update`](./cli.mdx#update-local-core). The connection briefly drops as the new engine takes over. The supervisor keeps agents running. Wait for uploads or Git operations to finish before retrying. The supervisor updates when resident agents are released and the service is idle.
+
+Update remote hosts separately. Source builds disable updates by default. If you set `HELMR_CORE`, maintain that binary yourself.
+
+### Update the desktop app
+
+Save unsent drafts and handle attachments before restarting. Local tasks, approvals, uploads, and Git operations can prevent the installer from stopping the service. Finish those first.
+
+The desktop package includes a matching CLI and Core. At startup Helmr prefers a newer, compatible local Core. It uses the bundled version if the protocol is incompatible or local verification fails.
+
+## Run from source
+
+Install [rustup](https://rustup.rs/) and native build tools. On macOS, run `xcode-select --install`. On Windows, install the Visual Studio Desktop development with C++ workload.
+
+```sh
+git clone https://github.com/num-scope/helmr.git
+git clone https://github.com/num-scope/helmr-core.git
+cd helmr
+rustup show active-toolchain
+```
+
+The repositories use relative paths. Check that `../helmr-core/Cargo.toml` exists. Each project pins its Rust toolchain in `rust-toolchain.toml`.
+
+Run `cargo build --locked` in `helmr-core`, then `cargo run --locked` in `helmr`.
+
+### Package the macOS app
+
+The packaging script builds the desktop app, CLI, local service, and remote service packages for macOS and Linux. A full package needs all four targets, even for local use.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin \
+  aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+./scripts/package-macos.sh
+open target/release/Helmr.app
+```
+
+Open **Spaces** and [start a chat](./index.mdx). If the model list is empty, [check the agent configuration](./models.mdx).
+
+### Update a source build
+
+Update both repositories and rerun the packaging script. If you use a copy in Applications, replace it with the new build.
+
+<Callout type="warn" title="The service can keep running after you quit">
+  The service manages tasks and schedules. The desktop app holds unsent drafts. Save drafts before quitting and wait for tasks to finish before restarting the service.
+</Callout>
+
+If the new app requests a service update, [check and restart the service](./cli.mdx#check-and-restart-the-service) on the project host.
+
+### macOS development mode
+
+To enable automatic reloads while editing Helmr, run the following script from the `helmr` root. Install the watcher with `cargo install cargo-watch --locked` if needed.
+
+```sh
+./scripts/dev-macos.sh
+```
+
+A successful build reopens the window. Drafts, pending attachments, and open dialogs defer the reload. Development and release builds share the local service by default.

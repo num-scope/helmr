@@ -1,0 +1,40 @@
+---
+title: Troubleshooting
+description: Identify the host running the task, then check its service, agents, and project directory.
+icon: CircleQuestionMark
+---
+
+## Why does Helmr request a service update?
+
+The app and service run independently. After a rebuild, an earlier service may still be running. [Set up the CLI](./cli.mdx#set-up-the-cli) and check capabilities.
+
+```sh
+helmr providers
+```
+
+If the response lacks `"completions":true`, [update and restart the service](./cli.mdx#check-and-restart-the-service) on the affected host. If only remote projects show the warning, use `--host` to check that host and leave local tasks running.
+
+## Why is the model list empty?
+
+1. Check the host and directory below the input to verify the machine and worktree.
+2. Start the agent in a terminal on that host, sign in, and check [its configuration](./models.mdx).
+3. Clear search and favorites filters in the model picker and click **Reload models**.
+4. If the list is still empty, run `helmr models codex "$PWD"` in the project directory, replacing `codex` with your agent.
+
+## Why is a file, skill, or command missing?
+
+- **Files** — Type more of the filename or relative path after `@`. Check the current worktree and ignore rules. Search skips hidden directories, `node_modules`, and `target`.
+- **Skills** — Choose a model and type `/` followed by the skill name at the start of a line. Check that the skill is installed on the current host, enabled, and available for manual use.
+- **Commands** — Some commands are exclusive to an agent's terminal UI. Some Grok commands appear only after a session starts.
+
+## SSH works in a terminal. Why does Helmr fail?
+
+Interactive SSH can prompt for a password. Helmr needs a noninteractive connection. [Test the alias, keys, and host record](./remote.mdx#check-the-connection). If a compatible service is required, verify the remote platform and review the installation prompt in **Manage hosts**.
+
+## Why can't I remove a worktree?
+
+Wait for tasks in that directory to finish. Run `git status --short` to check for changes or untracked files. Look for other projects nested in that directory. Save anything you need, refresh the worktree list, and retry.
+
+## What happens when I quit?
+
+The host service keeps active and scheduled tasks running after the desktop app closes. Unsent drafts are lost. To stop future scheduled runs, [pause the bot](./bots.mdx#pause-or-delete).

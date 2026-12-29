@@ -1,0 +1,34 @@
+---
+title: Get started with Helmr
+description: Manage coding agents across projects in one window. For your first chat, ask an agent to trace how a familiar project starts.
+icon: Compass
+---
+
+## Before you start
+
+Choose a local project and an agent you can already use in a terminal. [Install Helmr](./install.mdx) if you haven't yet. For a project on a server, [connect over SSH](./remote.mdx) first.
+
+## Start your first chat
+
+1. On first launch, choose your language and check which agents Helmr detects. Sign in from your terminal. Click **Next**, choose a project folder you trust, then click **Open project**. The optional sample question starts as an unsent draft.
+2. If you skipped setup, add or select your project in **Spaces** and click **New chat**.
+3. Choose an agent and model below the message box and review the permissions. Use the sample question or enter the request below and press <kbd>Enter</kbd> to send it.
+
+```text
+Find the application's entry point. Walk me through startup in call order and include the file path for each step. Leave all files unchanged.
+```
+
+## Check the result
+
+Open **Agents** and find the task you just sent. If it needs approval, open the chat and review the proposed action before deciding.
+
+Compare a path in the answer with the files in your project. To ask about the implementation, type `@` followed by the filename, select the suggestion, and ask “How does this file load its configuration?”
+
+## Next steps
+
+<Cards>
+  <Card title="Projects and worktrees" href="/en/projects" description="Give parallel tasks separate working directories." />
+  <Card title="Files, commands, and skills" href="/en/chat" description="Use @ for files and / for agent skills." />
+  <Card title="Create a bot" href="/en/bots" description="Save checks to run on demand or on a schedule." />
+  <Card title="Troubleshooting" href="/en/troubleshooting" description="Fix missing models, service version warnings, and connection errors." />
+</Cards>

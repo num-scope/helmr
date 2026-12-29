@@ -1,0 +1,91 @@
+---
+title: Files, commands, and skills
+description: Reference project files, use agent features, and queue the next message while a task runs.
+icon: MessageSquareText
+---
+
+## Reference files with @
+
+Type `@` followed by a filename or part of a path. For example, `@cht` can match `src/chat.rs`. Suggestions highlight matches, show the parent directory, and end directory names with `/`.
+
+Select a suggestion to insert the project-relative path. Helmr quotes paths that contain spaces.
+
+```text
+Use @src/chat.rs and @src/state.rs to explain how a message gets sent.
+```
+
+Search runs on the project host and respects ignore rules. Remote projects show remote files. Narrow the results by typing more characters.
+
+**A reference inserts a path.** The agent needs permission to read the file. To send a screenshot or a file outside the project, use the paperclip or drag it into a chat that supports attachments.
+
+## Preview HTML in your default browser
+
+After a reply finishes, click **Preview in browser** on the HTML code block or the globe on a local HTML file card. Helmr keeps the source in the chat and opens the page exclusively in your system's default browser.
+
+Code blocks use temporary files. Open the original project file to load styles, scripts, and images from its directory. Only preview content you trust, as the browser can run scripts on the page.
+
+## Find commands and skills with /
+
+Type `/` at the start of a line and enter part of a name. Suggestions distinguish commands from skills and show the agent's description. You can add arguments after selecting a suggestion.
+
+For example, select the installed `audit` skill and describe the review. Helmr sends the invocation in the format expected by the current agent.
+
+| Agent | Invocation | Suggestions |
+| --- | --- | --- |
+| Codex | `$audit` | Skills enabled for this project and configuration |
+| Pi | `/skill:audit` | Commands and skills returned by Pi |
+| Grok | `/audit` | User-invocable skills and commands advertised by the session |
+
+Some commands only work in the agent's native terminal UI. Switching models refreshes suggestions and keeps your draft.
+
+## Continue a chat
+
+Select **Spaces** and expand a project or worktree. The sidebar lists chats you opened in Helmr. Each directory shows up to five, with pinned chats first and others ordered by recent activity.
+
+Click **Show more** to expand one directory and **Collapse** to restore the short list. If a chat ended unexpectedly, follow the recovery prompt.
+
+### Resume a terminal session
+
+1. Select the original host, project, and agent. Choose `/resume` in the input to see saved history for the current directory.
+2. Switch to all directories if necessary. For Codex, you can also limit the list to the same repository.
+3. Filter the loaded chats by title, path, or session ID. When more are available, choose **Load older chats** at the bottom left. The filter stays in place.
+4. Click a chat to resume it, or select it with the arrow keys and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> to dismiss the list. The chat appears under its original project or worktree. Selecting an open session returns to that chat.
+
+History comes from the agent on the selected host. Update the remote service for remote projects. Older Pi sessions without native history remain readable if Helmr already opened them.
+
+## Codex commands
+
+### Speed and context
+
+Select `/fast` to switch between standard and fast speed. The control below the input updates without sending a message. The command is available when the model supports both speeds.
+
+In an idle chat, send `/compact` on its own to reduce the context Codex needs for later turns. Helmr retains the transcript. Wait for compaction to finish before continuing.
+
+### Review changes
+
+Send `/review` to review uncommitted changes. You can add directions such as `/review Check the login flow for missing error handling`. Send the command separately, without attachments or model changes.
+
+## Choose a suggestion
+
+| Action | Keys |
+| --- | --- |
+| Move | <kbd>↑</kbd> or <kbd>↓</kbd>, or <kbd>Ctrl P</kbd> and <kbd>Ctrl N</kbd> |
+| Select | <kbd>Enter</kbd>, <kbd>Tab</kbd>, or click |
+| Dismiss and keep your draft | <kbd>Esc</kbd> |
+
+Selecting `/resume` opens history immediately. Selecting `/fast` changes speed immediately. Other suggestions go into the draft for review.
+
+## Send a follow-up
+
+Choose **Settings → General → Chat → Follow-up behavior**. While the agent works, type a message or attach a file, then click the up arrow or use your usual send shortcut.
+
+- **Queue** (default) sends messages in order after the current task finishes. Choose **Steer** next to a queued message to send it to the current task. Your draft and the order of other messages stay the same.
+- **Steer** adds instructions to the current task in Codex and Pi. Messages queue when using Grok, an older Core, or when the agent is waiting for approval or an answer.
+
+Hover over the arrow to see what will happen. Press <kbd>⌥ Enter</kbd> on macOS or <kbd>Alt Enter</kbd> on Windows and Linux to queue a single message.
+
+**Steer** appears in the queue only when the current task can accept guidance. If the agent accepts a message, it leaves the queue. If the agent declines, the message keeps its place. If the task ends before the agent confirms, Helmr marks the message **Steering unconfirmed**. Check the task before resending it.
+
+<Callout type="warn">
+  **Stop** interrupts the active task and cancels all queued messages in this chat. Withdraw a single message if you want the current task to continue.
+</Callout>

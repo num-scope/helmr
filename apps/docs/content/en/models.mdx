@@ -1,0 +1,84 @@
+---
+title: Agents and models
+description: Check which host runs your project, then choose an agent, a model, and permissions for that directory.
+icon: Cpu
+---
+
+## Check the host configuration
+
+Go to **Settings → Agents** and select the host. Click **Check again** to see versions and executable paths for Codex, Pi, and Grok. Detection only finds the executable. Verify sign-in from a terminal on that host.
+
+- Each switch controls whether the agent appears in new chats. Existing sessions, running tasks, and bots keep working.
+- Expand a row to specify the absolute executable path on the host. All clients using the host pick up the path the next time they start the agent. **Reset** restores automatic detection.
+- If you only see detection results, update Core on that host.
+
+Helmr reads the agent configuration on the execution host. For example, a remote project needs its own Codex installation and configuration even if Codex works on your Mac.
+
+Start the agent in the host's terminal, sign in, and set up your models. These are common paths the service checks.
+
+| Agent | Check installation | Default configuration |
+| --- | --- | --- |
+| Codex | `codex --version` | `~/.codex/config.toml` |
+| Pi | `pi --version` | `~/.pi/agent/settings.json` and `models.json` |
+| Grok | `grok --version` | `~/.grok/config.toml` |
+
+For custom directories, make sure the service sees `CODEX_HOME`, `PI_CODING_AGENT_DIR`, or `GROK_HOME`. Available agents depend on what the host reports.
+
+## Choose a model
+
+1. Start a chat and click the model picker below the input.
+2. Select an agent on the left, or search by provider, model name, or model ID.
+3. If several models share a name, check their providers and profiles. Star frequently used models to save them as favorites.
+4. After changing the agent configuration, click **Reload models**. Check project-specific settings if a project has a different list.
+
+In an existing chat, you can switch between models the current agent supports. Start a new chat to switch agents. Change the model for a bot in its settings.
+
+## Permissions and reasoning effort
+
+After choosing a model, open the permissions menu below the input before the first message or after a task finishes. Changing permissions reconnects the agent and keeps the chat history. The model determines the available effort and speed settings.
+
+**Settings → General → Interface language** lets you follow the system language or select Simplified Chinese or English. **Reasoning effort** and its options always appear in English.
+
+### Codex
+
+For sustained work, open **Reasoning effort**, choose **Persistent**, and send your message. Wait for the task to finish before changing effort. Only supported models show **Persistent**.
+
+| Mode | Approval behavior |
+| --- | --- |
+| Supervised | Read only by default. You approve writes and other actions beyond read access. |
+| Accept edits | Codex edits the workspace directly. You approve actions outside the sandbox. |
+| Auto | Codex edits the workspace and reviews requests for additional permissions. |
+| Full access | Codex runs commands without approval and removes its file and network sandbox restrictions. |
+
+### Grok
+
+**On request** sends permission requests to you. **Auto-approve** lets Grok assess risk and ask when needed. **Always approve** allows every tool call.
+
+### Pi
+
+New chats start in **On request**. Existing read-only chats keep their permissions until you change them after a task finishes.
+
+| Mode | Tools and approvals |
+| --- | --- |
+| Read only | Only `read`, `grep`, `find`, and `ls` are enabled. |
+| On request | Reads and searches run directly. Review and approve each write, edit, or command before it runs. |
+| Full access | Pi can use the read tools plus `write`, `edit`, and `bash` directly. |
+| Use configuration | Pi loads tools, extensions, and MCP servers. Resumed chats may reuse their previous tools. |
+
+**On request** uses the Pi extension bundled with Helmr. If the extension fails to load, Helmr stops sending messages. Pi can access paths available to the current system account. Check paths and commands before approving.
+
+If Pi is locked to **Read only**, check for a Core update on the execution host.
+
+### Restore defaults
+
+Codex and Grok default to **Use configuration**. Select it to clear your preference. Pi remembers only **Read only** and **On request**. For Pi, **Full access** and **Use configuration** require confirmation and apply only to the current chat.
+
+Preferences are separate for each host, project directory, and agent. Each worktree has its own settings. Bots and scheduled tasks do not inherit these preferences.
+
+When you first open terminal history with `/resume`, Helmr uses permissions for the original directory. Chats already open in Helmr retain their own permissions.
+
+<Callout type="warn">
+  Selecting **Full access** or **Always approve** requires confirmation for the current chat. **Use configuration** can also grant broad access through agent settings. For unfamiliar projects, start with **Supervised** or **On request**.
+</Callout>
+
+If a model is missing, [check the host and models with the CLI](./cli.mdx#inspect-hosts-and-sessions).

@@ -1,0 +1,35 @@
+---
+title: Sessions and approvals
+description: Find tasks that need your attention while agents work across several projects.
+icon: ListChecks
+---
+
+## Find a session
+
+Open **Agents** to see sessions on the current host and other connected hosts. Use the filter at the top to see tasks waiting for input, running, in an error state, completed, or idle.
+
+<Screenshot name="agentsEn" alt="The Agents view groups sessions by status. Open a chat to review the steps the agent took." />
+
+- Group by status and check waiting tasks first to unblock other work.
+- Group by space to compare tasks across repositories.
+- Sort by recent activity to resume work, or press <kbd>⌘ K</kbd> on macOS to search.
+
+## Respond to requests
+
+When an agent asks to run a command or edit files, check the action, path, and host in the chat. Choose **Allow once** or **Deny**.
+
+For a question, select an answer or type your own, then submit it. Switching chats leaves the question or approval pending.
+
+## Review or recover a task
+
+Expand individual steps to see commands, output, and file changes. If a session encountered an error, read its last message. Use **Resume** if available, or start a new chat in the same directory and explain what the agent already completed.
+
+<Callout>
+  Stopping a task leaves changes on disk. Check the working tree before retrying to avoid duplicate edits.
+</Callout>
+
+## Close an agent
+
+Hover over the status icon on the right of a tab and click the × that appears. You can also right-click a chat in the sidebar and choose **Close agent**. Check the chat title, host, and project before confirming.
+
+Closing stops the current task and discards queued messages, unsent drafts, and pending attachments. You can’t continue the chat in Helmr afterward. To interrupt the current reply and keep the chat, use the stop button in the composer.

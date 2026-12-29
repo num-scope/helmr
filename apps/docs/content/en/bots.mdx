@@ -1,0 +1,42 @@
+---
+title: Bots and schedules
+description: Save reusable instructions, an agent, and a working project as a bot.
+icon: Bot
+---
+
+## Create a bot
+
+For this example, create a Docs check bot that finds broken local links in the same repository each time.
+
+1. Open **Settings → Bots**, enable bots for the current host, and open **Manage bots**.
+2. Click **New bot**. Enter a name and group, then pick an agent and model.
+3. Select the repository or worktree as the working project. For manual runs, you can follow the current project instead.
+4. Describe the task and save the bot. Run it manually once to check its scope and output.
+
+```text
+Check relative links in Markdown files under docs.
+Report only missing targets. Include the source file, original link, and suggested path.
+Do not visit external sites or edit files.
+```
+
+<Screenshot name="botsEn" alt="Manage bots shows each bot's group, project, and schedule." />
+
+## Save long-term memory
+
+Put recurring context in **Long-term memory**, such as “The docs root is docs and the site is published under /docs/.” Include task-specific details in the chat.
+
+<Callout type="warn">
+  The host stores bot settings and session logs in plain text. Keep tokens, passwords, and private keys out of memory, instructions, and messages.
+</Callout>
+
+## Schedule tasks
+
+Select a fixed project, enable scheduling, describe the task, and choose an hourly, daily, or weekly interval. Turn scheduling off for manual use.
+
+Check the run history under **Chats and tasks**. The host service keeps scheduling work after the desktop window closes. The host must stay available, and runs may incur model charges.
+
+## Pause or delete
+
+- **Pause** prevents new tasks and allows active runs to finish. Resuming starts the interval again from the current time.
+- **Delete** removes the configuration, memory, and schedule. Existing chats remain.
+- Hiding bots in settings leaves schedules active. Pause the bot or disable its schedule to stop new runs.

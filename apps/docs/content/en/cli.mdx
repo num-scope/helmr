@@ -1,0 +1,160 @@
+---
+title: Command line
+description: Use helmr to open the desktop app, manage local and remote sessions, inspect resources, and restart the service.
+icon: Terminal
+---
+
+## Set up the CLI
+
+Every command starts with `helmr`. With the desktop package, running it opens the app. With Core alone, it shows help. Use `helmr --help` for commands and `helmr daemon --help` for local service operations.
+
+The installer leaves your `PATH` unchanged. Add the directory containing the CLI to your terminal's `PATH` using one of the methods below. Keep the companion programs together. For a permanent setup, update your user environment.
+
+### Windows
+
+For the default installation, run this in PowerShell. For the portable package, set `$bin` to the extracted `current` directory.
+
+```powershell
+$bin = Join-Path $env:LOCALAPPDATA "Helmr\current"
+$env:Path = "$bin;$env:Path"
+helmr --version
+```
+
+### Linux
+
+From the directory containing the AppImage, extract it into a temporary directory and use the bundled CLI. Repeat after updating the AppImage.
+
+```sh
+app="$PWD/Helmr-linux-x64.AppImage"
+dir="$(mktemp -d)"
+(cd "$dir" && "$app" --appimage-extract >/dev/null)
+export PATH="$dir/squashfs-root/usr/bin:$PATH"
+```
+
+### macOS
+
+If Helmr is in Applications, use the following path. Otherwise substitute the actual path to `Helmr.app`.
+
+```sh
+export PATH="/Applications/Helmr.app/Contents/MacOS:$PATH"
+```
+
+If you just [packaged the app](./install.mdx) and haven't moved it, run this from the `helmr` repository root.
+
+```sh
+export PATH="$PWD/target/release/Helmr.app/Contents/MacOS:$PATH"
+```
+
+### Build from source
+
+To build only the CLI and service, run these commands from the `helmr` repository root.
+
+```sh
+(cd ../helmr-core && cargo build --release --locked -p helmr-daemon -p helmr-cli)
+export PATH="$(cd ../helmr-core/target/release && pwd):$PATH"
+```
+
+Run `helmr --version` to verify your setup.
+
+## Inspect hosts and sessions
+
+```sh
+helmr --help
+helmr providers
+helmr models codex "$PWD"
+helmr sessions
+```
+
+`providers` lists agents and capabilities. The last argument to `models` is the project directory, here the current directory. `sessions` returns summaries with an `id` for each session.
+
+## Inspect resources
+
+```sh
+helmr resources
+helmr --host build-server resources
+```
+
+Each host manages its own sessions. The `agents` list includes session IDs, status, main process IDs, and resident memory in bytes (`resident_bytes`). Unavailable measurements are `null`. Memory may include shared pages and excludes separate tools launched by agents.
+
+`sleeping` counts sessions that released their processes and can resume on the next message. History stays intact and Helmr never automatically resends messages. Sessions stay resident while running, waiting for approval or input, holding queued messages, or unable to resume.
+
+Set these variables on the host before starting the service. Fully stop and start the service for changes to take effect.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HELMR_IDLE_SECONDS` | `900` | Idle seconds before a session sleeps on the next check. Set to `0` to disable the timer. |
+| `HELMR_MAX_AGENTS` | `32` | Maximum resident sessions per host, from 1 to 1024. |
+| `HELMR_AGENT_MEMORY_MIB` | `0` | Soft limit on total resident memory of main agent processes in MiB. Set to `0` to disable. |
+
+At capacity, the service releases the longest-idle resumable agent first. If that frees too little space, creating or waking a session returns `agent_limit`. Memory checks can be up to 30 seconds apart. Active agents may exceed the soft limit.
+
+## Update local Core
+
+```sh
+helmr version
+helmr update --check
+helmr update
+```
+
+`helmr version` shows the bundled version (`bundled`), selected local version (`installed`), active engine (`running`), supervisor (`holder`), and protocol generation (`protocol`). When stopped, the running versions are `null`. Use `helmr --version` for the CLI itself.
+
+`helmr update --check` reports an available version in `available`. Run `helmr update` to verify and install a compatible Core locally. Both commands leave a stopped service stopped and only work locally.
+
+The new engine reconnects to the original supervisor. Versions can differ until resident agents are released and the service is idle. Use `helmr resources` to inspect resident sessions. For protocol mismatches, upgrade the desktop app or matching CLI first.
+
+## Check and restart the service
+
+When Helmr asks for a service update, check the versions on the host. Development and release builds share a service by default. A previous process can still be running after you rebuild the app.
+
+```sh
+helmr status
+```
+
+If the output includes `holder_pid`, wait for Git operations and uploads to finish, then restart the engine independently.
+
+```sh
+helmr daemon restart
+```
+
+The engine's `pid` changes and `holder_pid` stays the same. The supervisor keeps active agents, approvals, and pending output. Clients disconnect briefly. The supervisor also attempts recovery after an unexpected engine exit.
+
+### Fully restart or stop
+
+A full restart is required when upgrading from a version without independent updates, replacing the supervisor manually, or changing its environment. If you see `daemon not running`, skip the stop command.
+
+<Callout type="warn" title="Wait for active work to finish">
+  Save drafts and quit the desktop app first. **helmr daemon stop** interrupts tasks. The idle-only command refuses to stop during tasks, approvals, Git operations, or uploads.
+</Callout>
+
+```sh
+helmr daemon stop-if-idle
+helmr daemon start
+helmr status
+helmr providers
+```
+
+Check that `pid` changed and the provider reports `"completions":true` before reopening the app. Resume needs `"native_history":true` and Codex compaction needs `"codex_commands":true`. Builds with the same version can expose different capabilities.
+
+## Send and follow a task
+
+Run these commands from the project root. Replace `SESSION_ID` with the `id` returned by the first command.
+
+```sh
+helmr create codex "$PWD"
+helmr send SESSION_ID "Inspect this project in read-only mode and list its entry points"
+helmr watch SESSION_ID
+```
+
+Press <kbd>Ctrl C</kbd> to stop watching. The task continues. To interrupt it, run `helmr interrupt SESSION_ID TURN_ID` using the session ID and its `active_turn_id`.
+
+## Query a remote host
+
+Use your SSH alias and an absolute path on that host.
+
+```sh
+helmr --host build-server status
+helmr --host build-server providers
+helmr --host build-server models codex /home/developer/web
+```
+
+If installation requires confirmation, [manage the host in the desktop app](./remote.mdx). The stop command affects only the host where you run it.

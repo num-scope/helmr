@@ -1,0 +1,8 @@
+{
+  "title": "Documentation",
+  "pages": [
+    "---Getting started---", "index", "install", "models",
+    "---Working with Helmr---", "projects", "chat", "agents", "bots", "remote",
+    "---Reference---", "shortcuts", "cli", "troubleshooting"
+  ]
+}
