@@ -78,6 +78,12 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         collapsed: s["mini"] == true,
         ..Default::default()
     };
+    prefs.settings.language = if s["english"] == true {
+        crate::i18n::Language::English
+    } else {
+        crate::i18n::Language::Chinese
+    };
+    prefs.settings.language.install();
     prefs.workspace.spaces.push("开发空间".into());
     prefs.init_workspace();
     if s["editor"] == "custom" {
@@ -97,9 +103,22 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         prefs.settings.editor.kind = crate::editor::Kind::Cursor;
     }
     prefs.settings.body_size = s["size"].as_i64().unwrap_or(14) as i32;
+    prefs.settings.steer_followups = s["steer"] == true;
     let mut m = Model::new(client::Client::start("".into(), || {}), prefs);
     m.online = true;
     m.providers = vec!["codex".into(), "pi".into(), "grok".into()];
+    if s["preferences"] == true {
+        m.providers.pop();
+        m.agents.supported = Some(true);
+        m.agent_reply(
+            helmr_protocol::Command::InspectProviders {},
+            json!({
+                "codex": {"version": "0.128.0", "path": "/opt/homebrew/bin/codex"},
+                "pi": {"version": "0.75.0", "path": "/Users/demo/.local/bin/pi"}
+            }),
+            None,
+        );
+    }
     let source = ModelSource {
         model_provider: "openai".into(),
         profile: None,
@@ -113,7 +132,7 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
             questions: true,
             turn_options: true,
             model_pick: true,
-            steer: true,
+            steer: matches!(agent, "codex" | "pi"),
             queue: true,
             resume: true,
             permission_change: true,
@@ -132,7 +151,9 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
                 provider_name: "OpenAI".into(),
                 current: true,
                 controls: ModelControls {
-                    effort_levels: vec!["high".into()],
+                    effort_levels: ["low", "medium", "high", "xhigh"]
+                        .map(String::from)
+                        .to_vec(),
                     default_effort: Some("high".into()),
                     ..Default::default()
                 },
@@ -250,6 +271,11 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         }
     }
     m.focus = false;
+    if s["welcome"] == true {
+        m.prefs.onboarding = Some(crate::welcome::Step::Agents);
+        m.agents.supported = Some(true);
+        m.providers.pop();
+    }
     let mut app = Desktop {
         model: Some(m),
         ..Default::default()
@@ -285,6 +311,16 @@ fn render() {
             let mut theme = theme(dark, 0);
             theme.motion = 0.;
             let mut ctx = cpui::Context::new(theme);
+            ctx.set_locale(
+                app.desktop
+                    .model
+                    .as_ref()
+                    .unwrap()
+                    .prefs
+                    .settings
+                    .language
+                    .locale(),
+            );
             let mut surface = cpui::Offscreen::new(
                 s["w"].as_u64().unwrap_or(1240) as f32,
                 s["h"].as_u64().unwrap_or(800) as f32,
@@ -337,8 +373,12 @@ fn render() {
                 }
                 draw(&mut ctx, &mut surface, &mut app);
             }
-            if s["menu"] == true {
-                ctx.input.pointer = Some((110., 143.));
+            if let Some(menu) = s["menu"].as_str() {
+                ctx.input.pointer = Some(match menu {
+                    "agent" => (110., 209.),
+                    "project" => (110., 143.),
+                    _ => panic!("{id}: unknown menu {menu}"),
+                });
                 ctx.frame(&mut surface, &mut app);
                 ctx.input.secondary = true;
                 draw(&mut ctx, &mut surface, &mut app);

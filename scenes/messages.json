@@ -212,6 +212,10 @@
     {"kind": "user", "text": "画一张输入节奏对比图。"},
     {"kind": "assistant", "text": "## 两组输入回放\n\n~~~svg\n<svg width=\"560\" height=\"178\" viewBox=\"0 0 560 178\" xmlns=\"http://www.w3.org/2000/svg\">\n<rect width=\"560\" height=\"178\" rx=\"14\" fill=\"#191c2a\"/>\n<path d=\"M25 37H535M25 72H535M25 107H535M25 142H535\" stroke=\"#36394d\" stroke-width=\"1\"/>\n<path d=\"M26 103 L68 90 L110 108 L152 45 L194 85 L236 70 L278 104 L320 30 L362 59 L404 43 L446 66 L488 37 L530 51\" fill=\"none\" stroke=\"#a39aff\" stroke-width=\"3\"/>\n<path d=\"M26 123 L68 117 L110 120 L152 81 L194 126 L236 102 L278 119 L320 83 L362 91 L404 106 L446 116 L488 93 L530 106\" fill=\"none\" stroke=\"#48d6b3\" stroke-width=\"3\"/>\n<circle cx=\"320\" cy=\"30\" r=\"5\" fill=\"#c0b8ff\"/>\n<circle cx=\"320\" cy=\"83\" r=\"5\" fill=\"#67e3c0\"/></svg>\n\n~~~\n\n紫色为原始输入，绿色为防抖后触发的请求。"}
   ],
+  "htmlview": [
+    {"kind": "user", "text": "在哪里查看完整的对话预览？"},
+    {"kind": "assistant", "text": "在默认浏览器中打开场景页，可以切换深浅主题和对话状态。\n\n[对话场景](../../target/previews/scenes/index.html)"}
+  ],
   "html": [
     {"kind": "user", "text": "做一个防抖参数的设置界面。"},
     {"kind": "assistant", "text": "~~~html\n<section>\n  <h2>搜索设置</h2>\n  <p>在最后一次输入后开始搜索</p>\n  <label>等待时间</label>\n  <input placeholder=\"240 ms\">\n  <button>保存设置</button>\n</section>\n~~~"}

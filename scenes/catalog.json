@@ -17,7 +17,8 @@
     {"key": "bothfold", "label": "只保留状态", "status": "working", "expand": ["-item/demo/2", "-item/demo/3"], "messages": "plan"},
     {"key": "busy", "label": "收起全部步骤", "status": "working", "expand": ["-steps/demo/2"], "messages": "plan"},
     {"key": "stream", "label": "流式回复", "status": "working"},
-    {"key": "queue", "label": "排队与追加消息", "status": "working", "queue": [{"id": "q", "text": "顺便把文档中的时间也改成 240 ms。"}], "draft": "再检查一下粘贴多行文本的情况。", "messages": "plan"},
+    {"key": "queue", "label": "排队与逐条引导", "status": "working", "queue": [{"id": "q1", "text": "测试通过后，把文档中的时间也改成 240 ms。"}, {"id": "q2", "text": "先确认一下中文输入法的组合输入会不会触发搜索。"}], "draft": "再检查一下粘贴多行文本的情况。", "messages": "plan"},
+    {"key": "steer", "label": "引导当前任务", "steer": true, "status": "working", "draft": "先保留现有接口，只修改搜索逻辑。", "messages": "plan"},
     {"key": "elapsed", "label": "总耗时与步骤数", "expand": ["steps/demo/2"]}
   ],
   "交互确认": [
@@ -101,7 +102,7 @@
     {"key": "fence", "label": "补丁代码块", "title": "搜索开发笔记"}
   ],
   "HTML 预览": [
-    {"key": "htmlview", "label": "HTML 静态预览", "title": "搜索开发笔记", "press": ["静态预览"], "messages": "html"},
+    {"key": "htmlview", "label": "默认浏览器打开 HTML 文件", "title": "查看交互原型", "press": ["~在默认浏览器中打开"]},
     {"key": "html", "label": "HTML 源码", "title": "搜索开发笔记", "press": []},
     {"key": "fallback", "label": "无法预览时显示源码", "title": "搜索开发笔记"}
   ],
@@ -137,6 +138,24 @@
     {"key": "minimum", "label": "最小窗口", "status": "working", "w": 740, "h": 500, "messages": "plan"},
     {"key": "largefont", "label": "大号正文", "size": 21, "w": 980}
   ],
+  "首次启动": [
+    {"key": "welcome", "label": "检测本机智能体", "welcome": true, "fresh": true},
+    {"key": "firstproject", "label": "选择项目与示例问题", "welcome": true, "fresh": true, "press": ["下一步", "在输入框中填入示例问题"]},
+    {"key": "welcomeen", "label": "英文界面 · 最小窗口", "welcome": true, "fresh": true, "english": true, "w": 740, "h": 500}
+  ],
+  "语言与智能体": [
+    {"key": "followup", "label": "任务进行时发送消息", "preferences": true, "w": 858, "h": 580},
+    {"key": "language", "label": "界面语言", "preferences": true, "w": 858, "h": 580, "press": ["语言"]},
+    {"key": "agentsettings", "label": "智能体管理", "preferences": true, "w": 858, "h": 580, "press": ["智能体"]},
+    {"key": "agentpath", "label": "可执行文件路径", "preferences": true, "w": 858, "h": 580, "english": true, "press": ["Agents", "Codex executable path"]},
+    {"key": "effortzh", "label": "中文界面 · Reasoning effort", "fresh": true, "press": ["Reasoning effort"]},
+    {"key": "efforten", "label": "英文界面 · Reasoning effort", "english": true, "fresh": true, "press": ["Reasoning effort"]}
+  ],
+  "关闭智能体": [
+    {"key": "closehover", "label": "悬浮标签页状态", "title": "优化快速搜索", "press": ["~关闭智能体「优化快速搜索」"], "messages": "steps", "w": 1040, "h": 648},
+    {"key": "closemenu", "label": "侧栏右键菜单", "menu": "agent", "messages": "steps", "w": 1040, "h": 648},
+    {"key": "closeagent", "label": "关闭前确认任务和草稿", "status": "working", "title": "优化快速搜索", "draft": "请再检查一下搜索结果的排序", "press": ["关闭智能体「优化快速搜索」"], "messages": "plan", "w": 1040, "h": 648}
+  ],
   "编辑器选择": [
     {"key": "choose", "label": "切换外部编辑器", "preferences": true, "w": 858, "h": 580, "press": ["外部编辑器"]},
     {"key": "editor", "label": "选择外部编辑器", "preferences": true, "w": 858, "h": 580},
@@ -149,9 +168,9 @@
     {"key": "plus", "label": "使用 +行 参数", "preferences": true, "w": 858, "h": 580, "arg": "plus", "editor": "custom"}
   ],
   "项目菜单": [
-    {"key": "menuwinc", "label": "默认右键菜单", "menu": true, "messages": "steps"},
-    {"key": "projectmenu", "label": "项目右键菜单", "menu": true, "editor": "code", "messages": "steps"},
-    {"key": "menucursor", "label": "使用 Cursor 打开", "menu": true, "editor": "cursor", "messages": "steps"},
-    {"key": "menucustom", "label": "使用自定义编辑器打开", "menu": true, "editor": "custom", "messages": "steps"}
+    {"key": "menuwinc", "label": "默认右键菜单", "menu": "project", "messages": "steps"},
+    {"key": "projectmenu", "label": "项目右键菜单", "menu": "project", "editor": "code", "messages": "steps"},
+    {"key": "menucursor", "label": "使用 Cursor 打开", "menu": "project", "editor": "cursor", "messages": "steps"},
+    {"key": "menucustom", "label": "使用自定义编辑器打开", "menu": "project", "editor": "custom", "messages": "steps"}
   ]
 }
