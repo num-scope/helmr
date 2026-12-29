@@ -6,12 +6,12 @@ icon: Bot
 
 ## Create a bot
 
-For this example, create a Docs check bot that finds broken local links in the same repository each time.
+Use the Docs audit template to check project documentation. You can edit the suggested name, avatar, group and instructions before saving.
 
 1. Open **Settings → Bots**, enable bots for the current host, and open **Manage bots**.
-2. Click **New bot**. Enter a name and group, then pick an agent and model.
-3. Select the repository or worktree as the working project. For manual runs, you can follow the current project instead.
-4. Describe the task and save the bot. Run it manually once to check its scope and output.
+2. Click **Templates** and select **Docs audit**. Review its scope, approach, deliverables and limits, then click **Use template**. You can also choose **Start from scratch**.
+3. Pick an agent and model. Select the repository or worktree as the working project. For manual runs, the bot can follow the current project.
+4. Review the instructions and click **Create and open**. Send the following message to check the results.
 
 ```text
 Check relative links in Markdown files under docs.
@@ -21,20 +21,36 @@ Do not visit external sites or edit files.
 
 <Screenshot name="botsEn" alt="Manage bots shows each bot's group, project, and schedule." />
 
+## Choose a template
+
+| Group | Templates and uses |
+| --- | --- |
+| Development and debugging | **Code review** finds new defects, **Debugging** traces failures and **Performance analysis** designs repeatable benchmarks. |
+| Testing and UX | **Regression testing** verifies existing behavior. **UI review** checks window sizes, themes and keyboard navigation. |
+| Releases and maintenance | **Docs audit** checks instructions against the code, **Release checks** identifies blockers and **Project brief** summarizes progress with sources. |
+
+Search by task. For example, “build diagnostics” finds **Debugging** and “API review” finds **Code review**. Use the arrow keys and press Enter to view details. The example message is never sent automatically.
+
+**Docs audit** and **Project brief** include suggested weekly tasks. Scheduling starts off. The limits in each template guide the bot's behavior. Agent settings control actual permissions.
+
+For occasional work such as refactoring advice, architecture tours, requirements, issue triage, task breakdowns, getting started guides, translation or decision records, ask in chat. Existing bots keep their settings.
+
 ## Chat with a bot
 
 - In the **Bots** sidebar, click a bot to open or resume its main chat. Click the plus button next to its name to start a separate task.
-- In a new chat, select **Bots** in the composer and choose a bot. Follow-up messages stay in the same task. You can switch back to a regular chat before sending.
-- Type `/bot` or `/机器人` to search for bots. Use the composer picker to keep an existing draft.
+- In a new chat, type `@` followed by a bot's name or use `/bot` to select a bot. Follow-up messages stay in the same task.
+- To keep an existing draft, put `/bot` and a space before the text and run the command. Before sending, you can run `/bot` again and choose **Switch to regular chat**.
 
 ## Delegate from a chat
 
-1. Click **Delegate to bot** below a reply. You can also quote a user message, a code block or the changes from a turn. To start without a quote, pick a bot in the composer.
-2. Check the bot, project, draft and attachments. Add instructions and click **Delegate**. Helmr asks you to confirm a different working folder. The bot receives only this draft, the selected quote and attachments, along with its own instructions and memory.
+1. To include part of a message, select the text and click **Quote**. Choose a bot with `@` or `/bot`. To include an entire code block or the changes from a turn, use the delegation button in the corresponding toolbar.
+2. Check the bot, project, draft and attachments. Add instructions and click **Delegate**. Helmr asks you to confirm a different working folder. Clicking **Cancel** before delegation keeps the draft, quote and attachments. The bot receives only this draft, the selected quote and attachments, along with its own instructions and memory.
 3. Continue the original chat while the task runs. Use the task card to review approvals, answer questions or stop that task. Click **Open task** for its full history. Return to the source chat from the top of the task.
 4. Click **Quote result** to append the reply to your draft. Edit it before sending or choose another bot to continue the work.
 
-Links between tasks and their source chats are saved on this computer, separately for each host. Other clients can still open the independent chat from the bot’s task list.
+If a turn fails, click **Retry** at the bottom right of the card or use the retry icon below the error in the task chat. Helmr resends that turn’s request and attachments in the same task and keeps your current draft. If the session has failed, **Retry in new task** sends the request to the same bot in the original project. Check for any changes the previous attempt made before retrying.
+
+Links between tasks and their source chats are saved on this computer, separately for each host. When you reconnect or reopen the app, Helmr checks pending deliveries with the host without resending them. If completion notifications are on, you’ll also get a reminder for tasks that finished while you were away. Other clients can still open the independent chat from the bot’s task list.
 
 ## Save long-term memory
 
