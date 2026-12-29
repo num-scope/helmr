@@ -8,6 +8,7 @@ mod turns;
 use super::{I, Model, brand, icon};
 use crate::design::{self as d, Typography, radius, space};
 use crate::markdown::{Document, literal};
+use crate::state::SendMode;
 use cpui::{Key, Response, Ui};
 use helmr_protocol::{Item, Kind, State, Status};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +22,65 @@ pub struct Chat {
     pub bots: crate::bot::Panel,
     controls: controls::Controls,
     composing: bool,
+}
+
+fn composer_button(
+    ui: &mut Ui,
+    icon: I,
+    label: &str,
+    hint: &str,
+    enabled: bool,
+    busy: bool,
+) -> bool {
+    let t = ui.theme();
+    let stop = matches!(icon, I::Stop);
+    ui.key(("composer-action", stop), |ui| {
+        ui.stack()
+            .size(d::ROW, d::ROW)
+            .items_center()
+            .justify_center()
+            .children(|ui| {
+                let hit = ui
+                    .button("")
+                    .aria_label(label)
+                    .ghost()
+                    .w_fill()
+                    .disabled(!enabled)
+                    .tooltip(hint)
+                    .response();
+                let bg = if hit.hovered() && enabled {
+                    if stop { t.danger.alpha(0.18) } else { t.accent }
+                } else if stop {
+                    t.foreground.alpha(0.12)
+                } else if enabled {
+                    t.foreground
+                } else {
+                    t.foreground.alpha(0.23)
+                };
+                let ink = if !stop {
+                    t.background
+                } else if enabled {
+                    t.foreground
+                } else {
+                    t.muted_foreground
+                };
+                ui.canvas(d::ROW, d::ROW)
+                    .pointer_events_none()
+                    .paint(move |p| {
+                        let size = d::ROW as f32;
+                        let glyph = d::SEND_ICON as f32;
+                        let inset = (size - glyph) / 2.;
+                        p.rounded(cpui::Rect::new(0., 0., size, size), size / 2., bg);
+                        if !busy {
+                            p.icon(icon, cpui::Rect::new(inset, inset, glyph, glyph), ink);
+                        }
+                    });
+                if busy {
+                    ui.spinner().size(d::ICON).aria_label(tr!("sending"));
+                }
+                hit.clicked()
+            })
+    })
 }
 
 impl Chat {
@@ -184,6 +244,9 @@ impl Chat {
             return;
         };
         let mut cancel = None;
+        let mut steer = None;
+        let can_steer = m.steer_turn(key).is_some();
+        let steering = view.steering();
         let t = ui.theme();
         ui.column()
             .w_fill()
@@ -195,7 +258,8 @@ impl Chat {
                 let visible = if ui.window_size().1 < 540. { 1 } else { 3 };
                 ui.scroll()
                     .w_fill()
-                    .max_h(d::SMALL_CONTROL * visible)
+                    .gap(space::XS)
+                    .max_h(d::SMALL_CONTROL * visible + space::XS * (visible - 1))
                     .children(|ui| {
                         for (i, message) in view.queue.iter().enumerate() {
                             ui.row()
@@ -204,9 +268,27 @@ impl Chat {
                                 .gap(space::SM)
                                 .h(d::SMALL_CONTROL)
                                 .children(|ui| {
-                                    ui.text(format!("排队 {}/{}", i + 1, view.queue.len()))
-                                        .type_style(d::CAPTION)
-                                        .muted();
+                                    let position = tr!(
+                                        "queued-position",
+                                        index = i + 1,
+                                        total = view.queue.len()
+                                    );
+                                    let (_, marker) = ui
+                                        .row()
+                                        .gap(space::XS)
+                                        .items_center()
+                                        .children_with_response(|ui| {
+                                            ui.icon(I::Clock)
+                                                .size(d::STATUS_ICON)
+                                                .text_color(t.muted_foreground);
+                                            ui.text(format_args!("{}/{}", i + 1, view.queue.len()))
+                                                .type_style(d::CAPTION)
+                                                .muted()
+                                                .aria_label(&position);
+                                        });
+                                    if marker.hovered() {
+                                        ui.tooltip(&marker, &position);
+                                    }
                                     if !message.attachments.is_empty() {
                                         ui.icon(I::Paperclip).size(d::STATUS_ICON);
                                         ui.text(message.attachments.len())
@@ -232,15 +314,35 @@ impl Chat {
                                             );
                                         }
                                     }
-                                    if d::removal(ui, |ui| {
-                                        ui.button("撤回")
+                                    let disabled = !m.online
+                                        || !view.synced
+                                        || m.pending.contains(&message.id)
+                                        || message.steering.is_some();
+                                    if message.steering.is_some() {
+                                        ui.spinner()
+                                            .size(d::STATUS_ICON)
+                                            .aria_label(tr!("sending"));
+                                    }
+                                    if can_steer {
+                                        let button = ui
+                                            .button(tr!("steer"))
                                             .outline()
                                             .small()
-                                            .disabled(
-                                                !m.online
-                                                    || !view.synced
-                                                    || m.pending.contains(&message.id),
-                                            )
+                                            .aria_label(tr!("steer-queued", index = i + 1))
+                                            .disabled(disabled || steering)
+                                            .response();
+                                        if button.hovered() {
+                                            ui.tooltip(&button, tr!("steer-action"));
+                                        }
+                                        if button.clicked() {
+                                            steer = Some(message.id.clone());
+                                        }
+                                    }
+                                    if d::removal(ui, |ui| {
+                                        ui.button(tr!("withdraw"))
+                                            .outline()
+                                            .small()
+                                            .disabled(disabled)
                                             .clicked()
                                     }) {
                                         cancel = Some(message.id.clone());
@@ -249,7 +351,9 @@ impl Chat {
                         }
                     });
             });
-        if let Some(id) = cancel {
+        if let Some(id) = steer {
+            m.steer_queued(id);
+        } else if let Some(id) = cancel {
             m.cancel_queued(id);
         }
     }
@@ -270,7 +374,8 @@ impl Chat {
             && m.summaries
                 .get(&key)
                 .is_some_and(|s| s.active_turn_id.is_none());
-        let queue = working && m.timelines.get(&key).is_some_and(|t| t.can_queue);
+        let queue = working && !connecting && m.timelines.get(&key).is_some_and(|t| t.can_queue);
+        let steer = queue && m.prefs.settings.steer_followups && m.steer_turn(&key).is_some();
         let queued = m.timelines.get(&key).map_or(0, |t| t.queue.len());
         let full = queue && queued >= helmr_protocol::MAX_QUEUED;
         let hidden = fresh && m.all_agents_hidden() && m.choice().is_none();
@@ -345,14 +450,21 @@ impl Chat {
             .drafts
             .get(m.compose_key())
             .is_some_and(|text| commands::argument(text, "/resume").is_some());
+        let force_queue = option_enter && queue && !resume;
+        let mode = if !working || resume {
+            SendMode::Start
+        } else if steer && !force_queue {
+            SendMode::Steer
+        } else {
+            SendMode::Queue
+        };
+        let steering =
+            mode == SendMode::Steer && m.timelines.get(&key).is_some_and(|v| v.steering());
         let entered = handle_keys
-            && (if working && !resume {
-                queue && option_enter
-            } else {
-                !option_enter
-            })
             && !ui.input().shift
-            && (queue || !m.prefs.settings.command_enter || ui.input().command)
+            && (!working || queue || resume)
+            && (force_queue
+                || (!option_enter && (!m.prefs.settings.command_enter || ui.input().command)))
             && self
                 .input
                 .as_ref()
@@ -386,18 +498,20 @@ impl Chat {
                     let has_input = m.files.get(&m.file_key()).is_some_and(|f| !f.is_empty());
                     let editor = m.compose_key().to_owned();
                     let draft = m.drafts.entry(editor.clone()).or_default();
-                    let placeholder = if full {
-                        "队列已满，可先写下消息…"
+                    let placeholder = if steer {
+                        tr!("steer-placeholder")
+                    } else if full {
+                        tr!("queue-full-placeholder")
                     } else if queue {
-                        "写下下一条消息，按 ⌥↵ 排队…"
+                        tr!("queue-message-placeholder")
                     } else if connecting {
-                        "正在连接智能体，可先写下消息…"
+                        tr!("connecting-placeholder")
                     } else if working {
-                        "先写下下一条消息，当前任务结束后再发送…"
+                        tr!("working-placeholder")
                     } else if fresh {
-                        "描述任务，@ 引用文件，/ 选择命令或技能"
+                        tr!("new-chat-placeholder")
                     } else {
-                        "继续对话，@ 引用文件，/ 选择命令或技能"
+                        tr!("reply-placeholder")
                     };
                     let r = ui.column().w_fill().px(space::XS).children(|ui| {
                         ui.with_theme(t.with_font_size(m.prefs.settings.body_size), |ui| {
@@ -445,7 +559,9 @@ impl Chat {
                             model_error.unwrap_or(tr!("select-a-model-first"))
                         });
                     }
-                    let can_send = ready && (!draft.trim().is_empty() || has_input);
+                    let has_draft = !draft.trim().is_empty() || has_input;
+                    let can_send =
+                        ready && has_draft && !steering && !(mode == SendMode::Queue && full);
                     if pasted && !modal {
                         self.media.paste(ui, m);
                     }
@@ -464,86 +580,67 @@ impl Chat {
                                 });
                             if connecting {
                                 ui.spinner();
-                            } else if working {
-                                if resume {
-                                    let pressed =
-                                        ui.button("执行").outline().disabled(!can_send).clicked();
-                                    send = can_send && (entered || pressed);
-                                } else if queue {
-                                    let pressed = ui
-                                        .button("排队")
-                                        .outline()
-                                        .disabled(!can_send || full)
-                                        .clicked();
-                                    send = can_send && !full && (entered || pressed);
-                                }
-                                let stop = ui
-                                    .button("停止")
-                                    .icon(I::Stop)
-                                    .outline()
-                                    .disabled(!m.online);
-                                let stop = if queued > 0 {
-                                    stop.tooltip(format!("同时取消 {queued} 条排队消息"))
-                                } else {
-                                    stop
-                                };
-                                if stop.clicked() {
-                                    m.interrupt();
-                                }
-                            } else {
-                                let bg = if can_send {
-                                    t.foreground
-                                } else {
-                                    t.foreground.alpha(0.23)
-                                };
-                                let hint = if !m.online {
-                                    "等待后台连接"
-                                } else if fresh && m.providers.is_empty() {
-                                    "请先配置智能体"
-                                } else if needs_agent {
-                                    "请先选择模型"
-                                } else if let Some(message) = model_error {
-                                    message
-                                } else if !m.prefs.settings.command_enter {
-                                    "Enter 发送 · Shift + Enter 换行"
-                                } else if cfg!(target_os = "macos") {
-                                    "⌘ Enter 发送 · Shift + Enter 换行"
-                                } else {
-                                    "Ctrl + Enter 发送 · Shift + Enter 换行"
-                                };
-                                let pressed = ui.stack().size(d::ROW, d::ROW).children(|ui| {
-                                    let response = ui
-                                        .button("发送消息")
-                                        .aria_label("发送消息")
-                                        .icon(I::ArrowUp)
-                                        .icon_only()
-                                        .ghost()
-                                        .disabled(!can_send)
-                                        .tooltip(hint)
-                                        .response();
-                                    ui.column()
-                                        .fill()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded_full()
-                                        .bg(if response.hovered() && can_send {
-                                            t.accent
-                                        } else {
-                                            bg
-                                        })
-                                        .children(|ui| {
-                                            if m.pending.contains(&key) {
-                                                ui.spinner().size(d::ICON).aria_label("发送中");
-                                            } else {
-                                                ui.icon(I::ArrowUp)
-                                                    .size(d::SEND_ICON)
-                                                    .text_color(t.background);
-                                            }
-                                        });
-                                    response.clicked()
-                                });
-                                send = can_send && (entered || pressed);
+                                return;
                             }
+                            if working {
+                                let hint = if queued > 0 {
+                                    tr!("stop-cancels-queue", queued = queued)
+                                } else {
+                                    tr!("stop").to_string()
+                                };
+                                if composer_button(ui, I::Stop, tr!("stop"), &hint, m.online, false)
+                                {
+                                    m.interrupt();
+                                    return;
+                                }
+                                if !has_draft || (!resume && !queue) {
+                                    return;
+                                }
+                            }
+                            let label = match mode {
+                                SendMode::Start if resume => tr!("run"),
+                                SendMode::Start => tr!("send-message"),
+                                SendMode::Queue => tr!("queue"),
+                                SendMode::Steer => tr!("steer"),
+                            };
+                            let hint = if !m.online {
+                                tr!("waiting-for-core")
+                            } else if hidden {
+                                tr!("agents-disabled-hint")
+                            } else if fresh && m.providers.is_empty() {
+                                tr!("set-up-an-agent-first")
+                            } else if needs_agent {
+                                tr!("select-a-model-first")
+                            } else if let Some(message) = model_error {
+                                message
+                            } else if resume {
+                                tr!("resume-description")
+                            } else if mode == SendMode::Steer {
+                                tr!("steer-action")
+                            } else if mode == SendMode::Queue {
+                                if full {
+                                    tr!("queue-full-placeholder")
+                                } else if m.prefs.settings.steer_followups && !force_queue {
+                                    tr!("steer-fallback")
+                                } else {
+                                    tr!("queue-action")
+                                }
+                            } else if !m.prefs.settings.command_enter {
+                                tr!("enter-hint")
+                            } else if cfg!(target_os = "macos") {
+                                tr!("command-enter-hint")
+                            } else {
+                                tr!("ctrl-enter-hint")
+                            };
+                            let pressed = composer_button(
+                                ui,
+                                I::ArrowUp,
+                                label,
+                                hint,
+                                can_send,
+                                m.pending.contains(&key),
+                            );
+                            send = can_send && (entered || pressed);
                         });
                 });
             if modal || typing || entered || send || !m.online || (fresh && m.pending.contains(""))
@@ -561,7 +658,7 @@ impl Chat {
         if send {
             m.error.clear();
             m.focus = true;
-            m.send(working);
+            m.send(mode);
         }
     }
 
@@ -784,7 +881,13 @@ impl Chat {
                     .gap(space::SM)
                     .items_center()
                     .children(|ui| {
-                        ui.text("未发送").type_style(d::CAPTION).muted();
+                        ui.text(if item.meta["steer"] == true {
+                            tr!("steer-unconfirmed")
+                        } else {
+                            tr!("unsent")
+                        })
+                        .type_style(d::CAPTION)
+                        .muted();
                         ui.text(&item.text)
                             .type_style(d::LABEL)
                             .muted()

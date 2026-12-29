@@ -548,6 +548,20 @@ fn general(ui: &mut Ui, m: &mut Model) {
                         );
                     });
             });
+            ui.separator();
+            let detail = if m.prefs.settings.steer_followups {
+                tr!("steer-description")
+            } else {
+                tr!("queue-description")
+            };
+            detail_row(ui, tr!("follow-up-behavior"), detail, |ui| {
+                ui.segmented(&mut m.prefs.settings.steer_followups)
+                    .small()
+                    .children(|g| {
+                        g.item(false, tr!("queue"));
+                        g.item(true, tr!("steer"));
+                    });
+            });
         });
     });
     heading(ui, tr!("external-editor"));

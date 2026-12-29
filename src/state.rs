@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SendMode {
+    Start,
+    Queue,
+    Steer,
+}
+
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
@@ -324,7 +331,8 @@ impl Model {
             .cloned()
     }
 
-    pub fn send(&mut self, queue: bool) {
+    pub fn send(&mut self, mode: SendMode) {
+        let follow_up = mode != SendMode::Start;
         let key = self.prefs.selected.clone();
         let text = self
             .drafts
@@ -333,7 +341,7 @@ impl Model {
             .unwrap_or_default();
         let file_key = self.file_key();
         let attachments = self.files.get(&file_key).cloned().unwrap_or_default();
-        if queue && key.is_empty()
+        if follow_up && key.is_empty()
             || (text.trim().is_empty() && attachments.is_empty())
             || self.pending.contains(&key)
         {
@@ -343,7 +351,7 @@ impl Model {
         if compact
             && (!self.completions.codex_commands
                 || key.is_empty()
-                || queue
+                || follow_up
                 || !attachments.is_empty())
         {
             self.error = if !self.completions.codex_commands {
@@ -429,7 +437,7 @@ impl Model {
                 self.uncertain.insert(op_id, (key, text));
             }
         } else if let Some(s) = self.summaries.get(&key) {
-            let turn_id = if queue {
+            let turn_id = if follow_up {
                 if !matches!(s.status, Status::Working | Status::Blocked)
                     || !self
                         .timelines
@@ -449,13 +457,18 @@ impl Model {
             let op_id = id();
             if self.submit(Cmd::Send {
                 session: key.clone(),
-                turn: if queue || compact {
+                turn: if follow_up || compact {
                     None
                 } else {
                     self.options.get(&key).cloned().map(Box::new)
                 },
                 op_id: op_id.clone(),
-                mode: if queue { "queue" } else { "start" }.into(),
+                mode: match mode {
+                    SendMode::Start => "start",
+                    SendMode::Queue => "queue",
+                    SendMode::Steer => "steer",
+                }
+                .into(),
                 turn_id,
                 text: self.skill_aliases.get(&key).map_or_else(
                     || text.clone(),
@@ -466,6 +479,29 @@ impl Model {
                 self.pending.insert(key.clone());
                 self.uncertain.insert(op_id, (key, text));
             }
+        }
+    }
+
+    pub fn steer_turn(&self, session: &str) -> Option<&str> {
+        let s = self.summaries.get(session)?;
+        if s.status != Status::Working || !self.capabilities.get(&s.provider)?.steer {
+            return None;
+        }
+        s.active_turn_id.as_deref()
+    }
+
+    pub fn steer_queued(&mut self, item_id: String) {
+        let session = &self.prefs.selected;
+        let Some(turn_id) = self.steer_turn(session) else {
+            return;
+        };
+        if self.submit(Cmd::SteerQueued {
+            session: session.clone(),
+            op_id: id(),
+            turn_id: turn_id.into(),
+            item_id: item_id.clone(),
+        }) {
+            self.pending.insert(item_id);
         }
     }
 
@@ -871,7 +907,7 @@ impl Model {
                                 self.bind_draft(&key);
                                 self.summary(info.summary);
                                 self.select(key);
-                                self.send(false);
+                                self.send(SendMode::Start);
                             }
                         }
                         Cmd::Subscribe { session, .. } => {
@@ -919,7 +955,7 @@ impl Model {
                                 }
                             }
                         }
-                        Cmd::CancelQueued { item_id, .. } => {
+                        Cmd::CancelQueued { item_id, .. } | Cmd::SteerQueued { item_id, .. } => {
                             self.pending.remove(&item_id);
                         }
                         Cmd::Approve { action_id, .. } | Cmd::Answer { action_id, .. } => {
@@ -992,11 +1028,16 @@ impl Model {
                         let Some(key) = d["session"].as_str() else {
                             continue;
                         };
-                        if let Some(t) = self.timelines.get_mut(key)
-                            && t.apply(&name, &d).is_none()
-                            && key == self.prefs.selected
-                        {
-                            self.subscribe(true);
+                        if let Some(t) = self.timelines.get_mut(key) {
+                            let rejected = name == "queue.steering"
+                                && d["attempt"].is_null()
+                                && t.synced
+                                && d["seq"].as_u64() == Some(t.seq + 1);
+                            if t.apply(&name, &d).is_none() && key == self.prefs.selected {
+                                self.subscribe(true);
+                            } else if rejected && key == self.prefs.selected {
+                                self.toast = Some(tr!("queued-steer-rejected").into());
+                            }
                         }
                     }
                 },
