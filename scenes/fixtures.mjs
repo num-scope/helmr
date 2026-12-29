@@ -20,3 +20,32 @@ export const scenes = Object.values(groups).flat().map(s => {
   const items = messages[s.messages ?? s.key] ?? [];
   return { ...s, items, draft: s.key === "longdraft" ? longDraft : s.draft };
 });
+
+// Shared by the landing page and the docs. Keep the captures at the site's 2× dimensions.
+export const website = [false, true].flatMap(english => {
+  const text = (zh, en) => english ? en : zh;
+  const items = structuredClone(messages.steps);
+  if (english) {
+    items.find(i => i.kind === "user").text = "Increase the search delay to 240 ms and test the boundaries.";
+    items.find(i => i.kind === "assistant").text = "Search now waits **240 ms**. Clearing the input is still instant. All three tests passed.";
+  }
+  const dev = text("开发", "Development");
+  const docs = text("文档", "Documentation");
+  const bots = [
+    ["owl", dev, text("代码审查", "Code review"), "scenes/Atlas", "codex", 60],
+    ["fox", dev, text("依赖检查", "Dependency check"), "scenes/Atlas", "pi", 1440],
+    ["pilot", dev, text("回归测试", "Regression tests"), "Beacon", "codex", 60],
+    ["bee", docs, text("文档巡检", "Link check"), "Orchid", "codex", 1440],
+    ["sprout", docs, text("变更周报", "Weekly digest"), "Orchid", "grok", 10080],
+  ].map(([id, group, name, folder, provider, every_minutes]) =>
+    ({ id, avatar: "helmr:" + id, group, name, folder, provider, every_minutes,
+      next_run: Date.now() + every_minutes * 60_000 }));
+  return [
+    { key: "spaces", fresh: true, activity: true },
+    { key: "agents", items, activity: true, press: [text("查看智能体", "View agents")] },
+    { key: "bots", items, bots, w: 760, h: 536, press: [text("管理机器人", "Manage bots")] },
+  ].map(scene => ({
+    w: 1040, h: 648, english, title: text("优化快速搜索", "Quick search"),
+    ...scene, key: scene.key + (english ? "-en" : ""),
+  }));
+});

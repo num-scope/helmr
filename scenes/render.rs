@@ -78,13 +78,19 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         collapsed: s["mini"] == true,
         ..Default::default()
     };
-    prefs.settings.language = if s["english"] == true {
+    let english = s["english"] == true;
+    prefs.settings.language = if english {
         crate::i18n::Language::English
     } else {
         crate::i18n::Language::Chinese
     };
     prefs.settings.language.install();
-    prefs.workspace.spaces.push("开发空间".into());
+    let space = if english {
+        "Development"
+    } else {
+        "开发空间"
+    };
+    prefs.workspace.spaces.push(space.into());
     prefs.init_workspace();
     if s["editor"] == "custom" {
         prefs.settings.editor.kind = crate::editor::Kind::Custom;
@@ -234,40 +240,67 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         m.timelines.insert("demo".into(), view);
         m.prefs.read.insert("demo".into(), 1000);
     }
-    for (n, (name, title, pr)) in [
-        (cwd, "索引更新策略", "pi"),
-        (cwd, "回归测试", "codex"),
-        ("Beacon", "仪表盘样式", "grok"),
-        ("Beacon", "数据导出", "codex"),
-        ("Orchid", "整理开发文档", "pi"),
+    let activity = s["activity"] == true;
+    for (n, (name, zh, en, pr, state)) in [
+        (cwd, "索引更新策略", "Review indexing", "pi", Status::Idle),
+        (cwd, "回归测试", "Test search", "codex", Status::Working),
+        (
+            "Beacon",
+            "仪表盘样式",
+            "Style the dashboard",
+            "grok",
+            Status::Working,
+        ),
+        (
+            "Beacon",
+            "数据导出",
+            "Export to CSV",
+            "codex",
+            Status::Blocked,
+        ),
+        (
+            "Orchid",
+            "整理开发文档",
+            "Write the setup guide",
+            "pi",
+            Status::Idle,
+        ),
     ]
-    .iter()
+    .into_iter()
     .enumerate()
     {
         m.prefs.workspace.ensure(name);
         let id = format!("other{n}");
+        let status = if activity { state } else { Status::Idle };
         m.summaries.insert(
             id.clone(),
             Summary {
                 id: id.clone(),
                 provider: pr.to_string(),
                 cwd: name.to_string(),
-                title: Some(title.to_string()),
-                status: Status::Idle,
-                pending_count: 0,
+                title: Some(if english { en } else { zh }.into()),
+                status,
+                pending_count: usize::from(status == Status::Blocked),
                 updated_at: now - ((n + 1) * 13 * 60 * 1000) as u64,
-                active_turn_id: None,
+                active_turn_id: matches!(status, Status::Working | Status::Blocked)
+                    .then(|| "T".into()),
                 ..base.clone()
             },
         );
-        m.prefs.read.insert(id, 1000);
+        if !activity || name == cwd {
+            m.prefs.read.insert(id, 1000);
+        }
     }
     if let Some(text) = s["draft"].as_str() {
         m.drafts.insert(m.compose_key().to_owned(), text.into());
     }
-    if let Some(stage) = s["bot"].as_str() {
+    if s.get("bots").is_some() || s.get("bot").is_some() {
         m.bots_enabled = true;
         m.prefs.settings.view = workspace::View::Bots;
+    }
+    if let Some(bots) = s.get("bots") {
+        m.bots = serde_json::from_value(bots.clone()).unwrap();
+    } else if let Some(stage) = s["bot"].as_str() {
         let bot = bot::Preset {
             id: "review".into(),
             name: "代码审查".into(),

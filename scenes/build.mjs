@@ -1,16 +1,17 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { groups, scenes } from "./fixtures.mjs";
+import { groups, scenes, website } from "./fixtures.mjs";
 
-const output = resolve("target/previews/scenes");
+const site = process.argv.includes("--website");
+const output = resolve("target/previews", site ? "website" : "scenes");
 const home = join(output, "home");
 const views = join(home, "views");
 
-function render() {
+function render(fixtures) {
   mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, "fixtures.json"), JSON.stringify(scenes));
+  writeFileSync(join(home, "fixtures.json"), JSON.stringify(fixtures));
   const result = spawnSync("cargo", [
     "--config", "profile.test.package.image-webp.opt-level=3",
     "test", "--locked", "--features", "scenes", "--bin", "helmr-desktop",
@@ -37,5 +38,12 @@ function gallery() {
   console.log(pathToFileURL(path).href);
 }
 
-if (!process.argv.includes("--reuse")) render();
-gallery();
+if (site) {
+  render(website);
+  for (const { key } of website) {
+    copyFileSync(join(views, key + "-dark.webp"), resolve("apps/landing/public/assets", key + ".webp"));
+  }
+} else {
+  if (!process.argv.includes("--reuse")) render(scenes);
+  gallery();
+}

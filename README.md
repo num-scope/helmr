@@ -29,5 +29,6 @@ On macOS, `./scripts/dev-macos.sh` enables automatic reloading.
 
 - **Desktop scenes** — Run `pnpm scenes` and open `target/previews/scenes/index.html` in your browser. Add `--reuse` if you already have all the screenshots.
 - **Website and [docs](./apps/docs/content/en)** — With Node.js 22.19+ and pnpm 11, run `pnpm install`, then `pnpm dev:landing`. Open [localhost:5174](http://localhost:5174/). The demo uses [sample conversations](./scenes/featured.mjs) and never runs agent commands.
+- **Refresh website and docs screenshots** — Run `pnpm scenes --website` to render and replace the English and Chinese Spaces, Agents, and Bots screenshots using isolated sample data.
 
 [MIT license](./LICENSE) · Cloud artwork from [Pix](https://github.com/num-scope/pix/tree/main/apps/landing)

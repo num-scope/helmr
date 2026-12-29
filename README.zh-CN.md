@@ -29,5 +29,6 @@ macOS 上可用 `./scripts/dev-macos.sh` 开启自动重载。
 
 - **桌面端场景** — 运行 `pnpm scenes`，用浏览器打开 `target/previews/scenes/index.html`。已有全部截图时可加上 `--reuse` 直接重建预览页。
 - **官网和[文档](./apps/docs/content/docs)** — 使用 Node.js 22.19+ 和 pnpm 11，依次运行 `pnpm install` 和 `pnpm dev:landing`，然后访问 [localhost:5174](http://localhost:5174/)。首页交互预览使用[示例对话](./scenes/featured.mjs)，不会执行智能体命令。
+- **更新官网和文档截图** — 运行 `pnpm scenes --website`，用隔离的示例数据重新渲染并替换中英文的空间、智能体和机器人截图。
 
 [MIT 许可协议](./LICENSE) · 云景素材来自 [Pix](https://github.com/num-scope/pix/tree/main/apps/landing)
