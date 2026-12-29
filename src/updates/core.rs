@@ -57,9 +57,23 @@ pub(super) struct Core {
     worker: Option<(Action, mpsc::Receiver<Result<CoreStatus, String>>)>,
     next: Option<Instant>,
     refreshed: Option<Instant>,
+    running: Option<String>,
 }
 
 impl Core {
+    pub fn observe_version(&mut self, ui: &mut Ui, version: Option<String>) {
+        if let Some(version) = version {
+            if self
+                .running
+                .as_ref()
+                .is_some_and(|previous| *previous != version)
+            {
+                ui.toast(tr!("core-updated", v = version.as_str()));
+            }
+            self.running = Some(version);
+        }
+    }
+
     pub fn enabled(&self) -> bool {
         super::PUBLIC_KEY.is_some()
             && std::env::var_os("HELMR_CORE").is_none()

@@ -323,17 +323,8 @@ impl App for Desktop {
         #[cfg(target_os = "macos")]
         self.cli_menu.sync(m.prefs.settings.language);
         m.poll();
-        self.settings.updates.tick(ui, &m.prefs.settings.proxy);
+        self.settings.updates.tick(ui, m, &self.inactive);
         if ui.window() == settings::window() {
-            self.settings.updates.unsaved =
-                std::iter::once(&*m)
-                    .chain(self.inactive.values())
-                    .any(|model| {
-                        !model.pending.is_empty()
-                            || model.saving_bot
-                            || model.drafts.values().any(|text| !text.trim().is_empty())
-                            || model.files.values().any(|files| !files.is_empty())
-                    });
             self.notifications.dispatch(ui, m, false);
             self.settings.show(
                 ui,
@@ -435,6 +426,7 @@ impl Desktop {
         let modal = preferences
             || [
                 quick::DIALOG,
+                updates::DIALOG,
                 chat::resume::DIALOG,
                 "discard-draft",
                 sidebar::close::DIALOG,
@@ -537,6 +529,11 @@ impl Desktop {
                         }
                     });
             });
+        if !preferences {
+            self.settings
+                .updates
+                .restart_dialog(ui, &m.prefs.settings.proxy, modal);
+        }
         modal
     }
 }

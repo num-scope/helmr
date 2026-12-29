@@ -6,7 +6,7 @@ use helmr_client::updates::{Component, Mode};
 use std::{
     path::Path,
     sync::mpsc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use velopack::{
     Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed,
@@ -19,6 +19,7 @@ mod view;
 const ENDPOINT: Option<&str> = option_env!("HELMR_UPDATE_URL");
 const PUBLIC_KEY: Option<&str> = option_env!("HELMR_UPDATE_PUBLIC_KEY");
 const PERIOD: Duration = Duration::from_secs(24 * 3600);
+pub(crate) const DIALOG: &str = "restart-for-update";
 
 struct SignedSource {
     base: String,
@@ -107,6 +108,7 @@ impl UpdateSource for SignedSource {
     }
 }
 
+#[derive(Clone)]
 struct Package {
     manager: UpdateManager,
     info: Box<UpdateInfo>,
@@ -210,14 +212,68 @@ pub struct Updates {
     worker: Option<Worker>,
     package: Option<Package>,
     error: Option<&'static str>,
-    pub unsaved: bool,
+    reminder: Option<(String, Instant)>,
+    blocked: Option<&'static str>,
 }
 
 impl Updates {
-    pub fn tick(&mut self, ui: &mut Ui, proxy: &crate::proxy::Settings) {
+    pub fn tick(&mut self, ui: &mut Ui, current: &crate::Model, peers: &crate::machines::Peers) {
         if PUBLIC_KEY.is_none() {
             return;
         }
+        let local = if current.prefs.host.is_empty() {
+            Some(current)
+        } else {
+            peers.get("")
+        };
+        self.core
+            .observe_version(ui, local.and_then(|m| m.client.server_version()));
+        self.poll(ui, &current.prefs.settings.proxy);
+        if self.package.as_ref().is_some_and(|p| p.downloaded)
+            && (ui.window() == crate::settings::window()
+                || self
+                    .reminder
+                    .as_ref()
+                    .is_some_and(|(_, at)| *at <= Instant::now()))
+        {
+            self.check_restart(current, peers);
+        }
+    }
+
+    pub(crate) fn check_restart(&mut self, current: &crate::Model, peers: &crate::machines::Peers) {
+        use helmr_protocol::Status;
+        self.blocked = std::iter::once(current)
+            .chain(peers.values())
+            .find_map(|model| {
+                if !model.pending.is_empty()
+                    || model.saving_bot
+                    || model
+                        .drafts
+                        .values()
+                        .chain(model.answers.values())
+                        .any(|text| !text.trim().is_empty())
+                    || model.files.values().any(|files| !files.is_empty())
+                {
+                    return Some(tr!("pending-drafts-warning"));
+                }
+                if model.prefs.host.is_empty()
+                    && model.online
+                    && model
+                        .summaries
+                        .values()
+                        .any(|s| matches!(s.status, Status::Working | Status::Blocked))
+                {
+                    return Some(tr!("restart-tasks-warning"));
+                }
+                None
+            });
+    }
+
+    pub(crate) fn downloaded(&mut self, version: &str) {
+        self.reminder = Some((version.to_owned(), Instant::now()));
+    }
+
+    fn poll(&mut self, ui: &mut Ui, proxy: &crate::proxy::Settings) {
         if !self.initialized {
             if let Some(home) = helmr_protocol::home() {
                 self.mode = Component::Desktop.mode(&home);
@@ -246,24 +302,30 @@ impl Updates {
                         let previous = self
                             .package
                             .as_ref()
-                            .filter(|p| p.info.TargetFullRelease.Version == *version);
-                        if previous.is_none_or(|p| !p.downloaded && new.downloaded) {
-                            let state = if new.downloaded {
-                                tr!("app-downloaded")
-                            } else {
-                                tr!("app-available")
-                            };
-                            ui.toast(format!("Helmr {version} {state}"));
+                            .filter(|p| p.info.TargetFullRelease.Version == *version)
+                            .map(|p| p.downloaded);
+                        if new.downloaded && previous != Some(true) {
+                            self.downloaded(version);
+                            ui.waker().wake();
+                        } else if !new.downloaded && previous.is_none() {
+                            self.reminder = None;
+                            ui.toast(format!("Helmr {version} {}", tr!("app-available")));
                         }
-                        if new.downloaded || previous.is_none_or(|p| !p.downloaded) {
+                        if new.downloaded || previous != Some(true) {
                             self.package = package;
                         }
                     } else {
+                        self.reminder = None;
                         self.package = None;
                     }
                 }
                 Ok(_) => {}
-                Err(message) => self.error = Some(message),
+                Err(message) => {
+                    self.error = Some(message);
+                    if action == Action::Install {
+                        ui.toast(message);
+                    }
+                }
             }
         }
         if self.mode == Mode::Off {
@@ -282,13 +344,21 @@ impl Updates {
         if self.worker.is_some() {
             return;
         }
-        self.next = Some(SystemTime::now() + PERIOD);
-        let download = action == Action::Download || self.mode == Mode::Auto;
         let package = if action == Action::Install {
-            self.package.take()
+            if self.blocked.is_some() || self.core.action().is_some() {
+                return;
+            }
+            let Some(package) = self.package.as_ref().filter(|p| p.downloaded) else {
+                return;
+            };
+            self.reminder = None;
+            // Keep the verified package available for retry if Core is busy.
+            Some(package.clone())
         } else {
             None
         };
+        self.next = Some(SystemTime::now() + PERIOD);
+        let download = action == Action::Download || self.mode == Mode::Auto;
         let (tx, result) = mpsc::channel();
         self.worker = Some(Worker { action, result });
         self.error = None;

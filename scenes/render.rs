@@ -280,6 +280,12 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         model: Some(m),
         ..Default::default()
     };
+    if let Some(version) = s["downloaded"].as_str() {
+        app.settings.updates.downloaded(version);
+        app.settings
+            .updates
+            .check_restart(app.model.as_ref().unwrap(), &app.inactive);
+    }
     app.nav.git.repo = Some(Repo {
         branches: vec![],
         trees: vec![Tree {

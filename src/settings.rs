@@ -217,7 +217,8 @@ impl Panel {
         let editing = [crate::machines::ADD, crate::machines::REMOVE]
             .into_iter()
             .any(|key| ui.is_dialog_open(key));
-        if !editing && ui.input().preedit.is_empty() {
+        let restarting = ui.is_dialog_open(crate::updates::DIALOG);
+        if !editing && !restarting && ui.input().preedit.is_empty() {
             if ui.shortcut_pressed(Shortcut::command('w')) {
                 self.dismiss = true;
             } else if ui.take_key(Key::Escape) {
@@ -239,8 +240,10 @@ impl Panel {
         let before = m.prefs.settings.clone();
         let previous_dark = m.prefs.dark;
         let t = settings_theme(ui.theme());
-        let focus_search =
-            !editing && self.recording.is_none() && ui.shortcut_pressed(Shortcut::command('f'));
+        let focus_search = !editing
+            && !restarting
+            && self.recording.is_none()
+            && ui.shortcut_pressed(Shortcut::command('f'));
         ui.with_theme(t, |ui| {
             let backdrop = if t.is_dark() {
                 t.background
@@ -253,6 +256,8 @@ impl Panel {
                 self.content(ui, m, nav, peers, notifications, found);
             });
             nav.machines.dialogs(ui, m, peers);
+            self.updates
+                .restart_dialog(ui, &m.prefs.settings.proxy, editing);
         });
         if before.language != m.prefs.settings.language {
             m.prefs.settings.language.apply(ui);

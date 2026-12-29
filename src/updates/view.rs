@@ -1,8 +1,9 @@
 use super::{
-    Action, Component, ENDPOINT, Mode, PUBLIC_KEY, Ui, Updates, core::Action as CoreAction,
+    Action, Component, DIALOG, ENDPOINT, Mode, PUBLIC_KEY, Ui, Updates, core::Action as CoreAction,
 };
+use crate::design::space;
 use crate::settings::{block, detail_row as row, heading};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 use time::{OffsetDateTime, UtcOffset};
 
 fn mode_row(ui: &mut Ui, component: Component, mode: &mut Mode, enabled: bool) {
@@ -84,6 +85,75 @@ fn notes(ui: &mut Ui, repo: &str) {
 }
 
 impl Updates {
+    pub fn restart_dialog(&mut self, ui: &mut Ui, proxy: &crate::proxy::Settings, modal: bool) {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.action == Action::Install)
+        {
+            ui.open_dialog(DIALOG);
+            ui.dialog(DIALOG)
+                .title(tr!("preparing-to-restart"))
+                .children(|ui| {
+                    ui.spinner().aria_label(tr!("preparing-to-restart"));
+                });
+            return;
+        }
+        let Some((version, at)) = &mut self.reminder else {
+            if ui.is_dialog_open(DIALOG) {
+                ui.close_dialog(DIALOG);
+            }
+            return;
+        };
+        let remaining = at.saturating_duration_since(Instant::now());
+        if !remaining.is_zero() {
+            ui.request_repaint_after(remaining);
+            return;
+        }
+        if !ui.is_dialog_open(DIALOG) {
+            if modal || !ui.input().preedit.is_empty() {
+                return;
+            }
+            ui.open_dialog(DIALOG);
+        }
+        let busy = self.worker.is_some() || self.core.action().is_some();
+        let mut later = false;
+        let mut restart = false;
+        ui.dialog(DIALOG)
+            .title(tr!("restart-update-title", v = version.as_str()))
+            .children(|ui| {
+                ui.text(tr!("restart-update-detail")).w_fill();
+                if let Some(reason) = self.blocked {
+                    ui.text(reason).w_fill().muted();
+                }
+                ui.row()
+                    .w_fill()
+                    .gap(space::SM)
+                    .items_center()
+                    .children(|ui| {
+                        notes(ui, "helmr");
+                        ui.spacer();
+                        later = ui.button(tr!("remind-later")).ghost().clicked();
+                        restart = ui
+                            .button(tr!("restart-now"))
+                            .primary()
+                            .disabled(busy || self.blocked.is_some())
+                            .clicked();
+                    });
+            });
+        if later {
+            let delay = Duration::from_secs(3600);
+            *at = Instant::now() + delay;
+            ui.close_dialog(DIALOG);
+            ui.request_repaint_after(delay);
+            ui.toast(tr!("update-reminder-set"));
+        } else if restart {
+            self.start(ui, Action::Install, proxy);
+        } else if ui.dialog_dismissed(DIALOG) {
+            self.reminder = None;
+        }
+    }
+
     fn summary(&self, app: bool, core: bool) -> String {
         if !app && !core {
             return tr!("update-check-needs-installer").into();
@@ -173,8 +243,7 @@ impl Updates {
             } else {
                 match &self.package {
                     Some(p) if !p.downloaded => tr!("restart-after-download"),
-                    Some(_) if self.unsaved => tr!("pending-drafts-warning"),
-                    Some(_) => tr!("update-downloaded"),
+                    Some(_) => self.blocked.unwrap_or(tr!("update-downloaded")),
                     None => "",
                 }
             };
@@ -198,7 +267,7 @@ impl Updates {
                             ))
                             .small()
                             .primary()
-                            .disabled(busy || ready && self.unsaved)
+                            .disabled(busy || ready && self.blocked.is_some())
                             .clicked()
                         {
                             self.start(
