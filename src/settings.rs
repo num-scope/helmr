@@ -42,7 +42,9 @@ impl Section {
             return true;
         }
         let terms = match self {
-            Self::General => "对话 发送消息 换行 enter",
+            Self::General => {
+                "对话 发送消息 换行 enter 外部编辑器 工具 打开文件 行号 定位 自定义 winc vs code vscode cursor markdown 右键"
+            }
             Self::Updates => {
                 "版本 桌面端 后台 helmr core 更新方式 自动更新 仅通知 检查更新 立即检查 升级 更新日志"
             }
@@ -479,6 +481,74 @@ fn general(ui: &mut Ui, m: &mut Model) {
             });
         });
     });
+    heading(ui, "外部编辑器");
+    let editor = &mut m.prefs.settings.editor;
+    use crate::editor::{Format, Kind};
+    if let Some([path]) = ui.file_dialog_result("editor-path") {
+        editor.program = path.to_string_lossy().into_owned();
+    }
+    block(ui, |ui| {
+        row(ui, "打开方式", |ui| {
+            ui.select(
+                &mut editor.kind,
+                &[
+                    (Kind::Winc, "WinC"),
+                    (Kind::Code, "VS Code"),
+                    (Kind::Cursor, "Cursor"),
+                    (Kind::Custom, "自定义"),
+                ],
+            )
+            .w(170)
+            .aria_label("外部编辑器");
+        });
+        if editor.kind == Kind::Custom {
+            ui.separator();
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(space::SM)
+                .py(space::SM)
+                .children(|ui| {
+                    ui.text_input(&mut editor.program)
+                        .w_fill()
+                        .aria_label("编辑器路径")
+                        .placeholder(if cfg!(target_os = "macos") {
+                            "应用或可执行文件的绝对路径"
+                        } else {
+                            "可执行文件的绝对路径"
+                        });
+                    if ui.button("选择…").outline().clicked() {
+                        ui.show_file_dialog("editor-path", cpui::FileDialog::open_file());
+                    }
+                });
+            if !editor.app_bundle() {
+                ui.separator();
+                row(ui, "行号参数", |ui| {
+                    ui.select(
+                        &mut editor.format,
+                        &[
+                            (Format::File, "仅打开文件"),
+                            (Format::Position, "文件:行:列"),
+                            (Format::Goto, "--goto 文件:行:列"),
+                            (Format::PlusLine, "+行 文件"),
+                        ],
+                    )
+                    .w(170)
+                    .aria_label("行号参数");
+                });
+            }
+        }
+    });
+    hint(
+        ui,
+        if editor.supports_position() {
+            "用于项目右键菜单和对话中的文件链接。无法定位时直接打开文件"
+        } else if editor.app_bundle() {
+            "应用直接打开项目和文件。如需定位到行，请选择编辑器的命令行程序"
+        } else {
+            "用于项目右键菜单和对话中的文件链接。支持行号的编辑器可选择对应的参数格式"
+        },
+    );
 }
 
 fn accent_pair(t: Theme) -> (Color, Color) {
@@ -767,7 +837,10 @@ impl Panel {
                 };
                 if let Some(other) = (0..BINDINGS.len()).find(|&i| i != index && key(s, i) == value)
                 {
-                    self.conflict = format!("⌘{value} 已用于「{}」", BINDINGS[other].0);
+                    self.conflict = format!(
+                        "⌘{value} 已用于「{}」",
+                        crate::actions::binding_label(s, other)
+                    );
                 } else {
                     self.recording = None;
                     self.conflict.clear();
@@ -803,7 +876,7 @@ impl Panel {
                     } else {
                         std::slice::from_ref(&i)
                     };
-                    row(ui, BINDINGS[i].0, |ui| {
+                    row(ui, &crate::actions::binding_label(s, i), |ui| {
                         for &i in keys {
                             if self.recording == Some(i) {
                                 if ui.button("按下新组合…").small().primary().clicked() {

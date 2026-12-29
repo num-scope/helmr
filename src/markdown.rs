@@ -1,9 +1,16 @@
+mod code;
+pub(crate) mod patch;
 pub(crate) mod prototype;
+pub(crate) mod visual;
 use crate::design::{self as d, Typography, radius, space};
 use crate::media::Media;
+use code::code;
 use cpui::{Align, Color, IconName as Icon, Ui};
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd,
+};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet};
 
 #[derive(Default, Clone)]
@@ -15,16 +22,15 @@ struct Span {
     strike: bool,
     link: Option<String>,
     color: Option<Color>,
-    marker: bool,
     image: bool,
+    formula: bool,
 }
 enum Block {
     Para {
         runs: Vec<Span>,
         heading: u8,
-        quote: bool,
-        list_depth: usize,
     },
+    List(Vec<ListItem>),
     Code {
         lang: String,
         source: String,
@@ -37,9 +43,34 @@ enum Block {
         image: bool,
     },
     Formula(String),
+    Quote(Option<BlockQuoteKind>, Vec<Block>),
     Rule,
 }
-pub struct Document(Vec<Block>);
+
+struct ListItem {
+    marker: String,
+    blocks: Vec<Block>,
+}
+
+const MAX_NESTING: usize = 8;
+
+struct OpenList {
+    next: Option<u64>,
+    start: usize,
+    items: Vec<ListItem>,
+}
+
+#[derive(Default)]
+pub struct Document {
+    blocks: Vec<Block>,
+    stream: Option<Stream>,
+}
+
+struct Stream {
+    text: String,
+    checkpoint: (usize, usize),
+    parsed: Instant,
+}
 
 fn syntax(lang: &str, source: &str, dark: bool) -> Vec<Span> {
     if matches!(lang, "diff" | "patch") {
@@ -95,52 +126,114 @@ fn syntax(lang: &str, source: &str, dark: bool) -> Vec<Span> {
 
 impl Document {
     pub fn parse(text: &str, dark: bool, highlight: bool) -> Self {
+        let mut doc = Self::default();
+        doc.update(text, dark, highlight);
+        doc
+    }
+
+    pub fn streaming(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    pub fn delay(&self) -> Duration {
+        self.stream
+            .as_ref()
+            .filter(|s| s.text.len() > 4096)
+            .map_or(Duration::ZERO, |s| {
+                Duration::from_millis(40).saturating_sub(s.parsed.elapsed())
+            })
+    }
+
+    pub fn update(&mut self, text: &str, dark: bool, highlight: bool) {
+        // Only reuse complete top-level blocks. Definitions may change earlier links.
+        let stream = self.stream.take();
+        let (start, keep) = stream
+            .as_ref()
+            .filter(|s| !highlight && text.starts_with(&s.text) && !text.contains("]:"))
+            .map_or((0, 0), |s| s.checkpoint);
+        self.blocks.truncate(keep);
+        let (offset, count) = self.append(&text[start..], dark, highlight, start == 0);
+        if !highlight {
+            let mut previous = stream.map(|s| s.text).unwrap_or_default();
+            previous.truncate(start);
+            previous.push_str(&text[start..]);
+            self.stream = Some(Stream {
+                text: previous,
+                checkpoint: (start + offset, count),
+                parsed: Instant::now(),
+            });
+        }
+    }
+
+    fn append(&mut self, text: &str, dark: bool, highlight: bool, first: bool) -> (usize, usize) {
+        let mut checkpoint = (0, self.blocks.len());
         let prefix = text
             .trim_start()
             .get(..15)
             .unwrap_or(text.trim_start())
             .to_ascii_lowercase();
-        if prefix.starts_with("<!doctype html")
-            || prefix.starts_with("<html>")
-            || prefix.starts_with("<html ")
+        let svg = prefix.starts_with("<svg ")
+            || prefix.starts_with("<svg>")
+            || prefix.starts_with("<svg\n");
+        if first
+            && (svg
+                || prefix.starts_with("<!doctype html")
+                || prefix.starts_with("<html>")
+                || prefix.starts_with("<html "))
         {
-            return Self(vec![Block::Code {
-                lang: "html".into(),
+            let lang = if svg { "svg" } else { "html" };
+            self.blocks.push(Block::Code {
+                lang: lang.into(),
                 source: text.to_owned(),
                 runs: if highlight {
-                    syntax("html", text.trim_end_matches('\n'), dark)
+                    syntax(lang, text.trim_end_matches('\n'), dark)
                 } else {
                     vec![]
                 },
-            }]);
+            });
+            return checkpoint;
         }
-        let mut blocks = vec![];
+        let blocks = &mut self.blocks;
         let mut runs = Vec::new();
         let mut style = Span::default();
         let mut stack = Vec::new();
         let mut alignments = Vec::new();
         let mut image = None::<(String, String)>;
         let mut heading = 0;
-        let mut quote = 0usize;
-        let mut lists: Vec<Option<u64>> = vec![];
+        let mut quotes = Vec::new();
+        let mut depth = 0usize;
+        let mut lists: Vec<OpenList> = vec![];
         let mut table: Vec<Vec<Vec<Span>>> = vec![];
         let mut language = None;
         let mut source = String::new();
-        let events = Parser::new_ext(
-            text,
-            Options::ENABLE_TABLES
-                | Options::ENABLE_STRIKETHROUGH
-                | Options::ENABLE_TASKLISTS
-                | Options::ENABLE_FOOTNOTES
-                | Options::ENABLE_MATH,
-        );
-        for event in events {
+        let options = Options::ENABLE_TABLES
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_FOOTNOTES
+            | Options::ENABLE_GFM
+            | Options::ENABLE_MATH;
+        let normalized = math_delimiters(text, options);
+        let events = Parser::new_ext(normalized.as_deref().unwrap_or(text), options);
+        for (event, range) in events.into_offset_iter() {
+            if !highlight
+                && depth == 0
+                && matches!(event, Event::Start(_))
+                && (text[..range.start].ends_with("\n\n")
+                    || text[..range.start].ends_with("\r\n\r\n"))
+            {
+                checkpoint = (range.start, blocks.len());
+            }
+            match event {
+                Event::Start(_) => depth += 1,
+                Event::End(_) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
             macro_rules! flush {
                 () => {
                     if runs.len() == 1
                         && is_file_link(&runs[0])
                         && heading == 0
-                        && quote == 0
+                        && quotes.is_empty()
                         && lists.is_empty()
                     {
                         let span: Span = runs.pop().unwrap();
@@ -153,8 +246,6 @@ impl Document {
                         blocks.push(Block::Para {
                             runs: std::mem::take(&mut runs),
                             heading,
-                            quote: quote > 0,
-                            list_depth: lists.len(),
                         });
                     }
                 };
@@ -194,9 +285,9 @@ impl Document {
                         flush!();
                         heading = level as u8;
                     }
-                    Tag::BlockQuote(_) => {
+                    Tag::BlockQuote(kind) => {
                         flush!();
-                        quote += 1;
+                        quotes.push((kind, blocks.len()));
                     }
                     Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. } => {
                         stack.push(style.clone());
@@ -227,23 +318,39 @@ impl Document {
                             ..Default::default()
                         });
                     }
-                    Tag::List(n) => {
+                    Tag::List(next) => {
                         flush!();
-                        lists.push(n);
+                        lists.push(OpenList {
+                            next,
+                            start: blocks.len(),
+                            items: Vec::new(),
+                        });
                     }
                     Tag::Item => {
-                        let prefix = if let Some(Some(n)) = lists.last_mut() {
-                            let label = format!("{n}.  ");
+                        let inline = lists.len() + quotes.len() > MAX_NESTING;
+                        let Some(list) = lists.last_mut() else {
+                            continue;
+                        };
+                        list.start = blocks.len();
+                        let marker = if let Some(n) = &mut list.next {
+                            let label = format!("{n}.");
                             *n += 1;
                             label
                         } else {
-                            "•  ".into()
+                            "•".into()
                         };
-                        runs.push(Span {
-                            text: prefix.trim_end().into(),
-                            marker: true,
-                            ..Default::default()
-                        });
+                        if inline {
+                            // Keep the marker without adding more layout depth.
+                            runs.push(Span {
+                                text: format!("{marker} "),
+                                ..Span::default()
+                            });
+                        } else {
+                            list.items.push(ListItem {
+                                marker,
+                                blocks: vec![],
+                            });
+                        }
                     }
                     Tag::CodeBlock(kind) => {
                         flush!();
@@ -258,8 +365,16 @@ impl Document {
                     _ => {}
                 },
                 Event::End(tag) => match tag {
-                    TagEnd::Paragraph | TagEnd::Item => {
+                    TagEnd::Paragraph => {
                         flush!();
+                    }
+                    TagEnd::Item => {
+                        flush!();
+                        if let Some(list) = lists.last_mut()
+                            && let Some(item) = list.items.last_mut()
+                        {
+                            item.blocks = blocks.split_off(list.start);
+                        }
                     }
                     TagEnd::Heading(_) => {
                         flush!();
@@ -267,17 +382,29 @@ impl Document {
                     }
                     TagEnd::BlockQuote(_) => {
                         flush!();
-                        quote = quote.saturating_sub(1);
+                        if let Some((kind, start)) = quotes.pop()
+                            && quotes.len() + lists.len() < MAX_NESTING
+                        {
+                            let children = blocks.split_off(start);
+                            blocks.push(Block::Quote(kind, children));
+                        }
                     }
                     TagEnd::List(_) => {
                         flush!();
-                        lists.pop();
+                        if let Some(list) = lists.pop()
+                            && !list.items.is_empty()
+                        {
+                            blocks.push(Block::List(list.items));
+                        }
                     }
                     TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link => {
                         style = stack.pop().unwrap_or_default()
                     }
                     TagEnd::CodeBlock | TagEnd::HtmlBlock => {
-                        let lang = language.take().unwrap_or_default();
+                        let mut lang = language.take().unwrap_or_default();
+                        if lang == "html" && source.trim_start().starts_with("<svg") {
+                            lang = "svg".into();
+                        }
                         let highlighted = if highlight {
                             syntax(&lang, source.trim_end_matches('\n'), dark)
                         } else {
@@ -316,16 +443,20 @@ impl Document {
                     bold: true,
                     ..style.clone()
                 }),
-                Event::InlineMath(s) => runs.push(Span {
-                    text: math(&s),
-                    italic: true,
+                Event::DisplayMath(s) if table.is_empty() => {
+                    flush!();
+                    blocks.push(Block::Formula(s.into_string()));
+                }
+                Event::InlineMath(s) | Event::DisplayMath(s) => runs.push(Span {
+                    text: s.into_string(),
+                    formula: true,
                     ..style.clone()
                 }),
-                Event::DisplayMath(s) => {
-                    flush!();
-                    blocks.push(Block::Formula(math(&s)));
-                }
                 Event::Code(s) => runs.push(Span {
+                    link: style
+                        .link
+                        .clone()
+                        .or_else(|| crate::media::code_location(&s).then(|| s.to_string())),
                     text: s.into_string(),
                     code: true,
                     ..style.clone()
@@ -335,14 +466,12 @@ impl Document {
                     ..style.clone()
                 }),
                 Event::TaskListMarker(b) => {
-                    if runs.last().is_some_and(|s| s.marker && s.text == "•") {
-                        runs.pop();
+                    let marker = if b { "☑" } else { "☐" };
+                    if let Some(item) = lists.last_mut().and_then(|list| list.items.last_mut()) {
+                        item.marker = marker.into();
+                    } else if let Some(prefix) = runs.first_mut() {
+                        prefix.text = format!("{marker} ");
                     }
-                    runs.push(Span {
-                        text: if b { "☑" } else { "☐" }.into(),
-                        marker: true,
-                        ..Default::default()
-                    });
                 }
                 Event::Rule => {
                     flush!();
@@ -351,140 +480,278 @@ impl Document {
             }
         }
         if !runs.is_empty() {
-            blocks.push(Block::Para {
-                runs,
-                heading,
-                quote: false,
-                list_depth: 0,
-            });
+            blocks.push(Block::Para { runs, heading });
         }
-        Self(blocks)
+        checkpoint
     }
 
     pub fn render(&self, ui: &mut Ui, body_size: i32, media: &mut Media) {
+        Self::render_blocks(ui, &self.blocks, body_size, media, self.streaming(), false);
+    }
+
+    fn render_blocks(
+        ui: &mut Ui,
+        blocks: &[Block],
+        body_size: i32,
+        media: &mut Media,
+        streaming: bool,
+        in_item: bool,
+    ) {
         let t = ui.theme();
+        let delta = body_size - d::BODY.size;
         let scale = |style: d::TypeStyle| d::TypeStyle {
-            size: style.size + body_size - d::BODY.size,
-            line: style.line + (body_size - d::BODY.size) * 2,
+            size: style.size + delta,
+            line: style.line + delta * 5 / 3,
         };
-        ui.column().w_fill().children(|ui| {
-            for (i, block) in self.0.iter().enumerate() {
+        let body = scale(d::TypeStyle {
+            size: d::BODY.size,
+            line: 24,
+        });
+        let paragraph = body.line / 2;
+        let related = body.line / 3;
+        ui.column().w_fill().gap(0).children(|ui| {
+            for (i, block) in blocks.iter().enumerate() {
                 if i > 0 {
-                    let gap = match (&self.0[i - 1], block) {
-                        (_, Block::Para { heading: 1.., .. }) => space::XL,
-                        (Block::Para { heading: 1.., .. }, _) => space::SM,
-                        (
-                            Block::Para {
-                                list_depth: 1.., ..
-                            },
-                            Block::Para {
-                                list_depth: 1.., ..
-                            },
-                        ) => space::XS,
-                        _ => space::MD,
+                    let gap = match (&blocks[i - 1], block) {
+                        (Block::Para { heading: 1.., .. }, _) => related,
+                        (_, Block::Para { heading: 1..=2, .. }) => body.line,
+                        (_, Block::Para { heading: 3.., .. }) => paragraph + related,
+                        (Block::Rule, _) | (_, Block::Rule) => paragraph + space::XS,
+                        (_, Block::List(_)) if in_item => related / 2,
+                        (Block::Para { .. }, Block::List(_)) => related,
+                        (Block::Formula(_), _) | (_, Block::Formula(_)) => related,
+                        _ if in_item => related,
+                        _ => paragraph,
                     };
                     ui.row().h(gap).children(|_| {});
                 }
-                match block {
+                let streaming = streaming && i + 1 == blocks.len();
+                ui.key(i, |ui| match block {
                     Block::Rule => {
                         ui.separator();
                     }
-                    Block::Para {
-                        runs,
-                        heading,
-                        quote,
-                        list_depth,
-                    } => {
+                    Block::Para { runs, heading } => {
                         let style = match heading {
-                            1 => d::DISPLAY,
-                            2 => d::TITLE,
-                            3 => d::SECTION,
-                            _ => d::BODY,
+                            1 => scale(d::TypeStyle { size: 22, line: 32 }),
+                            2 => scale(d::TypeStyle { size: 18, line: 28 }),
+                            3 => scale(d::TypeStyle { size: 16, line: 26 }),
+                            4 => scale(d::TypeStyle { size: 15, line: 24 }),
+                            6 => scale(d::LABEL),
+                            _ => body,
+                        };
+                        rich(ui, runs, style, *heading > 0, Align::Start, media);
+                    }
+                    Block::List(items) => {
+                        // Share a text edge across all markers, widening only for long numbers.
+                        let font = cpui::Font::ui(body_size as f32);
+                        let width = items
+                            .iter()
+                            .filter(|item| item.marker.ends_with('.'))
+                            .map(|item| ui.font_system().measure(font, &item.marker).ceil() as i32)
+                            .fold(body_size * 2 - space::SM, i32::max);
+                        for (n, item) in items.iter().enumerate() {
+                            let before = if n == 0 {
+                                0
+                            } else if items[n - 1].blocks.len() > 1 {
+                                related
+                            } else if in_item {
+                                related / 2
+                            } else {
+                                paragraph / 2
+                            };
+                            ui.key(n, |ui| {
+                                ui.row()
+                                    .w_fill()
+                                    .items_start()
+                                    .gap(space::SM)
+                                    .pt(before)
+                                    .children(|ui| {
+                                        list_marker(ui, &item.marker, width, body);
+                                        Self::render_blocks(
+                                            ui,
+                                            &item.blocks,
+                                            body_size,
+                                            media,
+                                            streaming && n + 1 == items.len(),
+                                            true,
+                                        );
+                                    });
+                            });
+                        }
+                    }
+
+                    Block::Quote(kind, children) => {
+                        let (icon, title, ink) = match kind {
+                            Some(BlockQuoteKind::Note) => (
+                                Icon::Info,
+                                "说明",
+                                Color::hex(if t.is_dark() { 0x80b7fa } else { 0x2268bd }),
+                            ),
+                            Some(BlockQuoteKind::Tip) => (
+                                Icon::Lightbulb,
+                                "提示",
+                                Color::hex(if t.is_dark() { 0x75d2a1 } else { 0x147342 }),
+                            ),
+                            Some(BlockQuoteKind::Important) => (Icon::Alert, "重要", t.accent),
+                            Some(BlockQuoteKind::Warning) => (Icon::Warning, "警告", t.warning),
+                            Some(BlockQuoteKind::Caution) => (Icon::Shield, "注意", t.danger),
+                            None => (Icon::Info, "", t.border_strong),
+                        };
+                        let inset = if kind.is_some() {
+                            space::MD
+                        } else {
+                            space::XXS
                         };
                         ui.row()
                             .w_fill()
-                            .gap(space::SM)
-                            .pl(list_depth.saturating_sub(1).min(8) as i32 * space::LG)
+                            .gap(if kind.is_some() {
+                                space::MD
+                            } else {
+                                body_size * 2 - 3
+                            })
+                            .rounded(radius::ROW)
+                            .bg(ink.alpha(if kind.is_some() { 0.075 } else { 0. }))
                             .children(|ui| {
-                                if *quote {
-                                    ui.column()
-                                        .w(3)
-                                        .h_fill()
-                                        .bg(t.border_strong)
-                                        .rounded(space::XXS)
-                                        .children(|_| {});
-                                }
-                                let mut content = runs.as_slice();
-                                if *list_depth > 0 {
-                                    let mut width = space::LG;
-                                    if let Some(first) = runs.first().filter(|r| r.marker) {
-                                        width = width
-                                            .max(first.text.chars().count() as i32 * body_size / 2);
-                                        if matches!(first.text.as_str(), "☑" | "☐") {
-                                            ui.row()
-                                                .w(width)
-                                                .h(scale(d::BODY).line)
-                                                .items_center()
-                                                .justify_end()
-                                                .children(|ui| {
-                                                    ui.row()
-                                                        .w(body_size)
-                                                        .h(body_size)
-                                                        .border(1, t.muted_foreground)
-                                                        .rounded(radius::SMALL)
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .children(|ui| {
-                                                            if first.text == "☑" {
-                                                                ui.icon(Icon::Check)
-                                                                    .size(body_size - 2);
-                                                            }
-                                                        });
-                                                });
-                                        } else {
-                                            ui.text(&first.text)
-                                                .type_style(scale(d::BODY))
-                                                .w(width)
-                                                .text_align(Align::End);
+                                ui.column()
+                                    .w(3)
+                                    .h_fill()
+                                    .bg(ink)
+                                    .rounded(space::XXS)
+                                    .children(|_| {});
+                                ui.column()
+                                    .w_fill()
+                                    .py(inset)
+                                    .pr(inset)
+                                    .gap(space::XS)
+                                    .children(|ui| {
+                                        if kind.is_some() {
+                                            ui.row().items_center().gap(space::SM).children(|ui| {
+                                                ui.icon(icon).size(d::ICON).text_color(ink);
+                                                ui.text(title)
+                                                    .type_style(scale(d::CONTROL))
+                                                    .font_semibold()
+                                                    .text_color(ink);
+                                            });
                                         }
-                                        content = &content[1..];
-                                    } else {
-                                        ui.row().w(width).children(|_| {});
-                                    }
-                                }
-                                if !content.is_empty() {
-                                    rich(
-                                        ui,
-                                        content,
-                                        scale(style),
-                                        *heading > 0,
-                                        false,
-                                        Align::Start,
-                                        media,
-                                    );
-                                }
+                                        Self::render_blocks(
+                                            ui, children, body_size, media, streaming, false,
+                                        );
+                                    });
                             });
                     }
                     Block::Code { source, lang, runs } => {
-                        code(ui, lang, source, runs, scale(d::CODE), media)
+                        code(ui, lang, source, runs, scale(d::CODE), !streaming, media)
                     }
                     Block::Table(rows, alignments) => {
-                        table(ui, rows, alignments, scale(d::CONTROL), media)
+                        table(ui, rows, alignments, scale(d::BODY), media)
                     }
                     Block::Attachment { src, alt, image } => {
                         media.card(ui, src, alt, *image, false)
                     }
                     Block::Formula(formula) => {
-                        ui.text(formula)
+                        ui.row()
                             .w_fill()
-                            .text_align(Align::Center)
-                            .type_style(scale(d::SECTION))
-                            .selectable();
+                            .justify_center()
+                            .py(space::XS)
+                            .children(|ui| {
+                                formula_view(ui, formula, scale(d::SECTION), true);
+                            });
                     }
-                }
+                });
             }
         });
     }
+}
+
+// Only normalize matched Markdown escapes. Keeping byte lengths intact lets the
+// streaming parser use the original message offsets for its checkpoints.
+fn math_delimiters(text: &str, options: Options) -> Option<String> {
+    if !(text.contains(r"\(") && text.contains(r"\)")
+        || text.contains(r"\[") && text.contains(r"\]"))
+    {
+        return None;
+    }
+    let mut pending = None;
+    let mut output = None;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Text(s) if range.start > 0 && text.as_bytes()[range.start - 1] == b'\\' => {
+                let offset = range.start - 1;
+                match (pending, s.as_bytes().first()) {
+                    (None, Some(b'(')) => pending = Some((offset, b')')),
+                    (None, Some(b'[')) => pending = Some((offset, b']')),
+                    (Some((start, end)), Some(&close)) if end == close => {
+                        let body = output.get_or_insert_with(|| text.to_string());
+                        let (left, right) = if close == b')' {
+                            ("${", "}$")
+                        } else {
+                            ("$$", "$$")
+                        };
+                        body.replace_range(start..start + 2, left);
+                        body.replace_range(offset..offset + 2, right);
+                        pending = None;
+                    }
+                    _ => {}
+                }
+            }
+            Event::Code(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Item
+                | TagEnd::Heading(_)
+                | TagEnd::TableCell
+                | TagEnd::CodeBlock,
+            ) => pending = None,
+            _ => {}
+        }
+    }
+    output
+}
+
+fn list_marker(ui: &mut Ui, marker: &str, width: i32, body: d::TypeStyle) {
+    if !matches!(marker, "☑" | "☐") {
+        ui.text(marker)
+            .type_style(body)
+            .w(width)
+            .text_align(if marker == "•" {
+                Align::Center
+            } else {
+                Align::End
+            });
+        return;
+    }
+    let t = ui.theme();
+    let checked = marker == "☑";
+    ui.row()
+        .w(width)
+        .h(body.line)
+        .items_center()
+        .justify_center()
+        .children(|ui| {
+            ui.row()
+                .w(body.size)
+                .h(body.size)
+                .border(
+                    1,
+                    if checked {
+                        t.accent
+                    } else {
+                        t.muted_foreground
+                    },
+                )
+                .rounded(radius::SMALL)
+                .items_center()
+                .justify_center()
+                .children(|ui| {
+                    if checked {
+                        ui.icon(Icon::Check)
+                            .text_color(t.accent)
+                            .size(body.size - 2);
+                    }
+                });
+        });
 }
 
 fn rich(
@@ -492,11 +759,58 @@ fn rich(
     runs: &[Span],
     style: d::TypeStyle,
     strong: bool,
+    align: Align,
+    media: &mut Media,
+) {
+    if runs.iter().any(|s| s.formula) {
+        ui.flow()
+            .items_center()
+            .w_fill()
+            .gap_y(space::XS)
+            .children(|ui| {
+                for chunk in runs.chunk_by(|a, b| !a.formula && !b.formula) {
+                    if chunk[0].formula {
+                        formula_view(ui, &chunk[0].text, style, false);
+                    } else if let Some(target) =
+                        styled(ui, chunk, style, strong, false, align, false)
+                    {
+                        media.follow(ui, &target);
+                    }
+                }
+            });
+    } else if let Some(target) = styled(ui, runs, style, strong, false, align, true) {
+        media.follow(ui, &target);
+    }
+}
+
+fn formula_view(ui: &mut Ui, source: &str, style: d::TypeStyle, display: bool) {
+    let width = ui.available_width().max(1.);
+    match visual::request(ui, visual::Kind::Math { display }, source, style.size) {
+        visual::Preview::Ready(graphic) => {
+            let scale = (width / graphic.width).min(1.);
+            ui.image(&graphic.bitmap)
+                .size(graphic.width * scale, graphic.height * scale)
+                .alt(source);
+        }
+        visual::Preview::Pending => {
+            ui.spinner().size(style.size).aria_label("正在排版公式");
+        }
+        visual::Preview::Unavailable => {
+            ui.text(source).mono().type_style(style).selectable();
+        }
+    }
+}
+
+fn styled(
+    ui: &mut Ui,
+    runs: &[Span],
+    style: d::TypeStyle,
+    strong: bool,
     mono: bool,
     align: Align,
-    media: &Media,
-) {
-    let clicked = ui
+    fill: bool,
+) -> Option<String> {
+    let text = ui
         .rich_text(|t| {
             for run in runs {
                 let display = if run.image {
@@ -528,37 +842,52 @@ fn rich(
                 }
             }
         })
-        .w_fill()
         .text_size(style.size)
         .text_align(align)
         .line_height(style.line)
-        .selectable()
-        .clicked_key();
-    if let Some(target) = clicked {
-        media.follow(ui, &target);
-    }
+        .selectable();
+    if fill { text.w_fill() } else { text }.clicked_key()
 }
 
 pub fn literal(ui: &mut Ui, label: &str, text: &str) {
-    let runs = if label == "diff" {
-        syntax(label, text.trim_end_matches('\n'), ui.theme().is_dark())
-    } else {
-        Vec::new()
+    let lang = match label {
+        "参数" => "json",
+        "命令" => "sh",
+        "diff" => "diff",
+        _ => "",
     };
-    code(ui, label, text, &runs, d::CODE, &Media::default());
+    let dark = ui.theme().is_dark();
+    let runs = ui.local((lang, text, dark), || {
+        std::rc::Rc::new(syntax(lang, text.trim_end_matches('\n'), dark))
+    });
+    code(
+        ui,
+        label,
+        text,
+        &runs,
+        d::CODE,
+        false,
+        &mut Media::default(),
+    );
 }
 
 fn is_file_link(s: &Span) -> bool {
-    s.link.as_ref().is_some_and(|v| {
-        let file = v.split('#').next().unwrap_or("");
-        !crate::media::http(file)
-            && !file.contains("://")
-            && !file.starts_with('#')
-            && (file.starts_with('/')
-                || file.starts_with("./")
-                || file.starts_with("../")
-                || std::path::Path::new(file).extension().is_some())
-    })
+    !s.code
+        && s.link.as_ref().is_some_and(|v| {
+            let file = v
+                .strip_prefix("file://")
+                .unwrap_or(v)
+                .split('#')
+                .next()
+                .unwrap_or("");
+            !crate::media::http(file)
+                && !file.contains("://")
+                && !file.starts_with('#')
+                && (file.starts_with('/')
+                    || file.starts_with("./")
+                    || file.starts_with("../")
+                    || std::path::Path::new(file).extension().is_some())
+        })
 }
 
 fn push_text(runs: &mut Vec<Span>, mut text: &str, style: &Span) {
@@ -600,64 +929,12 @@ fn push_text(runs: &mut Vec<Span>, mut text: &str, style: &Span) {
     }
 }
 
-fn math(src: &str) -> String {
-    let symbols = [
-        (r"\alpha", "α"),
-        (r"\beta", "β"),
-        (r"\gamma", "γ"),
-        (r"\theta", "θ"),
-        (r"\pi", "π"),
-        (r"\Delta", "Δ"),
-        (r"\sum", "∑"),
-        (r"\infty", "∞"),
-        (r"\times", "×"),
-        (r"\cdot", "⋅"),
-        (r"\leq", "≤"),
-        (r"\geq", "≥"),
-        (r"\neq", "≠"),
-        (r"\pm", "±"),
-        (r"\to", "→"),
-        (r"\sqrt", "√"),
-    ];
-    let mut out = String::new();
-    let mut remaining = src;
-    while let Some(ch) = remaining.chars().next() {
-        remaining = &remaining[ch.len_utf8()..];
-        if ch == '\\' {
-            let name = remaining
-                .split(|c: char| !c.is_ascii_alphabetic())
-                .next()
-                .unwrap_or("");
-            if let Some((_, symbol)) = symbols.iter().find(|(key, _)| key[1..] == *name) {
-                out.push_str(symbol);
-            } else {
-                out.push(ch);
-                out.push_str(name);
-            }
-            remaining = &remaining[name.len()..];
-        } else if matches!(ch, '^' | '_')
-            && let Some(digit) = remaining.chars().next().and_then(|c| c.to_digit(10))
-        {
-            let glyphs = if ch == '^' {
-                "⁰¹²³⁴⁵⁶⁷⁸⁹"
-            } else {
-                "₀₁₂₃₄₅₆₇₈₉"
-            };
-            out.push(glyphs.chars().nth(digit as usize).unwrap());
-            remaining = &remaining[1..];
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 fn table(
     ui: &mut Ui,
     rows: &[Vec<Vec<Span>>],
     alignments: &[Alignment],
     style: d::TypeStyle,
-    media: &Media,
+    media: &mut Media,
 ) {
     let cols = alignments.len();
     if cols == 0 {
@@ -678,8 +955,9 @@ fn table(
         }
     }
     let natural = widths.iter().sum::<i32>();
-    let total = available.max((cols as i32 * 96).min(natural));
-    let mut room = total;
+    let tools = d::SMALL_CONTROL + space::XS;
+    let total = available.max((cols as i32 * 96).min(natural) + tools);
+    let mut room = total - tools;
     let mut weight = natural;
     for w in &mut widths {
         let width = ((room as i64 * *w as i64) / weight as i64) as i32;
@@ -688,133 +966,57 @@ fn table(
         *w = width;
     }
     ui.scroll().flex_row().w_fill().children(|ui| {
-        ui.column().w(total).children(|ui| {
+        ui.column().w(total).gap(0).children(|ui| {
             for (i, row) in rows.iter().enumerate() {
                 if i > 0 {
                     ui.separator();
                 }
-                ui.row().w_fill().py(space::SM).children(|ui| {
-                    for (index, cell) in row.iter().take(cols).enumerate() {
-                        let align = match alignments[index] {
-                            Alignment::Center => Align::Center,
-                            Alignment::Right => Align::End,
-                            _ => Align::Start,
-                        };
-                        ui.column().w(widths[index]).px(space::SM).children(|ui| {
-                            if cell.is_empty() {
-                                ui.text(" ").type_style(style);
-                            } else {
-                                rich(ui, cell, style, i == 0, false, align, media);
-                            }
-                        });
-                    }
-                });
+                ui.row()
+                    .w_fill()
+                    .gap(0)
+                    .items_center()
+                    .bg(if i == 0 {
+                        t.muted.alpha(0.7)
+                    } else {
+                        t.background.alpha(0.)
+                    })
+                    .py(if i == 0 { space::XS } else { space::SM })
+                    .children(|ui| {
+                        for (index, cell) in row.iter().take(cols).enumerate() {
+                            let align = match alignments[index] {
+                                Alignment::Center => Align::Center,
+                                Alignment::Right => Align::End,
+                                _ => Align::Start,
+                            };
+                            ui.column().w(widths[index]).px(space::MD).children(|ui| {
+                                if cell.is_empty() {
+                                    ui.text(" ").type_style(style);
+                                } else {
+                                    rich(ui, cell, style, i == 0, align, media);
+                                }
+                            });
+                        }
+                        if i == 0 && crate::icon(ui, Icon::Copy, "复制表格") {
+                            let tsv = rows
+                                .iter()
+                                .map(|row| {
+                                    row.iter()
+                                        .map(|cell| {
+                                            cell.iter().map(|s| s.text.as_str()).collect::<String>()
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("\t")
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            ui.copy_text(tsv);
+                            ui.toast("已复制表格");
+                        }
+                    });
             }
             ui.row().w_fill().h(1).bg(t.border).children(|_| {});
         });
     });
-    ui.row().w_fill().justify_end().children(|ui| {
-        if crate::icon(ui, Icon::Copy, "复制表格") {
-            let tsv = rows
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|cell| cell.iter().map(|s| s.text.as_str()).collect::<String>())
-                        .collect::<Vec<_>>()
-                        .join("\t")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            ui.copy_text(tsv);
-            ui.toast("已复制表格");
-        }
-    });
-}
-fn code(ui: &mut Ui, label: &str, text: &str, runs: &[Span], style: d::TypeStyle, media: &Media) {
-    let t = ui.theme();
-    let html = label.eq_ignore_ascii_case("html") || label.eq_ignore_ascii_case("htm");
-    ui.column()
-        .w_fill()
-        .bg(t.muted)
-        .rounded(radius::PANEL)
-        .px(space::LG)
-        .py(space::MD)
-        .gap(space::SM)
-        .children(|ui| {
-            let mut preview = html && ui.local("prototype", || false);
-            ui.row()
-                .w_fill()
-                .items_center()
-                .justify_between()
-                .children(|ui| {
-                    ui.text(if label.is_empty() { "text" } else { label })
-                        .w_fill()
-                        .truncate()
-                        .mono()
-                        .muted()
-                        .type_style(d::CAPTION);
-                    if html
-                        && ui
-                            .button(if preview { "源码" } else { "静态预览" })
-                            .icon(if preview { Icon::Code } else { Icon::Eye })
-                            .small()
-                            .ghost()
-                            .clicked()
-                    {
-                        preview = !preview;
-                    }
-                    if ui
-                        .button("复制代码")
-                        .small()
-                        .ghost()
-                        .icon(Icon::Copy)
-                        .clicked()
-                    {
-                        ui.copy_text(text);
-                        ui.toast("已复制代码");
-                    }
-                });
-            if html {
-                ui.local_mut("prototype", || false, |open| *open = preview);
-            }
-            if preview {
-                let sketch = ui.local(("sketch", text), || {
-                    std::rc::Rc::new(prototype::Prototype::parse(text))
-                });
-                sketch.show(ui);
-                return;
-            }
-            let body = text.trim_end_matches('\n');
-            let width = body
-                .lines()
-                .map(|line| {
-                    line.chars()
-                        .map(|c| {
-                            if c == '\t' {
-                                4
-                            } else if c.is_ascii() {
-                                1
-                            } else {
-                                2
-                            }
-                        })
-                        .sum::<usize>()
-                })
-                .max()
-                .unwrap_or_default()
-                .min(1400);
-            let width = (width as f32 * style.size as f32 * 0.63 + space::SM as f32)
-                .max(ui.available_width());
-            ui.scroll().flex_row().w_fill().children(|ui| {
-                ui.column().w(width).children(|ui| {
-                    if runs.is_empty() {
-                        ui.text(body).w_fill().mono().type_style(style).selectable();
-                    } else {
-                        rich(ui, runs, style, false, true, Align::Start, media);
-                    }
-                });
-            });
-        });
 }
 #[cfg(test)]
 mod tests {
@@ -823,12 +1025,14 @@ mod tests {
     #[test]
     fn fenced_text_is_literal_and_unclosed_fences_stay_local() {
         let doc = Document::parse("## 说明\n\n```rust\n// **literal**\n", false, false);
-        assert!(matches!(doc.0[0], Block::Para { heading: 2, .. }));
+        assert!(matches!(doc.blocks[0], Block::Para { heading: 2, .. }));
         assert!(
-            matches!(&doc.0[1],Block::Code{lang,source,..} if lang=="rust" && source=="// **literal**\n")
+            matches!(&doc.blocks[1],Block::Code{lang,source,..} if lang=="rust" && source=="// **literal**\n")
         );
         let next = Document::parse("| 项目 | 状态 |\n|---|---|\n| A | **OK** |", true, true);
-        assert!(matches!(&next.0[0],Block::Table(rows,_) if rows.len()==2 && rows[1][1][0].bold));
+        assert!(
+            matches!(&next.blocks[0],Block::Table(rows,_) if rows.len()==2 && rows[1][1][0].bold)
+        );
     }
     #[test]
     fn markdown_keeps_images_and_task_markers_separate_from_text() {
@@ -837,13 +1041,68 @@ mod tests {
             true,
             false,
         );
+        let Block::List(items) = &doc.blocks[0] else {
+            panic!("missing task list")
+        };
+        assert_eq!(items[0].marker, "☑");
+        assert!(matches!(&items[0].blocks[0], Block::Para { runs, .. } if runs[0].text == "测试"));
         assert!(
-            matches!(&doc.0[0],Block::Para{runs,..} if runs[0].text=="☑"&&runs[1].text=="测试")
+            matches!(&doc.blocks[1],Block::Attachment{src,alt,image:true} if src=="./demo.png"&&alt=="截图")
         );
+        assert!(matches!(&doc.blocks[2],Block::Attachment{src,image:false,..} if src=="./a.md"));
+        assert!(matches!(&doc.blocks[3],Block::Para{runs,..} if runs[0].code));
+    }
+
+    #[test]
+    fn list_items_keep_their_nested_blocks_during_streaming() {
+        let text =
+            "99. 检查输入\n    - 清空\n\n    ~~~rust\n    reset();\n    ~~~\n\n100. 复测\n\n完成";
+        let mut doc = Document::parse("99. 检查输入\n    - 清空", true, false);
+        doc.update(text, true, false);
+        let [Block::List(items), Block::Para { .. }] = &doc.blocks[..] else {
+            panic!("expected a list followed by a paragraph")
+        };
+        assert_eq!(items[1].marker, "100.");
+        assert!(matches!(
+            &items[0].blocks[..],
+            [Block::Para { .. }, Block::List(_), Block::Code { .. }]
+        ));
+    }
+
+    #[test]
+    fn streaming_reuses_top_level_blocks_and_resolves_late_references() {
+        let prefix = "> [!TIP]\n> 说明\n>\n> 继续\n\n";
+        let mut text = format!("{prefix}查看 [说明][doc]");
+        let mut doc = Document::parse(&text, true, false);
+        assert_eq!(doc.stream.as_ref().unwrap().checkpoint, (prefix.len(), 1));
+        text.push_str("\n\n~~~rust\nfn main() {}");
+        doc.update(&text, true, false);
         assert!(
-            matches!(&doc.0[1],Block::Attachment{src,alt,image:true} if src=="./demo.png"&&alt=="截图")
+            matches!(&doc.blocks[0], Block::Quote(Some(BlockQuoteKind::Tip), parts) if parts.len() == 2)
         );
-        assert!(matches!(&doc.0[2],Block::Attachment{src,image:false,..} if src=="./a.md"));
-        assert!(matches!(&doc.0[3],Block::Para{runs,..} if runs[0].code));
+        assert!(matches!(&doc.blocks[2], Block::Code { runs, .. } if runs.is_empty()));
+        text.push_str("\n~~~\n\n[doc]: ./doc.md");
+        doc.update(&text, true, false);
+        assert!(
+            matches!(&doc.blocks[1], Block::Para { runs, .. } if runs.iter().any(|s| s.link.as_deref() == Some("./doc.md")))
+        );
+        doc.update(&text, true, true);
+        assert!(matches!(&doc.blocks[2], Block::Code { runs, .. } if !runs.is_empty()));
+        doc.update("重新生成 $x^2$", false, false);
+        assert!(matches!(&doc.blocks[..], [Block::Para { runs, .. }] if runs[1].formula));
+        let mixed = r"计算 \(x^2\) 和 `\(x^2\)`
+
+\[\frac{a}{b}\]
+
+~~~text
+\[保留源码\]
+~~~";
+        doc.update(mixed, true, true);
+        assert!(matches!(&doc.blocks[0], Block::Para { runs, .. }
+            if runs.iter().any(|s| s.formula) && runs.iter().any(|s| s.code && s.text == r"\(x^2\)")));
+        assert!(matches!(&doc.blocks[1], Block::Formula(s) if s == r"\frac{a}{b}"));
+        assert!(
+            matches!(&doc.blocks[2], Block::Code { source, .. } if source.trim() == r"\[保留源码\]")
+        );
     }
 }

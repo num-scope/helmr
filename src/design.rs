@@ -74,8 +74,9 @@ pub const SETTINGS_ROW: i32 = ROW + 2 * space::SM;
 pub const THEME_PREVIEW_MIN: i32 = 96;
 pub const THEME_PREVIEW_MAX: i32 = 136;
 pub const CONTENT_WIDTH: i32 = 720;
-pub const TURN_SPACING: i32 = SMALL_CONTROL;
-pub const TURN_PREVIEW_WIDTH: i32 = 320;
+pub const TURN_SPACING: i32 = 16;
+pub const TURN_WIDTH: i32 = 38;
+pub const TURN_PREVIEW_WIDTH: i32 = 336;
 
 pub fn apply(theme: &mut Theme) {
     theme.font_size = LABEL.size as f32;

@@ -2,6 +2,7 @@ pub(crate) mod commands;
 pub(crate) mod completion;
 mod controls;
 pub(crate) mod resume;
+mod review;
 mod steps;
 mod turns;
 use super::{I, Model, brand, icon};
@@ -14,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub struct Chat {
     cache: HashMap<(String, String), (u64, bool, Document)>,
-    media: crate::media::Media,
+    pub(super) media: crate::media::Media,
     input: Option<Response>,
     menu: completion::Menu,
     pub bots: crate::bot::Panel,
@@ -111,10 +112,6 @@ impl Chat {
                                 {
                                     ui.key(&item.id, |ui| action(ui, m, &item));
                                     return;
-                                } else if status == Status::Idle
-                                    && m.timelines.get(&key).is_some_and(|t| t.interrupted)
-                                {
-                                    ui.text("已停止生成").muted().type_style(d::CAPTION);
                                 } else if status == Status::Working
                                     && m.timelines
                                         .get(&key)
@@ -589,32 +586,55 @@ impl Chat {
         if self.cache.len() > 300 {
             self.cache.clear();
         }
-        let rows = steps::rows(&view.items);
         let active = m.summaries.get(key).and_then(|s| s.active_turn_id.as_ref());
+        let rows = steps::rows(&view.items, active.map(String::as_str), view.interrupted);
         let list = ui.stack().fill().children(|ui| {
             let (list, area) = ui.column().fill().children_with_response(|ui| {
-                let list = ui
-                    .list(rows.len())
+                ui.list(rows.len())
                     .estimated_row_height(96)
                     .stick_to_end()
                     .fill()
                     .row_key(|row| rows[row].key())
                     .show(|ui, row| {
+                        let after_steps = row > 0 && matches!(rows[row - 1], steps::Row::Steps(_));
+                        let top = match &rows[row] {
+                            steps::Row::Stopped(_) => 0,
+                            steps::Row::Review(_) | steps::Row::Steps(_) => space::XS,
+                            steps::Row::Message { item, .. }
+                                if after_steps && item.kind == Kind::Assistant =>
+                            {
+                                space::XS
+                            }
+                            _ => space::MD,
+                        };
                         ui.column()
                             .w_fill()
-                            .px(d::TURN_SPACING + space::XS)
+                            .px(d::TURN_WIDTH + space::XS)
                             .items_center()
                             .children(|ui| {
                                 ui.column()
                                     .w_fill()
                                     .max_w(d::CONTENT_WIDTH)
-                                    .py(space::MD)
+                                    .pt(top)
+                                    .pb(space::MD)
                                     .gap(space::XS)
                                     .children(|ui| {
                                         let size = m.prefs.settings.body_size;
                                         match &rows[row] {
-                                            steps::Row::Message(item) => {
-                                                self.message(ui, item, size)
+                                            steps::Row::Message { item, stopped } => {
+                                                self.message(ui, item, size, *stopped)
+                                            }
+                                            steps::Row::Stopped(_) => {
+                                                ui.text("已停止").muted().type_style(d::CAPTION);
+                                            }
+                                            steps::Row::Review(items) => {
+                                                review::card(
+                                                    ui,
+                                                    items,
+                                                    &mut m.expanded,
+                                                    &mut self.media,
+                                                    true,
+                                                );
                                             }
                                             steps::Row::Steps(group) => {
                                                 let running = active.is_some()
@@ -631,22 +651,30 @@ impl Chat {
                                         }
                                     });
                             });
-                    });
-                if !ui.is_scrolled_to_end(&list) {
-                    ui.row().w_fill().justify_center().children(|ui| {
-                        if ui
-                            .button("回到最新消息")
-                            .ghost()
-                            .small()
-                            .icon(I::ArrowDown)
-                            .clicked()
-                        {
+                    })
+            });
+            if !ui.is_scrolled_to_end(&list) {
+                let mut theme = ui.theme();
+                theme.radius = theme.control_height / 2.;
+                ui.row()
+                    .absolute()
+                    .inset_x(0)
+                    .bottom(space::SM)
+                    .justify_center()
+                    .children(|ui| {
+                        let clicked = ui.with_theme(theme, |ui| {
+                            ui.button("回到最新消息")
+                                .outline()
+                                .icon(I::ArrowDown)
+                                .icon_only()
+                                .tooltip("回到最新消息")
+                                .clicked()
+                        });
+                        if clicked {
                             ui.scroll_to_end(&list);
                         }
                     });
-                }
-                list
-            });
+            }
             turns::show(
                 ui,
                 &rows,
@@ -672,7 +700,7 @@ impl Chat {
         }
     }
 
-    fn message(&mut self, ui: &mut Ui, item: &Item, body_size: i32) {
+    fn message(&mut self, ui: &mut Ui, item: &Item, body_size: i32, stopped: bool) {
         let t = ui.theme();
         let user = item.kind == Kind::User;
         if !item.blocks.is_empty() {
@@ -694,6 +722,10 @@ impl Chat {
                 if item.text.is_empty() {
                     return;
                 }
+                let copy = |ui: &mut Ui| {
+                    ui.copy_text(&item.text);
+                    ui.toast("已复制 Markdown");
+                };
                 if user {
                     let max = ui.available_width() * 0.84;
                     ui.row().w_fill().justify_end().children(|ui| {
@@ -709,24 +741,24 @@ impl Chat {
                             });
                         ui.context_menu(&bubble).children(|ui| {
                             if ui.menu_item("复制 Markdown").icon(I::Copy).clicked() {
-                                ui.copy_text(&item.text);
-                                ui.toast("已复制 Markdown");
+                                copy(ui);
                             }
                         });
                     });
                 } else {
                     self.document(ui, item, body_size);
-                    if item.state != State::Streaming && !item.text.is_empty() {
-                        ui.row().items_center().gap(space::SM).children(|ui| {
-                            if icon(ui, I::Copy, "复制 Markdown") {
-                                ui.copy_text(&item.text);
-                                ui.toast("已复制 Markdown");
-                            }
-                            if item.state == State::Cancelled {
-                                ui.text("已停止").muted().type_style(d::CAPTION);
-                            }
-                        });
-                    }
+                }
+                if user || item.state != State::Streaming {
+                    let row = ui.row().w_fill().items_center().gap(space::SM);
+                    let row = if user { row.justify_end() } else { row };
+                    row.children(|ui| {
+                        if icon(ui, I::Copy, "复制 Markdown") {
+                            copy(ui);
+                        }
+                        if stopped {
+                            ui.text("已停止").muted().type_style(d::CAPTION);
+                        }
+                    });
                 }
             }
 
@@ -865,26 +897,35 @@ fn action(ui: &mut Ui, m: &mut Model, item: &Item) {
                         let Some(id) = q["id"].as_str() else {
                             continue;
                         };
-                        ui.text(q["question"].as_str().unwrap_or("请输入回答"))
-                            .font_medium()
-                            .w_fill();
-                        let answer = m.answers.entry(format!("{}/{id}", item.id)).or_default();
-                        if let Some(options) = q["options"].as_array() {
-                            ui.flow().gap(space::SM).children(|ui| {
-                                for opt in options {
-                                    if let Some(label) = opt["label"].as_str()
-                                        && ui.button(label).outline().small().clicked()
-                                    {
-                                        *answer = label.to_owned();
-                                    }
-                                }
-                            });
-                        }
-                        ui.text_input(answer)
-                            .aria_label(q["question"].as_str().unwrap_or("回答"))
+                        ui.column()
                             .w_fill()
-                            .placeholder("输入回答");
-                        ready &= !answer.trim().is_empty();
+                            .gap(space::SM)
+                            .pb(space::XS)
+                            .children(|ui| {
+                                ui.text(q["question"].as_str().unwrap_or("请输入回答"))
+                                    .font_medium()
+                                    .w_fill();
+                                let answer =
+                                    m.answers.entry(format!("{}/{id}", item.id)).or_default();
+                                if let Some(options) =
+                                    q["options"].as_array().filter(|o| !o.is_empty())
+                                {
+                                    ui.radio_group(answer)
+                                        .aria_label(q["question"].as_str().unwrap_or("可选答案"))
+                                        .children(|group| {
+                                            for label in
+                                                options.iter().filter_map(|o| o["label"].as_str())
+                                            {
+                                                group.item(label.to_owned(), label);
+                                            }
+                                        });
+                                }
+                                ui.text_input(answer)
+                                    .aria_label(q["question"].as_str().unwrap_or("回答"))
+                                    .w_fill()
+                                    .placeholder("输入回答");
+                                ready &= !answer.trim().is_empty();
+                            });
                     }
                 });
                 if ui.button("提交回答").primary().disabled(!ready).clicked() {

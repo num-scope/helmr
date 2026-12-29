@@ -182,13 +182,12 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
     for (i, icon) in [
         (0, I::MessageSquare.into()),
         (7, I::GitFork.into()),
-        (4, actions::Project::Copy.icon()),
-        (5, actions::Project::Folder.icon()),
-        (6, actions::Project::WinC.icon()),
+        (4, actions::Project::Copy.icon(&m.prefs)),
+        (5, actions::Project::Folder.icon(&m.prefs)),
+        (6, actions::Project::Editor.icon(&m.prefs)),
         (8, I::MessageSquare.into()),
     ] {
         if (i == 8 && !(m.bots_enabled && m.prefs.settings.show_bots))
-            || (i == 6 && !cfg!(target_os = "macos"))
             || (!m.prefs.host.is_empty() && matches!(i, 5 | 6))
             || (m.prefs.folder.is_empty() && i != 8)
         {
@@ -196,7 +195,7 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
         }
         add(
             Entry {
-                title: actions::BINDINGS[i].0.into(),
+                title: actions::binding_label(&m.prefs.settings, i),
                 detail: "当前工作区".into(),
                 icon,
                 label: format!("⌘{}", actions::key(&m.prefs.settings, i)),
@@ -365,9 +364,9 @@ impl Palette {
                 let action = match index {
                     4 => actions::Project::Copy,
                     5 => actions::Project::Folder,
-                    _ => actions::Project::WinC,
+                    _ => actions::Project::Editor,
                 };
-                action.run(ui, &m.prefs.folder, !m.prefs.host.is_empty());
+                action.run(ui, &m.prefs.folder, &m.prefs);
             }
         }
         ui.request_repaint();

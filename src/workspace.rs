@@ -102,6 +102,7 @@ pub struct AgentRow<'a> {
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 #[serde(default)]
 pub struct Settings {
+    pub editor: crate::editor::Editor,
     pub zoom: u16,
     pub show_idle: bool,
     pub show_time: bool,
@@ -124,6 +125,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            editor: Default::default(),
             zoom: 100,
             show_idle: true,
             show_time: true,

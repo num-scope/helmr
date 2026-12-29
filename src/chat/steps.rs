@@ -1,77 +1,157 @@
 use super::{Chat, HashMap, HashSet, I, Item, Kind, State, Typography, Ui, d, literal, space};
 use crate::markdown::Document;
 
+// The icon, gap and small button's leading padding make up one text indent.
+const STEP_INDENT: i32 = d::BODY.size * 2;
+
 pub(super) enum Row<'a> {
-    Message(&'a Item),
+    Message { item: &'a Item, stopped: bool },
     Steps(Vec<Step<'a>>),
+    Stopped(&'a Item),
+    Review(Vec<&'a Item>),
 }
 
 pub(super) struct Step<'a> {
     pub(super) item: &'a Item,
     result: Option<&'a Item>,
+    change: Option<&'a Item>,
 }
 
 impl Row<'_> {
-    pub fn key(&self) -> &str {
+    pub fn key(&self) -> (u8, &str) {
         match self {
-            Self::Message(i) => &i.id,
-            Self::Steps(s) => &s[0].item.id,
+            Self::Message { item, .. } => (0, &item.id),
+            Self::Steps(s) => (1, &s[0].item.id),
+            Self::Review(items) => (2, &items[0].id),
+            Self::Stopped(i) => (3, &i.id),
         }
     }
 }
 
 fn call_id(item: &Item) -> Option<&str> {
-    item.meta["call_id"]
-        .as_str()
-        .or_else(|| item.id.strip_suffix("/result"))
+    match item.kind {
+        Kind::ToolResult => item.meta["call_id"]
+            .as_str()
+            .or_else(|| item.id.strip_suffix("/result")),
+        Kind::Diff => item.id.strip_suffix("/changes"),
+        _ => None,
+    }
 }
 
-pub(super) fn rows(items: &[Item]) -> Vec<Row<'_>> {
+pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: bool) -> Vec<Row<'a>> {
     let mut pair = HashMap::new();
     for item in items {
         if item.kind == Kind::ToolCall {
-            pair.insert((&item.turn_id, item.id.as_str()), None);
+            pair.insert((&item.turn_id, item.id.as_str()), (None, None));
         }
     }
-    for result in items.iter().filter(|i| i.kind == Kind::ToolResult) {
-        if let Some(id) = call_id(result)
-            && let Some(slot) = pair.get_mut(&(&result.turn_id, id))
+    for item in items {
+        if let Some(id) = call_id(item)
+            && let Some((result, change)) = pair.get_mut(&(&item.turn_id, id))
         {
-            *slot = Some(result);
+            if item.kind == Kind::Diff {
+                *change = Some(item);
+            } else {
+                *result = Some(item);
+            }
         }
     }
     let mut rows = Vec::new();
-    for i in items {
-        let step = match i.kind {
-            Kind::Progress if i.text.trim().is_empty() && i.state == State::Done => continue,
-            Kind::Progress | Kind::ToolCall | Kind::Diff | Kind::Plan => true,
-            Kind::Approval | Kind::Question => {
-                if i.state == State::Pending {
-                    continue;
-                }
-                true
-            }
-            Kind::ToolResult
-                if call_id(i).is_some_and(|id| pair.contains_key(&(&i.turn_id, id))) =>
+    for turn in items.chunk_by(|a, b| a.turn_id == b.turn_id) {
+        let mut review = vec![];
+        let mut stopped = interrupted
+            && active.is_none()
+            && turn.last().map(|i| &i.id) == items.last().map(|i| &i.id);
+        for i in turn {
+            stopped |= i.state == State::Cancelled
+                && matches!(
+                    i.kind,
+                    Kind::Assistant
+                        | Kind::Progress
+                        | Kind::Plan
+                        | Kind::ToolCall
+                        | Kind::ToolResult
+                        | Kind::Diff
+                );
+            if i.kind == Kind::Notice
+                && matches!(i.text.trim(), "已停止" | "已停止生成" | "本次任务已停止")
             {
+                stopped = true;
                 continue;
             }
-            Kind::ToolResult => true,
-            Kind::Assistant => i.meta["phase"] == "commentary",
-            _ => false,
-        };
-        if !step {
-            rows.push(Row::Message(i));
-            continue;
+            if i.kind == Kind::Diff {
+                let aggregate = i.meta["aggregate"] == true;
+                if i.state == State::Done && i.turn_id.is_some() && i.turn_id.as_deref() != active {
+                    if aggregate {
+                        review.clear();
+                    }
+                    if !i.text.trim().is_empty() {
+                        review.push(i);
+                    }
+                }
+                if aggregate {
+                    continue;
+                }
+            }
+            if call_id(i).is_some_and(|id| pair.contains_key(&(&i.turn_id, id))) {
+                continue;
+            }
+            let step = match i.kind {
+                Kind::Progress
+                    if i.text.trim().is_empty()
+                        && i.state == State::Done
+                        && i.meta["activity"] != "thinking" =>
+                {
+                    continue;
+                }
+                Kind::Progress | Kind::ToolCall | Kind::Diff | Kind::Plan => true,
+                Kind::Approval | Kind::Question => {
+                    if i.state == State::Pending {
+                        continue;
+                    }
+                    true
+                }
+                Kind::ToolResult => true,
+                Kind::Assistant => i.meta["phase"] == "commentary",
+                _ => false,
+            };
+            if !step {
+                rows.push(Row::Message {
+                    item: i,
+                    stopped: false,
+                });
+                continue;
+            }
+            let (result, change) = pair
+                .get(&(&i.turn_id, i.id.as_str()))
+                .copied()
+                .unwrap_or_default();
+            let entry = Step {
+                item: i,
+                result,
+                change,
+            };
+            if let Some(Row::Steps(group)) = rows.last_mut()
+                && group[0].item.turn_id == i.turn_id
+            {
+                group.push(entry);
+            } else {
+                rows.push(Row::Steps(vec![entry]));
+            }
         }
-        let result = pair.get(&(&i.turn_id, i.id.as_str())).copied().flatten();
-        let entry = Step { item: i, result };
-        if let Some(Row::Steps(group)) = rows.last_mut()
-            && group[0].item.turn_id == i.turn_id
-        {
-            group.push(entry);
-        } else {
-            rows.push(Row::Steps(vec![entry]));
+        if stopped && (active.is_none() || active != turn[0].turn_id.as_deref()) {
+            if let Some(Row::Message { item, stopped }) = rows.last_mut()
+                && item.turn_id == turn[0].turn_id
+                && item.kind == Kind::Assistant
+                && !item.text.is_empty()
+            {
+                *stopped = true;
+            } else {
+                rows.push(Row::Stopped(&turn[0]));
+            }
+        }
+        if !review.is_empty() {
+            rows.push(Row::Review(review));
         }
     }
     rows
@@ -83,9 +163,11 @@ fn fold(
     key: &str,
     auto: bool,
     title: &str,
-    busy: bool,
-    failed: bool,
+    state: State,
+    glyph: I,
 ) -> bool {
+    let busy = state == State::Streaming;
+    let failed = state == State::Failed;
     let closed = format!("-{key}");
     let open = user.contains(key) || (auto && !user.contains(&closed));
     let t = ui.theme();
@@ -97,6 +179,16 @@ fn fold(
         .children(|ui| {
             if busy && key.starts_with("steps/") {
                 ui.spinner().size(d::STATUS_ICON).aria_label("进行中");
+            } else {
+                ui.icon(if failed { I::Alert } else { glyph })
+                    .size(d::STATUS_ICON)
+                    .text_color(if failed {
+                        t.danger
+                    } else if busy {
+                        t.accent
+                    } else {
+                        t.muted_foreground
+                    });
             }
             let max = ((ui.available_width() - 64.) / d::LABEL.size as f32).max(6.) as usize;
             let mut label = String::new();
@@ -152,16 +244,38 @@ impl Chat {
     pub(super) fn document(&mut self, ui: &mut Ui, item: &Item, size: i32) {
         let dark = ui.theme().is_dark();
         let key = (item.session.clone(), item.id.clone());
-        if self
-            .cache
-            .get(&key)
-            .is_none_or(|(seq, theme, _)| *seq != item.updated_seq || *theme != dark)
-        {
-            let doc = Document::parse(&item.text, dark, item.state != State::Streaming);
-            self.cache
-                .insert(key.clone(), (item.updated_seq, dark, doc));
+        let streaming = item.state == State::Streaming;
+        let mut text = item.text.as_str();
+        if streaming && item.kind == Kind::Progress && text.len() > 12 * 1024 {
+            // Move in chunks so incremental parsing can still reuse completed blocks.
+            let mut start = (text.len() / 4096 - 2) * 4096;
+            while !text.is_char_boundary(start) {
+                start += 1;
+            }
+            text = &text[start..];
+            if let Some(break_at) = text.find("\n\n").filter(|n| *n < 2048) {
+                text = &text[break_at + 2..];
+            }
+            ui.text("正在显示最近的摘要").muted().type_style(d::CAPTION);
         }
-        self.cache[&key].2.render(ui, size, &mut self.media);
+        let (seq, theme, doc) = self.cache.entry(key).or_insert_with(|| {
+            (
+                item.updated_seq,
+                dark,
+                Document::parse(text, dark, !streaming),
+            )
+        });
+        if *seq != item.updated_seq || *theme != dark || doc.streaming() != streaming {
+            let delay = doc.delay();
+            if streaming && *theme == dark && !delay.is_zero() {
+                ui.request_repaint_after(delay);
+            } else {
+                doc.update(text, dark, !streaming);
+                *seq = item.updated_seq;
+                *theme = dark;
+            }
+        }
+        doc.render(ui, size, &mut self.media);
     }
     pub(super) fn steps(
         &mut self,
@@ -203,12 +317,12 @@ impl Chat {
         let title = if failures > 0 {
             format!("{count} 个步骤 · {failures} 项失败")
         } else if interrupted {
-            format!("已停止 · {count} 个步骤")
+            format!("{count} 个步骤")
         } else if let Some(elapsed) = elapsed {
             if active {
                 format!("正在处理 · {elapsed}")
             } else {
-                format!("已用时 {elapsed}")
+                format!("已用时 {elapsed} · {count} 个步骤")
             }
         } else if active {
             format!("正在处理 · {count} 个步骤")
@@ -221,8 +335,14 @@ impl Chat {
             &key,
             active || failures > 0,
             &title,
-            active,
-            failures > 0,
+            if failures > 0 {
+                State::Failed
+            } else if active {
+                State::Streaming
+            } else {
+                State::Done
+            },
+            I::Clock,
         );
         ui.separator();
         if !expanded {
@@ -231,10 +351,26 @@ impl Chat {
         ui.column()
             .w_fill()
             .pt(space::SM)
-            .gap(space::SM)
+            .gap(space::XS)
             .children(|ui| {
-                for step in group {
-                    ui.key(&step.item.id, |ui| self.step(ui, step, user, size));
+                for group in group.chunk_by(|a, b| exploration(a.item) && exploration(b.item)) {
+                    if let [step] = group {
+                        ui.key(&step.item.id, |ui| self.step(ui, step, user, size));
+                        continue;
+                    }
+                    let key = format!("explore/{}/{}", first.session, group[0].item.id);
+                    let label = format!("查看文件与搜索 · {} 项", group.len());
+                    if fold(ui, user, &key, false, &label, State::Done, I::FileSearch) {
+                        ui.column()
+                            .w_fill()
+                            .pl(STEP_INDENT)
+                            .gap(space::XS)
+                            .children(|ui| {
+                                for step in group {
+                                    ui.key(&step.item.id, |ui| self.step(ui, step, user, size));
+                                }
+                            });
+                    }
                 }
             });
     }
@@ -264,35 +400,101 @@ impl Chat {
                 _ => "思考摘要".into(),
             }
         };
+        let output = step.result.map_or("", |r| r.text.as_str());
+        let activity = i.meta["activity"].as_str().unwrap_or_default();
+        let ty = i.meta["type"].as_str().unwrap_or_default();
+        let glyph = match i.kind {
+            Kind::Plan => I::Checklist,
+            Kind::Diff => I::FileDiff,
+            Kind::Progress => I::Sparkle,
+            Kind::Question | Kind::Approval => I::Shield,
+            _ => match activity {
+                "read" => I::FileText,
+                "search" | "grep" | "find" => I::Search,
+                "listFiles" | "ls" => I::Folder,
+                "edit" | "write" | "delete" | "move" => I::FileDiff,
+                "execute" | "bash" => I::Terminal,
+                _ => match ty {
+                    "commandExecution" => I::Terminal,
+                    "webSearch" => I::Globe,
+                    "mcpToolCall" | "dynamicToolCall" => I::Wrench,
+                    "imageView" | "imageGeneration" => I::Image,
+                    _ => I::Layers,
+                },
+            },
+        };
+        if i.kind == Kind::Progress {
+            if busy {
+                title = "正在思考".into();
+            } else if activity == "thinking" {
+                title = if i.state == State::Done {
+                    "已思考"
+                } else {
+                    "思考"
+                }
+                .into();
+            }
+        }
+        if ty == "pi" {
+            let path = i.meta["path"].as_str().unwrap_or_default();
+            let action = match activity {
+                "read" => "读取",
+                "edit" => "编辑",
+                "write" => "写入",
+                "grep" | "find" => "搜索",
+                "ls" => "查看目录",
+                "bash" => "运行命令",
+                _ => "",
+            };
+            if !action.is_empty() {
+                title = format!("{action} {path}").trim_end().into();
+            }
+        }
+        let plan = i.meta["plan"].as_array().filter(|p| !p.is_empty());
+        if let Some(steps) = plan {
+            let done = steps
+                .iter()
+                .filter(|entry| entry["status"] == "completed")
+                .count();
+            title = format!("执行计划 · {done}/{}", steps.len());
+        }
         if failed {
             title.insert_str(0, "失败 · ");
         }
-        if i.state == State::Cancelled {
-            title.insert_str(0, "已停止 · ");
-        }
-        if let Some(ms) = i.meta["duration_ms"].as_u64().filter(|m| *m >= 1000) {
-            title.push_str(&format!(" · {:.1} 秒", ms as f32 / 1000.));
+        if let Some(ms) = i.meta["duration_ms"].as_u64() {
+            if ms >= 1000 {
+                title.push_str(&format!(" · {:.1} 秒", ms as f32 / 1000.));
+            } else if activity == "thinking" {
+                title.push_str(" · 不到 1 秒");
+            }
         }
         if let Some(code) = i.meta["exit_code"].as_i64().filter(|c| *c != 0) {
             title.push_str(&format!(" · 退出码 {code}"));
         }
-        let output = step.result.map(|r| r.text.as_str()).unwrap_or("");
-        if i.text.is_empty() && output.is_empty() {
+        let attachments =
+            |item: &Item| !item.blocks.is_empty() || item.meta["images_omitted"] == true;
+        let detail = !i.text.is_empty()
+            || !output.is_empty()
+            || step.change.is_some()
+            || attachments(i)
+            || step.result.is_some_and(attachments)
+            || plan.is_some();
+        if !detail {
             ui.row()
                 .w_fill()
                 .h(d::SMALL_CONTROL)
                 .items_center()
-                .gap(space::SM)
+                .gap(STEP_INDENT - d::STATUS_ICON)
                 .children(|ui| {
-                    if busy {
-                        ui.icon(I::Clock)
-                            .size(d::STATUS_ICON)
-                            .text_color(t.muted_foreground);
-                    } else {
-                        ui.icon(if failed { I::Close } else { I::Check })
-                            .text_color(t.muted_foreground)
-                            .size(d::STATUS_ICON);
-                    }
+                    ui.icon(if failed { I::Alert } else { glyph })
+                        .size(d::STATUS_ICON)
+                        .text_color(if failed {
+                            t.danger
+                        } else if busy {
+                            t.accent
+                        } else {
+                            t.muted_foreground
+                        });
                     ui.text(&title)
                         .type_style(d::LABEL)
                         .w_fill()
@@ -302,31 +504,129 @@ impl Chat {
             return;
         }
         let key = format!("item/{}/{}", i.session, i.id);
-        let show = failed || (busy && matches!(i.kind, Kind::Plan | Kind::Progress));
-        if !fold(ui, user, &key, show, &title, busy, failed) {
+        let show = failed || busy && matches!(i.kind, Kind::Progress | Kind::Plan);
+        if !fold(ui, user, &key, show, &title, i.state, glyph) {
             return;
         }
         ui.column()
             .w_fill()
+            .pl(STEP_INDENT)
             .gap(space::SM)
-            .pb(space::SM)
+            .pb(space::XS)
             .children(|ui| {
-                if matches!(i.kind, Kind::Progress | Kind::Plan) {
+                if let Some(entries) = plan {
+                    if let Some(note) = i.meta["explanation"].as_str().filter(|s| !s.is_empty()) {
+                        ui.text(note)
+                            .type_style(d::LABEL)
+                            .muted()
+                            .w_fill()
+                            .selectable();
+                    }
+                    for entry in entries {
+                        let Some(text) = entry["step"].as_str() else {
+                            continue;
+                        };
+                        let done = entry["status"] == "completed";
+                        let current = entry["status"] == "inProgress" && busy;
+                        ui.row()
+                            .w_fill()
+                            .items_start()
+                            .gap(STEP_INDENT - d::STATUS_ICON)
+                            .children(|ui| {
+                                if current {
+                                    ui.icon(I::ArrowRight)
+                                        .size(d::STATUS_ICON)
+                                        .text_color(t.accent)
+                                        .aria_label("当前步骤");
+                                } else {
+                                    ui.icon(if done { I::Check } else { I::Circle })
+                                        .size(d::STATUS_ICON)
+                                        .text_color(if done {
+                                            t.accent
+                                        } else {
+                                            t.muted_foreground
+                                        });
+                                }
+                                ui.text(text)
+                                    .type_style(d::LABEL)
+                                    .text_color(if current {
+                                        t.foreground
+                                    } else {
+                                        t.muted_foreground
+                                    })
+                                    .w_fill()
+                                    .selectable();
+                            });
+                    }
+                } else if i.kind == Kind::Progress {
+                    let mut muted = t;
+                    muted.foreground = t.muted_foreground;
+                    ui.with_theme(muted, |ui| {
+                        let viewport = ui.scroll().w_fill().max_h(248);
+                        let viewport = if busy {
+                            viewport.stick_to_end()
+                        } else {
+                            viewport
+                        };
+                        viewport.children(|ui| self.document(ui, i, (size - 1).max(12)));
+                    });
+                } else if i.kind == Kind::Plan {
                     self.document(ui, i, size);
+                } else if i.kind == Kind::Diff {
+                    super::review::card(ui, &[i], user, &mut self.media, false);
                 } else if !i.text.is_empty() {
-                    literal(
-                        ui,
-                        match i.kind {
-                            Kind::Diff => "diff",
-                            Kind::ToolCall if i.meta["type"].is_null() => "命令",
-                            _ => "输出",
-                        },
-                        &i.text,
-                    );
+                    let label = if ty == "commandExecution"
+                        || (ty.is_empty() && i.kind == Kind::ToolCall)
+                    {
+                        "命令"
+                    } else if matches!(ty, "pi" | "acp" | "mcpToolCall" | "dynamicToolCall")
+                        && i.meta["call_id"].is_string()
+                    {
+                        "参数"
+                    } else {
+                        "输出"
+                    };
+                    if let Some(cwd) = i.meta["cwd"].as_str().filter(|s| !s.is_empty()) {
+                        ui.text(cwd)
+                            .type_style(d::CAPTION)
+                            .mono()
+                            .muted()
+                            .w_fill()
+                            .truncate()
+                            .tooltip(cwd);
+                    }
+                    literal(ui, label, &i.text);
+                }
+                if let Some(change) = step.change {
+                    super::review::card(ui, &[change], user, &mut self.media, false);
                 }
                 if !output.is_empty() {
-                    literal(ui, "输出", output);
+                    literal(ui, if failed { "错误输出" } else { "输出" }, output);
+                }
+                for item in std::iter::once(i).chain(step.result) {
+                    for block in &item.blocks {
+                        if let Some(path) = block["path"].as_str() {
+                            self.media
+                                .card(ui, path, "", block["type"] == "image", false);
+                        } else if let Some(data) = block["data"].as_str() {
+                            self.media.tool_image(ui, data);
+                        }
+                    }
+                    if item.meta["images_omitted"] == true {
+                        ui.text("部分图片超出预览限制")
+                            .muted()
+                            .type_style(d::CAPTION);
+                    }
                 }
             });
     }
+}
+
+fn exploration(item: &Item) -> bool {
+    item.kind == Kind::ToolCall
+        && item.state == State::Done
+        && matches!(
+            item.meta["activity"].as_str(),
+            Some("read" | "listFiles" | "search" | "find" | "ls" | "grep")
+        )
 }

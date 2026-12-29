@@ -9,6 +9,7 @@ mod design;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dev;
 mod drafts;
+mod editor;
 use helmr_protocol::git;
 mod machines;
 mod markdown;
@@ -375,6 +376,7 @@ impl App for Desktop {
                 quick::DIALOG,
                 chat::resume::DIALOG,
                 "discard-draft",
+                media::VIEWER,
                 "project",
                 "space",
                 "space-manager",
@@ -405,10 +407,10 @@ impl App for Desktop {
             for (i, action) in [
                 (4, actions::Project::Copy),
                 (5, actions::Project::Folder),
-                (6, actions::Project::WinC),
+                (6, actions::Project::Editor),
             ] {
                 if actions::pressed(ui, m, i) {
-                    action.run(ui, &m.prefs.folder, !m.prefs.host.is_empty());
+                    action.run(ui, &m.prefs.folder, &m.prefs);
                 }
             }
             if actions::pressed(ui, m, 7) {
@@ -454,6 +456,7 @@ impl App for Desktop {
         self.nav.machines.dialogs(ui, m, &self.inactive);
         self.nav.git.dialog(ui, m);
         self.chat.bots.dialog(ui, m);
+        self.chat.media.viewer(ui);
         ui.dialog("discard-draft")
             .title("丢弃未发送的草稿？")
             .children(|ui| {

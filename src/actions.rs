@@ -3,8 +3,6 @@ use crate::{I, Model, Prefs, design as d};
 use cpui::{IconSource, Shortcut, Ui};
 use std::{path::Path, process::Command};
 
-const WINC_ID: &str = "com.deeix.winc";
-
 #[cfg(target_os = "macos")]
 fn app_icon(bundle: &str) -> Option<cpui::Bitmap> {
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSWorkspace};
@@ -34,21 +32,29 @@ fn app_icon(bundle: &str) -> Option<cpui::Bitmap> {
 
 #[derive(Clone, Copy)]
 pub enum Project {
-    WinC,
+    Editor,
     Folder,
     Copy,
 }
 
 impl Project {
-    pub fn icon(self) -> IconSource {
+    pub fn icon(self, prefs: &Prefs) -> IconSource {
         #[cfg(target_os = "macos")]
         {
             use std::sync::LazyLock;
-            static WINC: LazyLock<Option<cpui::Bitmap>> = LazyLock::new(|| app_icon(WINC_ID));
+            static EDITORS: [std::sync::OnceLock<Option<cpui::Bitmap>>; 3] =
+                [const { std::sync::OnceLock::new() }; 3];
             static FINDER: LazyLock<Option<cpui::Bitmap>> =
                 LazyLock::new(|| app_icon("com.apple.finder"));
             let bitmap = match self {
-                Self::WinC => WINC.as_ref(),
+                Self::Editor => {
+                    let editor = &prefs.settings.editor;
+                    editor.bundle().and_then(|bundle| {
+                        EDITORS[editor.kind as usize]
+                            .get_or_init(|| app_icon(bundle))
+                            .as_ref()
+                    })
+                }
                 Self::Folder => FINDER.as_ref(),
                 Self::Copy => None,
             };
@@ -56,15 +62,17 @@ impl Project {
                 return image.into();
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = prefs;
         match self {
-            Self::WinC => I::ExternalLink,
+            Self::Editor => I::ExternalLink,
             Self::Folder => I::FolderOpen,
             Self::Copy => I::Copy,
         }
         .into()
     }
 
-    pub fn run(self, ui: &mut Ui, path: &str, remote: bool) {
+    pub fn run(self, ui: &mut Ui, path: &str, prefs: &Prefs) {
         if path.is_empty() || !Path::new(path).is_absolute() {
             ui.toast("请先选择项目目录");
             return;
@@ -74,8 +82,12 @@ impl Project {
             ui.toast("已复制绝对路径");
             return;
         }
-        if remote {
+        if !prefs.host.is_empty() {
             ui.toast("远程目录仅支持复制路径");
+            return;
+        }
+        if matches!(self, Self::Editor) {
+            prefs.settings.editor.open(ui, Path::new(path), None);
             return;
         }
         if !Path::new(path).exists() {
@@ -89,13 +101,6 @@ impl Project {
         } else {
             "xdg-open"
         });
-        if matches!(self, Self::WinC) {
-            if !cfg!(target_os = "macos") {
-                ui.toast("当前系统没有 WinC 绑定");
-                return;
-            }
-            launch.args(["-b", WINC_ID]);
-        }
         if !launch
             .arg(path)
             .status()
@@ -108,20 +113,22 @@ impl Project {
 
 pub fn project_menu(ui: &mut Ui, path: &str, prefs: &Prefs) {
     let remote = !prefs.host.is_empty();
-    for (command, index) in [(Project::WinC, 6), (Project::Folder, 5), (Project::Copy, 4)] {
-        if !matches!(command, Project::Copy)
-            && (remote || (index == 6 && !cfg!(target_os = "macos")))
-        {
+    for (command, index) in [
+        (Project::Editor, 6),
+        (Project::Folder, 5),
+        (Project::Copy, 4),
+    ] {
+        if !matches!(command, Project::Copy) && remote {
             continue;
         }
         let shortcut = hint(ui, prefs, path, index);
         if ui
-            .menu_item(BINDINGS[index].0)
-            .icon(command.icon())
+            .menu_item(binding_label(&prefs.settings, index))
+            .icon(command.icon(prefs))
             .when_some(shortcut, |item, key| item.shortcut(key))
             .clicked()
         {
-            command.run(ui, path, remote);
+            command.run(ui, path, prefs);
         }
     }
 }
@@ -140,11 +147,19 @@ pub const BINDINGS: [(&str, &str); 10] = [
         },
         "⇧O",
     ),
-    ("在 WinC 中打开", "⇧E"),
+    ("在外部编辑器中打开", "⇧E"),
     ("Git 工作树", "⇧G"),
     ("管理机器人", "⇧J"),
     ("搜索", "K"),
 ];
+
+pub fn binding_label(s: &crate::workspace::Settings, index: usize) -> String {
+    if index == 6 {
+        s.editor.label()
+    } else {
+        BINDINGS[index].0.to_owned()
+    }
+}
 
 pub fn key(s: &crate::workspace::Settings, i: usize) -> &str {
     s.keys.get(&i).map(String::as_str).unwrap_or(BINDINGS[i].1)

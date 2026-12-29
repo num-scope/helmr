@@ -74,6 +74,7 @@ def main():
             if not (data / "cores" / triple / "helmr-core").is_file():
                 sys.exit(f"Missing SSH payload for {triple}")
         shutil.copy2(ROOT / "assets/agents/NOTICE.txt", data / "Agent-Icons-NOTICE.txt")
+        shutil.copy2(ROOT / "assets/OFL-STIXTwoMath.txt", data)
         shutil.copy2(ROOT / "LICENSE", data / "LICENSE.txt")
         icon = {"darwin": "Helmr.icns", "linux": "Helmr.png", "win32": "Helmr.ico"}[sys.platform]
         cmd = [

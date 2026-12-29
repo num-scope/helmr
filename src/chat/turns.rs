@@ -1,5 +1,5 @@
 //! Navigate the same keyed rows as the message list, including after a history prepend.
-use super::{Item, Kind, Response, State, Typography, Ui, d, radius, space, steps::Row};
+use super::{Item, Kind, Response, State, Ui, d, radius, space, steps::Row};
 use cpui::{Align, Place, Rect, Side};
 use pulldown_cmark::{Event, Parser};
 
@@ -13,7 +13,18 @@ struct Turn<'a> {
 fn turns<'a>(rows: &[Row<'a>], active: Option<&str>) -> Vec<Turn<'a>> {
     let mut result = Vec::<Turn>::new();
     for (row, entry) in rows.iter().enumerate() {
-        let Row::Message(item) = entry else { continue };
+        let item = match entry {
+            Row::Message { item, .. } => item,
+            Row::Stopped(item) => {
+                if let Some(turn) = result.last_mut()
+                    && turn.question.turn_id == item.turn_id
+                {
+                    turn.fallback = "已停止";
+                }
+                continue;
+            }
+            _ => continue,
+        };
         if item.kind == Kind::User {
             let running = active.is_some() && active == item.turn_id.as_deref();
             result.push(Turn {
@@ -101,31 +112,34 @@ fn preview(ui: &mut Ui, anchor: &Response, turn: &Turn) {
         .unwrap_or(turn.fallback);
     ui.overlay_for(anchor, place)
         .w(d::TURN_PREVIEW_WIDTH)
-        .p(space::MD)
-        .gap(space::SM)
+        .p(space::LG)
+        .gap(6)
         .rounded(radius::PANEL)
-        .bg(t.surface)
-        .border(1, t.border)
+        .bg(if t.is_dark() { t.muted } else { t.surface })
+        .border(1, t.border_strong)
         .shadow_md()
         .children(|ui| {
             ui.text(excerpt(turn.question))
                 .w_fill()
-                .type_style(d::CONTROL)
+                .text_size(15)
+                .line_height(20)
                 .font_semibold()
                 .line_clamp(2);
             ui.text(reply)
                 .w_fill()
-                .type_style(d::LABEL)
+                .text_size(13)
+                .line_height(20)
                 .muted()
                 .line_clamp(3);
         });
 }
 
-fn dot(ui: &mut Ui, index: usize, count: usize, selected: bool) -> Response {
-    let size = d::TURN_SPACING;
-    ui.stack().size(size, size).children(|ui| {
+fn tick(ui: &mut Ui, index: usize, selected: bool, edge: usize) -> Response {
+    let (w, h) = (d::TURN_WIDTH, d::TURN_SPACING);
+    ui.stack().size(w, h).children(|ui| {
         let mut theme = ui.theme();
         theme.muted = theme.muted.alpha(0.);
+        theme.control_height_sm = h as f32;
         let hit = ui.with_theme(theme, |ui| {
             ui.button("")
                 .ghost()
@@ -141,33 +155,17 @@ fn dot(ui: &mut Ui, index: usize, count: usize, selected: bool) -> Response {
         });
         let hot = hit.hovered() || hit.focus_ring() > 0.;
         let emphasis = ui.animate("highlight", if hot { 1. } else { 0. });
-        ui.canvas(size, size).pointer_events_none().paint(|p| {
-            let t = *p.theme();
-            let c = size as f32 / 2.;
-            let line = t.muted_foreground.alpha(0.22);
-            if index > 0 {
-                p.line((c, 0.), (c, c - 6.), 1., line);
-            }
-            if index + 1 < count {
-                p.line((c, c + 6.), (c, c * 2.), 1., line);
-            }
-            let draw = |r: f32| Rect::new(c - r, c - r, r * 2., r * 2.);
-            let base = if selected { 4. } else { 3. };
-            let r = base + emphasis;
-            if selected || emphasis > 0. {
-                let halo = if selected { 0.14 } else { 0. };
-                p.rounded(draw(r + 3.), r + 3., t.accent.alpha(halo + 0.14 * emphasis));
-            }
-            let color = if selected {
-                t.accent
+        ui.canvas(w, h).pointer_events_none().paint(|p| {
+            let t = p.theme();
+            let (width, height, color) = if selected {
+                (19., 3., t.accent)
             } else {
-                t.muted_foreground.alpha(0.56).mix(t.accent, emphasis)
+                let fade = [0.25, 0.52, 0.78].get(edge).copied().unwrap_or(1.);
+                let ink = t.muted_foreground.alpha(0.68 * fade);
+                (9. + 7. * emphasis, 2., ink.mix(t.foreground, emphasis))
             };
-            p.rounded(draw(r), r, color);
-            if !selected && emphasis > 0. {
-                let inner = 2. * emphasis;
-                p.rounded(draw(inner), inner, t.background);
-            }
+            let rect = Rect::new(14., (h as f32 - height) / 2., width, height);
+            p.rounded(rect, height / 2., color);
         });
         hit
     })
@@ -175,7 +173,8 @@ fn dot(ui: &mut Ui, index: usize, count: usize, selected: bool) -> Response {
 
 #[derive(Default)]
 struct Position {
-    last: Option<(usize, usize, usize)>,
+    count: usize,
+    first: usize,
     pinned: Option<usize>,
     dismissed: Option<usize>,
 }
@@ -203,44 +202,66 @@ pub(super) fn show(
             .partition_point(|turn| turn.row <= top)
             .saturating_sub(1)
     };
-    let (current, follow) = ui.local_mut("turn-position", Position::default, |state| {
-        if !end || state.last.is_some_and(|(_, n, _)| n != turns.len()) {
+    let (current, first) = ui.local_mut("turn-position", Position::default, |state| {
+        if !end || state.count != turns.len() {
             state.pinned = None;
         }
-        let current = state.pinned.unwrap_or(reading);
-        let key = (current, turns.len(), visible);
-        (current, state.last.replace(key) != Some(key))
+        state.count = turns.len();
+        (
+            state.pinned.unwrap_or(reading),
+            state.first.min(turns.len() - visible),
+        )
     });
 
     let mut jump = None;
     let mut hovered = None;
-    let rail = ui
-        .column()
-        .h_fill()
-        .pl(space::XXS)
-        .justify_center()
-        .children(|ui| {
-            ui.list(turns.len())
-                .row_height(d::TURN_SPACING)
-                .w(d::TURN_SPACING)
-                .h(visible as i32 * d::TURN_SPACING)
-                .scrollbar(cpui::Scrollbar::Never)
-                .snap_start()
-                .row_key(|i| &turns[i].question.id)
-                .show(|ui, i| {
-                    let hit = dot(ui, i, turns.len(), current == i);
-                    if !modal && hit.clicked() {
-                        jump = Some(i);
-                    }
-                    if !modal && (hit.hovered() || hit.focus_ring() > 0. && hovered.is_none()) {
-                        hovered = Some((i, hit));
-                    }
-                })
+    let rail = ui.column().h_fill().justify_center().children(|ui| {
+        ui.list(turns.len())
+            .row_height(d::TURN_SPACING)
+            .w(d::TURN_WIDTH)
+            .h(visible as i32 * d::TURN_SPACING)
+            .scrollbar(cpui::Scrollbar::Never)
+            .snap_start()
+            .row_key(|i| &turns[i].question.id)
+            .show(|ui, i| {
+                // Only fade an edge when more questions lie beyond it.
+                let mut edge = usize::MAX;
+                if first > 0 {
+                    edge = i.saturating_sub(first);
+                }
+                if first + visible < turns.len() {
+                    edge = edge.min((first + visible - 1).saturating_sub(i));
+                }
+                let hit = tick(ui, i, current == i, edge);
+                if !modal && hit.clicked() {
+                    jump = Some(i);
+                }
+                if !modal && (hit.hovered() || hit.focus_ring() > 0. && hovered.is_none()) {
+                    hovered = Some((i, hit));
+                }
+            })
+    });
+    // A scroll can replace every visible row and temporarily clear the row hover.
+    let rect = rail.rect();
+    let browsing = !modal
+        && ui.pointer().is_some_and(|(x, y)| {
+            (rect.x..rect.x + rect.w).contains(&x) && (rect.y..rect.y + rect.h).contains(&y)
         });
-    if follow && turns.len() > visible {
-        ui.scroll_to_row(&rail, current);
+    let (mut start, offset) = ui.top_row(&rail);
+    if !browsing && hovered.is_none() && turns.len() > visible {
+        let target = current
+            .saturating_sub(visible / 2)
+            .min(turns.len() - visible);
+        if start != target || offset != 0. {
+            ui.set_top_row(&rail, target, 0.);
+            start = target;
+        }
+    }
+    if first != start {
+        ui.request_repaint();
     }
     let dismissed = ui.local_mut("turn-position", Position::default, |state| {
+        state.first = start;
         if let Some(i) = jump {
             state.pinned = Some(i);
             state.dismissed = Some(i);
