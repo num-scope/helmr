@@ -1,195 +1,287 @@
 //! Local templates create an editable draft and never start a job.
 use super::*;
 
-#[derive(Default)]
-pub(super) struct Gallery {
-    search: ResultSearch,
-    group: usize,
+struct Template {
+    name: &'static str,
+    group: &'static str,
+    avatar: &'static str,
+    summary: &'static str,
+    keywords: &'static str,
+    instructions: [&'static str; 4],
+    example: &'static str,
+    weekly_task: Option<&'static str>,
 }
 
-impl Gallery {
-    pub(super) fn show(&mut self, ui: &mut Ui, m: &Model) -> Option<Intent> {
-        let catalog: &[(&str, &[(&str, &str)])] = &[
-            (
-                tr!("development"),
-                &[
-                    (tr!("code-review"), tr!("code-review-description")),
-                    (tr!("debugging"), tr!("debugging-description")),
-                    (tr!("refactoring"), tr!("refactoring-description")),
-                    (
-                        tr!("architecture-tour"),
-                        tr!("architecture-tour-description"),
-                    ),
-                    (tr!("api-review"), tr!("api-review-description")),
-                    (
-                        tr!("performance-analysis"),
-                        tr!("performance-analysis-description"),
-                    ),
-                ],
-            ),
-            (
-                tr!("quality-and-delivery"),
-                &[
-                    (tr!("test-design"), tr!("test-design-description")),
-                    (
-                        tr!("build-diagnostics"),
-                        tr!("build-diagnostics-description"),
-                    ),
-                    (tr!("regression-check"), tr!("regression-check-description")),
-                    (tr!("dependencies"), tr!("dependencies-description")),
-                    (
-                        tr!("release-checklist"),
-                        tr!("release-checklist-description"),
-                    ),
-                    (tr!("release-notes"), tr!("release-notes-description")),
-                ],
-            ),
-            (
-                tr!("collaboration"),
-                &[
-                    (tr!("project-brief"), tr!("project-brief-description")),
-                    (tr!("daily-plan"), tr!("daily-plan-description")),
-                    (tr!("requirements"), tr!("requirements-description")),
-                    (tr!("issue-triage"), tr!("issue-triage-description")),
-                    (tr!("task-breakdown"), tr!("task-breakdown-description")),
-                    (tr!("handoff-notes"), tr!("handoff-notes-description")),
-                ],
-            ),
-            (
-                tr!("docs-and-ux"),
-                &[
-                    (tr!("docs-review"), tr!("docs-review-description")),
-                    (tr!("getting-started"), tr!("getting-started-description")),
-                    (tr!("interface-review"), tr!("interface-review-description")),
-                    (tr!("accessibility"), tr!("accessibility-description")),
-                    (tr!("translation"), tr!("translation-description")),
-                    (tr!("decision-record"), tr!("decision-record-description")),
-                ],
-            ),
-        ];
+impl Template {
+    fn draft(&self) -> Preset {
+        Preset {
+            name: self.name.into(),
+            group: self.group.into(),
+            avatar: self.avatar.into(),
+            instructions: self.instructions.join("\n\n"),
+            task: self.weekly_task.unwrap_or_default().into(),
+            ..Preset::default()
+        }
+    }
 
-        let mut action = None;
-        let t = ui.theme();
-        ui.row()
-            .w_fill()
-            .items_center()
-            .gap(space::SM)
-            .children(|ui| {
-                self.search.input(
-                    ui,
-                    tr!("search-bot-templates"),
-                    tr!("search-template-purpose"),
-                );
-                let label = if self.group == 0 {
-                    tr!("all-categories")
-                } else {
-                    catalog[self.group - 1].0
-                };
-                let trigger = ui
-                    .button(label)
-                    .icon_end(I::ChevronDown)
-                    .outline()
-                    .response();
-                ui.dropdown_menu(&trigger).children(|ui| {
-                    for (i, label) in std::iter::once(tr!("all-categories"))
-                        .chain(catalog.iter().map(|v| v.0))
-                        .enumerate()
-                    {
-                        let item = ui.menu_item(label);
-                        let item = if self.group == i {
-                            item.icon(I::Check)
-                        } else {
-                            item
-                        };
-                        if item.clicked() {
-                            self.group = i;
-                            self.search.cursor = None;
-                        }
-                    }
-                });
-                if ui
-                    .button(tr!("start-from-scratch"))
-                    .ghost()
-                    .icon(I::Plus)
-                    .small()
-                    .clicked()
-                {
-                    action = Some(Intent::Edit(Preset::default()));
+    fn matches(&self, terms: &str) -> bool {
+        if terms.is_empty() {
+            return true;
+        }
+        let content = [self.group, self.name, self.summary, self.keywords]
+            .join(" ")
+            .to_lowercase();
+        terms.split_whitespace().all(|term| content.contains(term))
+    }
+
+    fn portrait(&self, ui: &mut Ui, size: i32) {
+        if let Some(portrait) = crew::find(self.avatar) {
+            portrait.draw(ui, size);
+        }
+    }
+}
+
+// Each template's translated fields share a prefix. Resolve them in the current UI language.
+macro_rules! template {
+    ($id:literal, $group:expr, $avatar:literal, $task:expr) => {
+        Template {
+            name: tr!($id),
+            group: $group,
+            avatar: concat!("helmr:", $avatar),
+            summary: tr!(concat!($id, "-summary")),
+            keywords: tr!(concat!($id, "-keywords")),
+            instructions: [
+                tr!(concat!($id, "-scope")),
+                tr!(concat!($id, "-method")),
+                tr!(concat!($id, "-output")),
+                tr!(concat!($id, "-limits")),
+            ],
+            example: tr!(concat!($id, "-example")),
+            weekly_task: $task,
+        }
+    };
+}
+
+fn catalog() -> [Template; 8] {
+    let development = tr!("template-group-development");
+    let testing = tr!("template-group-testing");
+    let delivery = tr!("template-group-delivery");
+    [
+        template!("template-review", development, "owl", None),
+        template!("template-debug", development, "fox", None),
+        template!("template-perf", development, "racer", None),
+        template!("template-regression", testing, "frog", None),
+        template!("template-ux", testing, "bunny", None),
+        template!(
+            "template-docs",
+            delivery,
+            "bee",
+            Some(tr!("template-docs-task"))
+        ),
+        template!("template-release", delivery, "pilot", None),
+        template!(
+            "template-brief",
+            delivery,
+            "nova",
+            Some(tr!("template-brief-task"))
+        ),
+    ]
+}
+
+fn height(ui: &Ui) -> i32 {
+    (ui.window_size().1 as i32 - 4 * d::DETAIL_ROW).clamp(3 * d::DETAIL_ROW, 10 * d::DETAIL_ROW)
+}
+
+pub(super) fn gallery(ui: &mut Ui, m: &Model, search: &mut ResultSearch) -> Option<Intent> {
+    let mut action = None;
+    let t = ui.theme();
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(space::SM)
+        .children(|ui| {
+            search.input(
+                ui,
+                tr!("search-bot-templates"),
+                tr!("search-template-purpose"),
+            );
+            if ui
+                .button(tr!("start-from-scratch"))
+                .ghost()
+                .icon(I::Plus)
+                .small()
+                .clicked()
+            {
+                action = Some(Intent::Edit(Preset::default()));
+            }
+        });
+
+    let terms = search.query.trim().to_lowercase();
+    let height = height(ui);
+    ui.key(&terms, |ui| {
+        panel_scroll(ui).max_h(height).children(|ui| {
+            let mut group = None;
+            for (i, template) in catalog().iter().enumerate() {
+                if !template.matches(&terms) {
+                    continue;
                 }
-            });
-        let height = list_height(ui);
-        let terms = self.search.query.trim().to_lowercase();
-        ui.key((self.group, &terms), |ui| {
-            panel_scroll(ui).max_h(height).children(|ui| {
-                let mut any = false;
-                for (i, &(group, templates)) in catalog.iter().enumerate() {
-                    if self.group > 0 && self.group != i + 1 {
-                        continue;
+                if group != Some(template.group) {
+                    if group.is_some() {
+                        ui.column().h(space::SM).children(|_| {});
                     }
-                    let mut first = true;
-                    for &(name, purpose) in templates {
-                        let content = format!("{group} {name} {purpose}").to_lowercase();
-                        if !terms.split_whitespace().all(|term| content.contains(term)) {
-                            continue;
-                        }
-                        if first && self.group == 0 {
-                            ui.text(group).type_style(d::CAPTION).muted();
-                        }
-                        first = false;
-                        any = true;
-                        let active = self.search.next();
-                        let focus = crate::motion::state(ui, ("template", i, name), active);
-                        let (_, row) = ui
-                            .row()
-                            .w_fill()
-                            .gap(space::MD)
-                            .items_center()
-                            .p(space::SM)
-                            .rounded(d::radius::ROW)
-                            .bg(t.accent.alpha(0.10 * focus))
-                            .hover(|s| s.bg(t.accent.alpha(0.08)))
-                            .children_with_response(|ui| {
-                                ui.icon([I::Code, I::Checklist, I::Users, I::FileText][i])
-                                    .size(d::ICON)
+                    group = Some(template.group);
+                    ui.text(template.group).type_style(d::LABEL).muted();
+                }
+                let active = search.next();
+                let focus = crate::motion::state(ui, ("template", i), active);
+                let (_, row) = ui
+                    .row()
+                    .w_fill()
+                    .gap(space::MD)
+                    .items_center()
+                    .p(space::SM)
+                    .rounded(d::radius::ROW)
+                    .bg(t.accent.alpha(0.10 * focus))
+                    .hover(|s| s.bg(t.accent.alpha(0.08)))
+                    .children_with_response(|ui| {
+                        template.portrait(ui, 30);
+                        ui.column().w_fill().gap(space::XXS).children(|ui| {
+                            ui.text(template.name).type_style(d::CONTROL).font_medium();
+                            ui.text(template.summary)
+                                .w_fill()
+                                .type_style(d::CAPTION)
+                                .muted();
+                        });
+                        if template.weekly_task.is_some() {
+                            ui.row().items_center().gap(space::XS).children(|ui| {
+                                ui.icon(I::Clock)
+                                    .size(d::LABEL.size)
                                     .text_color(t.muted_foreground);
-                                ui.column().w_fill().gap(space::XXS).children(|ui| {
-                                    ui.text(name).type_style(d::CONTROL).font_medium();
-                                    ui.text(purpose).w_fill().type_style(d::CAPTION).muted();
-                                });
-                                ui.icon(I::ChevronRight)
-                                    .size(d::STATUS_ICON)
-                                    .text_color(t.muted_foreground);
+                                ui.text(tr!("template-weekly"))
+                                    .type_style(d::CAPTION)
+                                    .muted();
                             });
-                        if self.search.picked(ui, &row, active) {
-                            action = Some(Intent::Edit(Preset {
-                                name: name.into(),
-                                instructions: purpose.into(),
-                                ..Preset::default()
-                            }));
                         }
+                        ui.icon(I::ChevronRight)
+                            .size(d::STATUS_ICON)
+                            .text_color(t.muted_foreground);
+                    });
+                if search.picked(ui, &row, active) {
+                    action = Some(Intent::Template(i));
+                }
+            }
+            if group.is_none() {
+                ui.text(tr!("no-matching-templates"))
+                    .muted()
+                    .type_style(d::LABEL);
+            }
+            if terms.is_empty() && !m.prefs.bots.is_empty() {
+                ui.text(tr!("import-old-presets"))
+                    .type_style(d::CAPTION)
+                    .muted();
+                for old in &m.prefs.bots {
+                    if ui.button(&old.name).outline().w_fill().clicked() {
+                        action = Some(Intent::Edit(Preset {
+                            id: String::new(),
+                            revision: 0,
+                            ..old.clone()
+                        }));
                     }
                 }
-                if !any {
-                    ui.text(tr!("no-matching-templates"))
-                        .muted()
-                        .type_style(d::LABEL);
-                }
-                if terms.is_empty() && self.group == 0 && !m.prefs.bots.is_empty() {
-                    ui.text(tr!("import-old-presets"))
+            }
+        })
+    });
+    action
+}
+
+pub(super) fn detail(ui: &mut Ui, index: usize) -> (bool, Option<Intent>) {
+    let template = &catalog()[index];
+    let t = ui.theme();
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(space::MD)
+        .children(|ui| {
+            template.portrait(ui, 40);
+            ui.column().w_fill().gap(space::XXS).children(|ui| {
+                ui.text(template.name).type_style(d::SECTION).font_bold();
+                ui.text(template.summary)
+                    .type_style(d::LABEL)
+                    .muted()
+                    .w_fill();
+            });
+        });
+    let height = height(ui) - 2 * space::XXL;
+    panel_scroll(ui).max_h(height).children(|ui| {
+        ui.column().w_fill().gap(space::LG).children(|ui| {
+            let headings = [
+                tr!("template-scope"),
+                tr!("template-method"),
+                tr!("template-output"),
+                tr!("template-limits"),
+            ];
+            for (title, body) in headings.into_iter().zip(template.instructions) {
+                ui.column().w_fill().gap(space::XS).children(|ui| {
+                    ui.text(title).type_style(d::LABEL).font_bold();
+                    ui.text(body).type_style(d::BODY).w_fill().selectable();
+                });
+            }
+            ui.column()
+                .w_fill()
+                .p(space::MD)
+                .rounded(d::radius::ROW)
+                .bg(t.muted)
+                .gap(space::XS)
+                .children(|ui| {
+                    ui.text(tr!("template-example"))
                         .type_style(d::CAPTION)
                         .muted();
-                    for old in &m.prefs.bots {
-                        if ui.button(&old.name).outline().w_fill().clicked() {
-                            action = Some(Intent::Edit(Preset {
-                                id: String::new(),
-                                revision: 0,
-                                ..old.clone()
-                            }));
-                        }
-                    }
-                }
-            })
+                    ui.text(template.example)
+                        .w_fill()
+                        .type_style(d::CONTROL)
+                        .selectable();
+                });
         });
-        action
+    });
+    ui.row()
+        .w_fill()
+        .gap(space::SM)
+        .items_center()
+        .children(|ui| {
+            let back = ui
+                .button(tr!("all-templates"))
+                .icon(I::ChevronLeft)
+                .ghost()
+                .clicked();
+            if template.weekly_task.is_some() {
+                ui.text(tr!("template-weekly-hint"))
+                    .type_style(d::CAPTION)
+                    .muted()
+                    .w_fill();
+            } else {
+                ui.spacer();
+            }
+            let use_template = ui.button(tr!("use-template")).primary().clicked();
+            (back, use_template.then(|| Intent::Edit(template.draft())))
+        })
+}
+
+#[test]
+fn templates_create_manual_drafts_with_the_previewed_instructions() {
+    let templates = catalog();
+    assert_eq!(
+        templates.iter().filter(|t| t.matches("api review")).count(),
+        1
+    );
+    let mut tasks = 0;
+    for template in templates {
+        let draft = template.draft();
+        assert!(crew::find(&draft.avatar).is_some());
+        assert!(draft.instructions.split("\n\n").eq(template.instructions));
+        assert!(!draft.instructions.contains(template.example));
+        assert!(draft.id.is_empty() && draft.folder.is_empty());
+        assert_eq!(draft.every_minutes, 0);
+        tasks += usize::from(!draft.task.is_empty());
     }
+    assert_eq!(tasks, 2);
 }

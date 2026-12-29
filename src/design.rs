@@ -108,6 +108,14 @@ pub fn narrow_sidebar(ui: &Ui) -> bool {
     ui.window_size().0 < (HOST_BRANCH_MIN + CHAT_MIN) as f32
 }
 
+// Keep the scrollbar in the panel padding so rows line up with the other controls.
+pub fn panel_scroll<'u, 'a>(ui: &'u mut Ui<'a>) -> cpui::Container<'u, 'a> {
+    ui.scroll()
+        .w_fill()
+        .mr(-SCROLLBAR_GUTTER)
+        .scrollbar_gutter()
+}
+
 pub fn spinner(ui: &mut Ui, size: i32, label: &str) {
     let t = ui.theme();
     // CPUI's spinner requests frames independently of the theme's transitions.

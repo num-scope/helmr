@@ -345,8 +345,8 @@ impl Panel {
                     .muted();
             });
             let height = d::NAV_ROW * self.aliases.len().min(4) as i32;
-            ui.scroll().w_fill().h(height).children(|ui| {
-                ui.column().w_fill().gap(0).pr(space::SM).children(|ui| {
+            d::panel_scroll(ui).h(height).children(|ui| {
+                ui.column().w_fill().gap(0).children(|ui| {
                     for h in &self.aliases {
                         ui.key(h, |ui| {
                             ui.row()

@@ -63,9 +63,10 @@ pub fn text(id: &'static str, cache: &'static [OnceLock<String>; 2]) -> &'static
 }
 
 macro_rules! tr {
-    ($id:literal) => {{
+    ($id:expr) => {{
+        const ID: &str = $id;
         static CACHE: [std::sync::OnceLock<String>; 2] = [const { std::sync::OnceLock::new() }; 2];
-        $crate::i18n::text($id, &CACHE)
+        $crate::i18n::text(ID, &CACHE)
     }};
     ($id:literal, $($arg:ident = $value:expr),+ $(,)?) => {
         cpui::t!($id, $($arg = $value),+).to_string()

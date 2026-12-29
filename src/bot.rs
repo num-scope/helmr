@@ -1,7 +1,7 @@
 //! The daemon owns bot profiles. The desktop owns unsent draft selections.
 use crate::{
     I, Model, Prefs, Summary,
-    design::{self as d, Typography, space},
+    design::{self as d, Typography, panel_scroll, space},
     icon, provider_name,
 };
 use cpui::Ui;
@@ -25,6 +25,7 @@ pub enum Intent {
     Toggle(Preset),
     Remove(Preset),
     Templates,
+    Template(usize),
     Jump(String),
 }
 pub const DIALOG: &str = "bot-presets";
@@ -93,20 +94,13 @@ fn list_height(ui: &Ui) -> i32 {
     (ui.window_size().1 as i32 - 4 * d::DETAIL_ROW).clamp(2 * d::DETAIL_ROW, 7 * d::DETAIL_ROW)
 }
 
-// Keep the scrollbar in the panel padding so rows line up with the controls above.
-fn panel_scroll<'u, 'a>(ui: &'u mut Ui<'a>) -> cpui::Container<'u, 'a> {
-    ui.scroll()
-        .w_fill()
-        .mr(-d::SCROLLBAR_GUTTER)
-        .scrollbar_gutter()
-}
-
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 enum Page {
     #[default]
     List,
     Pick,
     Templates,
+    Template(usize),
     Jobs,
     Edit,
     Remove,
@@ -130,7 +124,7 @@ pub struct Panel {
     draft: Preset,
     initial: Preset,
     filter: ResultSearch,
-    templates: templates::Gallery,
+    template_search: ResultSearch,
     editor: editor::Form,
     launch: Launch,
     error: String,
@@ -399,6 +393,7 @@ impl Panel {
                 Page::Edit
             }
             Intent::Templates => Page::Templates,
+            Intent::Template(index) => Page::Template(index),
             Intent::Jobs(bot) => {
                 self.draft = bot;
                 Page::Jobs
@@ -520,7 +515,7 @@ impl Panel {
             Page::List => tr!("manage-bots"),
             Page::Pick if delegating => tr!("delegate-to-bot"),
             Page::Pick => tr!("choose-bot"),
-            Page::Templates => tr!("bot-templates"),
+            Page::Templates | Page::Template(_) => tr!("bot-templates"),
             Page::Jobs => tr!("chats-and-tasks"),
             Page::Edit if self.draft.id.is_empty() => tr!("new-bot"),
             Page::Edit => tr!("edit-bot"),
@@ -555,9 +550,32 @@ impl Panel {
                             .muted()
                             .type_style(d::LABEL);
                     }
-                    action = directory(ui, m, &mut self.filter, self.page == Page::Pick)
+                    action = directory(ui, m, &mut self.filter, self.page == Page::Pick);
+                    if self.page == Page::Pick
+                        && m.prefs.selected.is_empty()
+                        && self.picker_key == m.compose_key()
+                        && m.is_bot_chat()
+                        && ui
+                            .button(tr!("clear-bot"))
+                            .small()
+                            .ghost()
+                            .icon(I::Close)
+                            .disabled(m.pending.contains(""))
+                            .clicked()
+                    {
+                        m.choices.remove(&self.picker_key);
+                        m.home_drafts.remove(&self.picker_key);
+                        m.options.remove(&self.picker_key);
+                        m.ensure_draft();
+                        m.focus = true;
+                        ui.close_dialog(DIALOG);
+                        ui.request_repaint();
+                    }
                 }
-                Page::Templates => action = self.templates.show(ui, m),
+                Page::Templates => action = templates::gallery(ui, m, &mut self.template_search),
+                Page::Template(index) => {
+                    (cancel, action) = templates::detail(ui, index);
+                }
                 Page::Jobs => {
                     if let Some(bot) = m.bots.iter().find(|b| b.id == self.draft.id) {
                         action = jobs(ui, m, bot);
