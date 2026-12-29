@@ -2,7 +2,7 @@ mod delegation;
 mod registry;
 use crate::client::{Client, Update};
 use crate::drafts::TabOrder;
-pub(crate) use delegation::{Delegation, TaskLink};
+pub(crate) use delegation::{Delegation, TaskLink, failed_request};
 use helmr_protocol::{Command as Cmd, Item, Kind, MAX_TEXT, Session, Snapshot, Status, Summary};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +44,10 @@ pub struct Prefs {
     pub(crate) task_links: HashMap<String, TaskLink>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub(crate) model_changes: HashMap<String, HashMap<String, crate::models::SelectionChange>>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) deliveries: HashMap<String, delegation::Delivery>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) running_bots: HashMap<String, u64>,
     pub read: HashMap<String, u64>,
     pub selected: String,
 }
@@ -161,6 +165,7 @@ pub struct Model {
     pub providers: Vec<String>,
     pub agents: crate::settings::agents::Detection,
     pub drafts: HashMap<String, String>,
+    pub(crate) quotes: HashMap<String, (String, String)>,
     pub skill_aliases: HashMap<String, crate::chat::completion::SkillAliases>,
     pub files: HashMap<String, Vec<String>>,
     pub answers: HashMap<String, String>,
@@ -212,6 +217,7 @@ impl Model {
             providers: Vec::new(),
             agents: Default::default(),
             drafts: HashMap::new(),
+            quotes: HashMap::new(),
             skill_aliases: HashMap::new(),
             files: HashMap::new(),
             answers: HashMap::new(),
@@ -224,6 +230,10 @@ impl Model {
     pub fn submit(&mut self, cmd: Cmd) -> bool {
         let upload = !self.prefs.host.is_empty()
             && matches!(&cmd,Cmd::Send{attachments,..} if !attachments.is_empty());
+        self.send_command(cmd, upload)
+    }
+
+    fn send_command(&mut self, cmd: Cmd, upload: bool) -> bool {
         if self.online
             && (if upload {
                 self.client.send_with_upload(cmd)
@@ -303,6 +313,21 @@ impl Model {
         }
     }
 
+    fn outgoing_text(&self, key: &str, draft: &str, provider: &str) -> String {
+        let mut text = self.skill_aliases.get(key).map_or_else(
+            || draft.to_owned(),
+            |aliases| aliases.expand(draft, provider),
+        );
+        if let Some((_, quote)) = self.quotes.get(key) {
+            if !text.trim().is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str("> ");
+            text.push_str(&quote.replace('\n', "\n> "));
+        }
+        text
+    }
+
     pub fn send(&mut self, mode: SendMode) {
         if self.delegates.contains_key(&self.prefs.selected) {
             self.delegate();
@@ -318,7 +343,7 @@ impl Model {
         let file_key = self.file_key();
         let attachments = self.files.get(&file_key).cloned().unwrap_or_default();
         if follow_up && key.is_empty()
-            || (text.trim().is_empty() && attachments.is_empty())
+            || (text.trim().is_empty() && attachments.is_empty() && !self.quotes.contains_key(&key))
             || self.pending.contains(&key)
         {
             return;
@@ -328,6 +353,7 @@ impl Model {
             && (!self.completions.codex_commands
                 || key.is_empty()
                 || follow_up
+                || self.quotes.contains_key(&key)
                 || !attachments.is_empty())
         {
             self.error = if !self.completions.codex_commands {
@@ -416,6 +442,11 @@ impl Model {
                 }
                 None
             };
+            let outgoing = self.outgoing_text(&key, &text, &s.provider);
+            if outgoing.len() > MAX_TEXT {
+                self.error = tr!("message-too-long").into();
+                return;
+            }
             let op_id = id();
             if self.submit(Cmd::Send {
                 session: key.clone(),
@@ -432,10 +463,7 @@ impl Model {
                 }
                 .into(),
                 turn_id,
-                text: self.skill_aliases.get(&key).map_or_else(
-                    || text.clone(),
-                    |aliases| aliases.expand(&text, &s.provider),
-                ),
+                text: outgoing,
                 attachments,
             }) {
                 self.pending.insert(key.clone());
@@ -562,8 +590,14 @@ impl Model {
         let had_changes = self.prefs.model_changes.remove(session).is_some();
         self.pending.remove(session);
         self.delegates.remove(session);
+        self.quotes.remove(session);
         self.task_views.remove(session);
         let before = self.prefs.task_links.len();
+        let running = self.prefs.running_bots.remove(session).is_some();
+        let deliveries = self.prefs.deliveries.len();
+        self.prefs.deliveries.retain(|_, d| {
+            d.task != session && d.link.as_ref().is_none_or(|link| link.source != session)
+        });
         self.prefs
             .task_links
             .retain(|id, link| id != session && link.source != session);
@@ -574,7 +608,11 @@ impl Model {
             None
         };
         if self.summaries.remove(session).is_none() && !active {
-            if had_changes || before != self.prefs.task_links.len() {
+            if had_changes
+                || running
+                || deliveries != self.prefs.deliveries.len()
+                || before != self.prefs.task_links.len()
+            {
                 self.prefs.save();
             }
             return;
@@ -604,6 +642,24 @@ impl Model {
         }
     }
 
+    fn notify_session(&mut self, s: &Summary, title: &'static str) {
+        let machine = if self.prefs.host.is_empty() {
+            tr!("this-computer")
+        } else {
+            &self.prefs.host
+        };
+        let project = self.prefs.workspace.agent_label(&s.cwd);
+        let body = match s.bot_name.as_deref() {
+            Some(name) => format!("{name} · {machine} · {project}"),
+            None => format!("{machine} · {project}"),
+        };
+        self.notices.push(crate::notifications::Notice {
+            session: Some(s.id.clone()),
+            title,
+            body,
+        });
+    }
+
     fn summary(&mut self, s: Summary) {
         if self.summaries.get(&s.id).is_none_or(|old| old.seq <= s.seq) {
             if s.status == Status::Closed {
@@ -618,7 +674,41 @@ impl Model {
             {
                 staged.settings.permission_mode = s.settings.permission_mode.clone();
             }
-            if self.prefs.workspace.ensure(&s.cwd) {
+            let mut changed = self.prefs.workspace.ensure(&s.cwd);
+            if s.bot_id.is_some() {
+                // A list or snapshot can arrive before session.changed, including after a restart.
+                if s.active_turn_id.is_some()
+                    && matches!(s.status, Status::Working | Status::Blocked)
+                {
+                    self.prefs
+                        .running_bots
+                        .entry(s.id.clone())
+                        .or_insert_with(|| {
+                            changed = true;
+                            s.seq
+                        });
+                } else if matches!(s.status, Status::Idle | Status::Failed)
+                    && self
+                        .prefs
+                        .running_bots
+                        .get(&s.id)
+                        .is_none_or(|&seq| s.seq > seq)
+                {
+                    let observed = self.prefs.running_bots.remove(&s.id);
+                    changed |= observed.is_some();
+                    let previous =
+                        observed.or_else(|| self.summaries.get(&s.id).map(|old| old.seq));
+                    if s.status == Status::Idle
+                        && self.prefs.settings.notify_done
+                        && let (Some(seq), Some(prev)) = (s.last_completed_seq, previous)
+                        && seq > prev
+                        && seq > self.prefs.read.get(&s.id).copied().unwrap_or(0)
+                    {
+                        self.notify_session(&s, tr!("task-completed"));
+                    }
+                }
+            }
+            if changed {
                 self.prefs.save();
             }
             self.tab_order.entry(s.id.clone()).or_insert_with(|| {
@@ -667,7 +757,13 @@ impl Model {
                         self.list_agents(status, None);
                     }
                     self.subscribe(false);
-                    for op_id in self.dispatches.keys().cloned().collect::<Vec<_>>() {
+                    let receipts = self
+                        .dispatches
+                        .keys()
+                        .chain(self.prefs.deliveries.keys())
+                        .cloned()
+                        .collect::<HashSet<_>>();
+                    for op_id in receipts {
                         self.submit(Cmd::Operation { op_id });
                     }
                     for op_id in self.uncertain.keys().cloned().collect::<Vec<_>>() {
@@ -691,7 +787,7 @@ impl Model {
                     self.pending.clear();
                     self.task_views.clear();
                     for dispatch in self.dispatches.values() {
-                        self.pending.insert(dispatch.link.source.clone());
+                        self.pending.insert(dispatch.owner.clone());
                         self.pending.extend(dispatch.task.clone());
                     }
                     for (key, _) in self.uncertain.values() {
@@ -808,18 +904,24 @@ impl Model {
                     if let Cmd::Create { op_id, .. }
                     | Cmd::Send { op_id, .. }
                     | Cmd::Operation { op_id } = &cmd
-                        && let Some(request) = self.dispatches.remove(op_id)
+                        && (self.dispatches.contains_key(op_id)
+                            || self.prefs.deliveries.contains_key(op_id))
                     {
                         let recovered = matches!(cmd, Cmd::Operation { .. });
                         let accepted = r.ok && (!recovered || v["status"] == "accepted");
                         if r.ok && !accepted {
                             self.error = tr!("dispatch-unconfirmed").into();
                         }
-                        self.dispatch_reply(
-                            request,
-                            accepted,
-                            if recovered { v["result"].clone() } else { v },
-                        );
+                        if !recovered || r.ok {
+                            self.finish_delivery(op_id, accepted);
+                        }
+                        if let Some(request) = self.dispatches.remove(op_id) {
+                            self.dispatch_reply(
+                                request,
+                                accepted,
+                                if recovered { v["result"].clone() } else { v },
+                            );
+                        }
                         continue;
                     }
                     match cmd {
@@ -963,6 +1065,7 @@ impl Model {
                                         }
                                     }
                                     self.files.remove(&key);
+                                    self.quotes.remove(&key);
                                     if self.drafts.get(&key) == Some(&text) {
                                         self.drafts.remove(&key);
                                         self.skill_aliases.remove(&key);
@@ -1003,7 +1106,8 @@ impl Model {
                                         Some(tr!("bot-task-failed"))
                                     }
                                     Status::Idle
-                                        if settings.notify_done
+                                        if s.bot_id.is_none()
+                                            && settings.notify_done
                                             && s.last_completed_seq != old.last_completed_seq =>
                                     {
                                         Some(tr!("task-completed"))
@@ -1011,20 +1115,7 @@ impl Model {
                                     _ => None,
                                 };
                                 if let Some(reason) = reason {
-                                    let machine = if self.prefs.host.is_empty() {
-                                        tr!("this-computer")
-                                    } else {
-                                        &self.prefs.host
-                                    };
-                                    self.notices.push(crate::notifications::Notice {
-                                        session: Some(s.id.clone()),
-                                        title: reason,
-                                        body: format!(
-                                            "{} · {}",
-                                            machine,
-                                            self.prefs.workspace.agent_label(&s.cwd)
-                                        ),
-                                    });
+                                    self.notify_session(&s, reason);
                                 }
                             }
                             self.summary(s);

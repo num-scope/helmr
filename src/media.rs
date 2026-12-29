@@ -148,6 +148,7 @@ fn decode(bytes: &[u8]) -> Option<Bitmap> {
 
 #[derive(Default)]
 pub struct Media {
+    pub(crate) selection: crate::markdown::selection::Selection,
     pub(crate) can_delegate: bool,
     pub(crate) task_quote: Option<String>,
     viewer: Option<viewer::Viewer>,

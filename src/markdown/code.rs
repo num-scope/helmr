@@ -1,4 +1,8 @@
-use super::{Span, styled, visual};
+use super::{
+    Span,
+    selection::{Label, Selection},
+    visual,
+};
 use crate::{
     design::{self as d, Typography, radius, space},
     icon,
@@ -196,9 +200,9 @@ pub(super) fn code(
                 .px(space::XS)
                 .pb(space::XS)
                 .children(|ui| {
-                    let draw = |ui: &mut Ui| {
+                    let mut draw = |ui: &mut Ui| {
                         if view.wrap {
-                            source(ui, body, runs, style, view.numbers);
+                            source(ui, body, runs, style, view.numbers, &mut media.selection);
                         } else {
                             let cols = body
                                 .lines()
@@ -222,9 +226,16 @@ pub(super) fn code(
                             let width = (cols as f32 * style.size as f32 * 0.63 + 8. + gutter)
                                 .max(ui.available_width());
                             ui.scroll().flex_row().w_fill().children(|ui| {
-                                ui.column()
-                                    .w(width)
-                                    .children(|ui| source(ui, body, runs, style, view.numbers));
+                                ui.column().w(width).children(|ui| {
+                                    source(
+                                        ui,
+                                        body,
+                                        runs,
+                                        style,
+                                        view.numbers,
+                                        &mut media.selection,
+                                    )
+                                });
                             });
                         }
                     };
@@ -242,16 +253,15 @@ pub(super) fn code(
         });
 }
 
-fn draw(ui: &mut Ui, text: &str, spans: &[Span], style: d::TypeStyle) {
-    if spans.is_empty() {
-        ui.text(if text.is_empty() { " " } else { text })
-            .w_fill()
-            .mono()
-            .type_style(style)
-            .selectable();
-    } else {
-        styled(ui, spans, style, false, true, Align::Start, true);
-    }
+fn draw(ui: &mut Ui, text: &str, spans: &[Span], style: d::TypeStyle, selection: &mut Selection) {
+    let label = Label {
+        style,
+        strong: false,
+        mono: true,
+        align: Align::Start,
+        fill: true,
+    };
+    label.show(ui, spans, text, selection);
 }
 
 pub(super) fn split_lines(runs: &[Span]) -> Vec<Vec<Span>> {
@@ -274,9 +284,16 @@ pub(super) fn split_lines(runs: &[Span]) -> Vec<Vec<Span>> {
     lines
 }
 
-fn source(ui: &mut Ui, body: &str, runs: &[Span], style: d::TypeStyle, numbers: bool) {
+fn source(
+    ui: &mut Ui,
+    body: &str,
+    runs: &[Span],
+    style: d::TypeStyle,
+    numbers: bool,
+    selection: &mut Selection,
+) {
     if !numbers {
-        draw(ui, body, runs, style);
+        draw(ui, body, runs, style, selection);
         return;
     }
     let lines = ui.local(
@@ -297,7 +314,13 @@ fn source(ui: &mut Ui, body: &str, runs: &[Span], style: d::TypeStyle, numbers: 
                     .type_style(style)
                     .text_align(Align::End)
                     .muted();
-                draw(ui, line, lines.get(i).map_or(&[], Vec::as_slice), style);
+                draw(
+                    ui,
+                    line,
+                    lines.get(i).map_or(&[], Vec::as_slice),
+                    style,
+                    selection,
+                );
             });
     }
 }

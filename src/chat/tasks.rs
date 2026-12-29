@@ -3,6 +3,7 @@ use crate::{Prefs, Summary, bot::Preset, state::Timeline};
 
 pub(super) enum Event {
     Open(String),
+    Retry(String),
     Stop(String),
     Answer(Item, &'static str),
     Cite(String, String),
@@ -12,6 +13,7 @@ impl Event {
     pub(super) fn apply(self, m: &mut Model) {
         match self {
             Self::Open(id) => m.select(id),
+            Self::Retry(id) => m.retry_task(id),
             Self::Stop(id) => m.interrupt_session(id),
             Self::Answer(item, decision) => m.answer(&item, decision),
             Self::Cite(task, text) => {
@@ -53,25 +55,22 @@ pub(super) fn context(ui: &mut Ui, m: &mut Model, issue: Option<&str>) {
             .text_color(t.warning);
     }
     let key = &m.prefs.selected;
-    let Some(target) = m.delegates.get_mut(key) else {
-        return;
-    };
-    if let Some((_, quote)) = &target.quote {
+    if let Some((_, quote)) = m.quotes.get(key) {
         let remove = ui
             .row()
             .w_fill()
-            .rounded(radius::ROW)
-            .bg(t.muted)
-            .px(space::SM)
             .gap(space::SM)
             .items_center()
             .children(|ui| {
-                ui.text(tr!("dispatch-quote"))
-                    .type_style(d::CAPTION)
-                    .text_color(t.accent);
+                ui.column()
+                    .w(3)
+                    .h(d::LABEL.line + 2)
+                    .rounded(space::XXS)
+                    .bg(t.accent)
+                    .children(|_| {});
                 let preview = ui
-                    .text(quote.lines().next().unwrap_or(""))
-                    .type_style(d::CAPTION)
+                    .text(quote.trim().lines().next().unwrap_or(""))
+                    .type_style(d::LABEL)
                     .w_fill()
                     .truncate()
                     .muted()
@@ -82,7 +81,9 @@ pub(super) fn context(ui: &mut Ui, m: &mut Model, issue: Option<&str>) {
                 !m.pending.contains(key) && icon(ui, I::Close, tr!("remove-quote"))
             });
         if remove {
-            target.quote = None;
+            m.quotes.remove(key);
+            m.focus = true;
+            ui.request_repaint();
         }
     }
 }
@@ -128,18 +129,32 @@ pub(super) fn insert<'a>(
     rows.extend(tail);
 }
 
-fn latest(view: &Timeline) -> Option<&Item> {
+pub(super) fn latest(view: &Timeline) -> Option<&Item> {
     view.items.iter().rev().find(|i| {
         matches!(i.kind, Kind::User | Kind::Error)
             || i.state == State::Cancelled
-            || (i.kind == Kind::Assistant && !i.text.trim().is_empty())
+            || (i.kind == Kind::Assistant
+                && (i.state == State::Failed
+                    || !i.text.trim().is_empty()
+                    || i.meta["questions"].is_array()))
     })
 }
 
 pub(super) fn result(view: &Timeline) -> Option<&str> {
     let item = latest(view)?;
-    (!view.interrupted && item.kind == Kind::Assistant && item.state == State::Done)
-        .then_some(item.text.as_str())
+    (!view.interrupted
+        && item.kind == Kind::Assistant
+        && item.state == State::Done
+        && !item.meta["questions"].is_array())
+    .then_some(item.text.as_str())
+}
+
+pub(super) fn retry_label(task: &Summary) -> &'static str {
+    if task.status == Status::Failed {
+        tr!("bot-retry-new-task")
+    } else {
+        tr!("retry")
+    }
 }
 
 pub(super) fn card(
@@ -155,21 +170,25 @@ pub(super) fn card(
     let view = view.filter(|v| v.synced && v.seq >= task.seq);
     let status = task.status;
     let last = view.and_then(latest);
+    let can_retry = online
+        && view
+            .and_then(|v| crate::state::failed_request(task, v))
+            .is_some();
     let name = task
         .bot_name
         .as_deref()
         .or_else(|| bot.map(|b| b.name.as_str()))
         .unwrap_or(tr!("bots"));
-    let (label, ink) = match status {
-        _ if !online => (tr!("connection-lost"), t.muted_foreground),
-        Status::Working => (tr!("in-progress"), t.accent),
-        Status::Blocked => (tr!("needs-attention"), t.warning),
-        Status::Failed => (tr!("task-failed"), t.danger),
-        Status::Closed => (tr!("chat-closed"), t.muted_foreground),
+    let badge = match status {
+        _ if !online => Some((tr!("connection-lost"), t.muted_foreground)),
+        Status::Working => Some((tr!("in-progress"), t.accent)),
+        Status::Blocked => Some((tr!("needs-attention"), t.warning)),
+        Status::Failed => None,
+        Status::Closed => Some((tr!("chat-closed"), t.muted_foreground)),
         Status::Idle
             if last.is_some_and(|item| item.kind == Kind::Error || item.state == State::Failed) =>
         {
-            (tr!("task-failed"), t.danger)
+            None
         }
         Status::Idle
             if view.is_some_and(|v| v.interrupted)
@@ -177,10 +196,10 @@ pub(super) fn card(
                     item.state == State::Cancelled || item.kind == Kind::User
                 }) =>
         {
-            (tr!("stopped"), t.muted_foreground)
+            Some((tr!("stopped"), t.muted_foreground))
         }
-        Status::Idle if task.last_completed_seq.is_some() => (tr!("completed"), t.success),
-        Status::Idle => (tr!("idle"), t.muted_foreground),
+        Status::Idle if task.last_completed_seq.is_some() => Some((tr!("completed"), t.success)),
+        Status::Idle => Some((tr!("idle"), t.muted_foreground)),
     };
     let mut event = None;
     ui.column()
@@ -216,12 +235,17 @@ pub(super) fn card(
                         .w_fill()
                         .truncate();
                     });
-                    if online && status == Status::Working {
-                        d::spinner(ui, d::STATUS_ICON, label);
+                    if let Some((label, ink)) = badge {
+                        if online && status == Status::Working {
+                            d::spinner(ui, d::STATUS_ICON, label);
+                        }
+                        ui.text(label).type_style(d::CAPTION).text_color(ink);
                     }
-                    ui.text(label).type_style(d::CAPTION).text_color(ink);
                 });
             let action = view.and_then(|v| v.pending().map(|item| (v, item)));
+            let error = last.filter(|i| {
+                i.kind == Kind::Error && matches!(status, Status::Idle | Status::Failed)
+            });
             let reply = if status == Status::Idle {
                 view.and_then(result)
             } else {
@@ -242,15 +266,16 @@ pub(super) fn card(
                     .type_style(d::LABEL)
                     .w_fill()
                     .selectable();
-            } else if status == Status::Idle
-                && let Some(item) = last.filter(|item| item.kind == Kind::Error)
-            {
-                ui.text(&item.text)
+            } else if let Some(error) = error {
+                ui.text(&error.text)
                     .type_style(d::CAPTION)
                     .text_color(t.danger)
                     .w_fill()
-                    .truncate();
-            } else if online && view.is_none() && matches!(status, Status::Idle | Status::Blocked) {
+                    .line_clamp(2);
+            } else if online
+                && view.is_none()
+                && matches!(status, Status::Idle | Status::Blocked | Status::Failed)
+            {
                 ui.text(tr!("bot-syncing-chat"))
                     .type_style(d::CAPTION)
                     .muted();
@@ -282,7 +307,9 @@ pub(super) fn card(
                     {
                         event = Some(Event::Stop(task.id.clone()));
                     }
-                    ui.spacer();
+                    if !can_retry {
+                        ui.spacer();
+                    }
                     if ui
                         .button(tr!("open-task"))
                         .small()
@@ -291,6 +318,19 @@ pub(super) fn card(
                         .clicked()
                     {
                         event = Some(Event::Open(task.id.clone()));
+                    }
+                    if can_retry {
+                        ui.spacer();
+                        if ui
+                            .button(retry_label(task))
+                            .icon(I::Refresh)
+                            .small()
+                            .outline()
+                            .disabled(pending.contains(&task.id))
+                            .clicked()
+                        {
+                            event = Some(Event::Retry(task.id.clone()));
+                        }
                     }
                 });
         });

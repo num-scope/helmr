@@ -273,11 +273,10 @@ impl Panel {
             self.push(ui, Page::Confirm);
         } else if launch == Launch::Use && !m.prefs.selected.is_empty() {
             let key = m.prefs.selected.clone();
-            let quote = self
-                .quote
-                .take()
-                .or_else(|| m.delegates.remove(&key)?.quote);
-            let target = crate::state::Delegation { bot, quote };
+            if let Some(quote) = self.quote.take() {
+                m.quotes.insert(key.clone(), quote);
+            }
+            let target = crate::state::Delegation { bot };
             let cwd = target.cwd(&m.prefs.folder).to_owned();
             m.request_models(&target.bot.provider, &cwd);
             m.delegates.insert(key, target);

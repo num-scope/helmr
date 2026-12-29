@@ -2,15 +2,20 @@ use super::*;
 use crate::bot::Preset;
 
 // Only IDs live in the host's desktop file. Messages stay in Core's own journal.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct TaskLink {
     pub source: String,
     pub after: Option<String>,
 }
 
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Delivery {
+    pub task: String,
+    pub link: Option<TaskLink>,
+}
+
 pub(crate) struct Delegation {
     pub bot: Preset,
-    pub quote: Option<(String, String)>,
 }
 
 impl Delegation {
@@ -24,11 +29,47 @@ impl Delegation {
 }
 
 pub(super) struct Dispatch {
-    pub link: TaskLink,
+    pub owner: String,
     pub task: Option<String>,
-    draft: String,
+    bot_id: String,
+    origin: Origin,
     text: String,
     files: Vec<String>,
+}
+
+enum Origin {
+    Composer {
+        draft: String,
+        after: Option<String>,
+    },
+    Retry,
+}
+
+pub(crate) fn failed_request<'a>(task: &Summary, view: &'a Timeline) -> Option<&'a Item> {
+    if task.bot_id.is_none()
+        || !matches!(task.status, Status::Idle | Status::Failed)
+        || !view.synced
+        || view.seq < task.seq
+        || view.interrupted
+    {
+        return None;
+    }
+    let failure = view
+        .items
+        .iter()
+        .rev()
+        .find(|item| matches!(item.kind, Kind::User | Kind::Error | Kind::Assistant))?;
+    if failure.state != helmr_protocol::State::Failed {
+        return None;
+    }
+    let turn = failure.turn_id.as_ref()?;
+    view.items.iter().rev().find(|item| {
+        item.kind == Kind::User
+            && item.turn_id.as_ref() == Some(turn)
+            && item.state == helmr_protocol::State::Done
+            && item.meta["steer"] != true
+            && item.meta["unsent"] != true
+    })
 }
 
 impl Model {
@@ -73,20 +114,7 @@ impl Model {
             return;
         }
         let bot = &target.bot;
-        let mut text = self.skill_aliases.get(&source).map_or_else(
-            || draft.clone(),
-            |aliases| aliases.expand(&draft, &bot.provider),
-        );
-        if let Some((_, quote)) = &target.quote {
-            if !text.trim().is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(&format!(
-                "{}\n> {}",
-                tr!("dispatch-quote"),
-                quote.replace('\n', "\n> ")
-            ));
-        }
+        let text = self.outgoing_text(&source, &draft, &bot.provider);
         if text.trim().is_empty() && files.is_empty() {
             return;
         }
@@ -94,69 +122,153 @@ impl Model {
             self.error = tr!("message-too-long").into();
             return;
         }
-        let after = target.quote.as_ref().map(|(id, _)| id.clone()).or_else(|| {
-            self.timelines
-                .get(&source)?
-                .items
-                .iter()
-                .rev()
-                .find(|item| matches!(item.kind, Kind::User | Kind::Assistant))
-                .map(|item| item.id.clone())
-        });
+        let after = self
+            .quotes
+            .get(&source)
+            .map(|(id, _)| id.clone())
+            .or_else(|| {
+                self.timelines
+                    .get(&source)?
+                    .items
+                    .iter()
+                    .rev()
+                    .find(|item| matches!(item.kind, Kind::User | Kind::Assistant))
+                    .map(|item| item.id.clone())
+            });
+        let cwd = target.cwd(&self.prefs.folder).to_owned();
+        self.create_task(
+            bot.provider.clone(),
+            bot.revision,
+            cwd,
+            Dispatch {
+                owner: source,
+                task: None,
+                bot_id: bot.id.clone(),
+                origin: Origin::Composer { draft, after },
+                text,
+                files,
+            },
+        );
+    }
+
+    pub(crate) fn retry_task(&mut self, task: String) {
+        if !self.online || self.pending.contains(&task) {
+            return;
+        }
+        let Some(summary) = self.summaries.get(&task) else {
+            return;
+        };
+        let Some(item) = self
+            .timelines
+            .get(&task)
+            .and_then(|v| failed_request(summary, v))
+        else {
+            return;
+        };
+        let Some(bot) = self
+            .bots
+            .iter()
+            .find(|b| Some(&b.id) == summary.bot_id.as_ref())
+        else {
+            self.error = tr!("saved-bot-missing").into();
+            return;
+        };
+        if !self.prefs.settings.show_bots || bot.paused {
+            self.error = if bot.paused {
+                tr!("bot-paused")
+            } else {
+                tr!("bots-are-hidden")
+            }
+            .into();
+            return;
+        }
+        let Some(files) = item
+            .blocks
+            .iter()
+            .map(|b| b["path"].as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+        else {
+            self.error = tr!("attachments-unsupported").into();
+            return;
+        };
+        let request = Dispatch {
+            owner: task.clone(),
+            task: None,
+            bot_id: bot.id.clone(),
+            origin: Origin::Retry,
+            text: item.text.clone(),
+            files,
+        };
+        if summary.status == Status::Idle {
+            self.send_task(task, request);
+        } else if bot.provider != summary.provider
+            || (!bot.folder.is_empty() && bot.folder != summary.cwd)
+        {
+            self.error = tr!("bot-retry-target-changed").into();
+        } else {
+            self.create_task(
+                bot.provider.clone(),
+                bot.revision,
+                summary.cwd.clone(),
+                request,
+            );
+        }
+    }
+
+    fn create_task(&mut self, provider: String, revision: u64, cwd: String, request: Dispatch) {
         let op_id = id();
         if self.submit(Cmd::Create {
             op_id: op_id.clone(),
-            provider: bot.provider.clone(),
-            cwd: target.cwd(&self.prefs.folder).into(),
+            provider,
+            cwd,
             model: None,
             model_source: None,
             settings: None,
             instructions: None,
             bot: Some(helmr_protocol::BotRef {
-                id: bot.id.clone(),
-                revision: bot.revision,
+                id: request.bot_id.clone(),
+                revision,
                 home: false,
             }),
         }) {
-            self.pending.insert(source.clone());
-            self.dispatches.insert(
-                op_id,
-                Dispatch {
-                    link: TaskLink { source, after },
-                    task: None,
-                    draft,
-                    text,
-                    files,
-                },
-            );
+            self.pending.insert(request.owner.clone());
+            self.dispatches.insert(op_id, request);
         }
     }
 
     // Both acknowledgements are correlated by operation, never by the currently open tab.
     pub(super) fn dispatch_reply(
         &mut self,
-        mut request: Dispatch,
+        request: Dispatch,
         accepted: bool,
         result: serde_json::Value,
     ) {
-        let source = &request.link.source;
+        let source = &request.owner;
         self.pending.remove(source);
         if let Some(task) = request.task {
             self.pending.remove(&task);
-            if accepted && self.delegates.remove(source).is_some() {
-                if self.drafts.get(source) == Some(&request.draft) {
+            if !accepted {
+                return;
+            }
+            if let Origin::Composer { draft, .. } = request.origin {
+                self.delegates.remove(source);
+                self.quotes.remove(source);
+                if self.drafts.get(source) == Some(&draft) {
                     self.drafts.remove(source);
                     self.skill_aliases.remove(source);
                 }
                 if self.files.get(source) == Some(&request.files) {
                     self.files.remove(source);
                 }
-                self.prefs.task_links.insert(task, request.link);
-                self.prefs.save();
+            } else if &task != source && self.prefs.selected == *source {
+                self.select(task);
             }
             return;
         }
-        if !accepted || !self.delegates.contains_key(source) {
+        if !accepted
+            || (matches!(request.origin, Origin::Composer { .. })
+                && !self.delegates.contains_key(source))
+        {
             return;
         }
         let Ok(info) = serde_json::from_value::<Session>(result) else {
@@ -165,7 +277,7 @@ impl Model {
         };
         let task = info.summary.id.clone();
         if info.summary.bot_home
-            || info.summary.bot_id.as_ref() != Some(&self.delegates[source].bot.id)
+            || info.summary.bot_id.as_ref() != Some(&request.bot_id)
             || info.summary.status != Status::Idle
             || task == *source
         {
@@ -173,8 +285,34 @@ impl Model {
             return;
         }
         self.summary(info.summary);
+        self.send_task(task, request);
+    }
+
+    fn send_task(&mut self, task: String, mut request: Dispatch) {
         let op_id = id();
-        if self.submit(Cmd::Send {
+        let link = match &request.origin {
+            Origin::Composer { after, .. } => Some(TaskLink {
+                source: request.owner.clone(),
+                after: after.clone(),
+            }),
+            Origin::Retry if task != request.owner => {
+                self.prefs.task_links.get(&request.owner).cloned()
+            }
+            Origin::Retry => None,
+        };
+        // Save the receipt before sending. A restart can query it without replaying the message.
+        self.prefs
+            .running_bots
+            .insert(task.clone(), self.summaries[&task].seq);
+        self.prefs.deliveries.insert(
+            op_id.clone(),
+            Delivery {
+                task: task.clone(),
+                link,
+            },
+        );
+        self.prefs.save();
+        let cmd = Cmd::Send {
             session: task.clone(),
             op_id: op_id.clone(),
             turn: None,
@@ -182,11 +320,31 @@ impl Model {
             text: std::mem::take(&mut request.text),
             attachments: request.files.clone(),
             turn_id: None,
-        }) {
-            self.pending.insert(source.clone());
+        };
+        // Journal paths already refer to files on the execution host.
+        let sent = if matches!(request.origin, Origin::Retry) {
+            self.send_command(cmd, false)
+        } else {
+            self.submit(cmd)
+        };
+        if sent {
+            self.pending.insert(request.owner.clone());
             self.pending.insert(task.clone());
             request.task = Some(task);
             self.dispatches.insert(op_id, request);
+        } else {
+            self.finish_delivery(&op_id, false);
+        }
+    }
+
+    pub(super) fn finish_delivery(&mut self, op_id: &str, accepted: bool) {
+        if let Some(delivery) = self.prefs.deliveries.remove(op_id) {
+            if !accepted {
+                self.prefs.running_bots.remove(&delivery.task);
+            } else if let Some(link) = delivery.link {
+                self.prefs.task_links.insert(delivery.task, link);
+            }
+            self.prefs.save();
         }
     }
 

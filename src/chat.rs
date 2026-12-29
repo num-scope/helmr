@@ -176,9 +176,15 @@ impl Chat {
                             });
                     });
             } else {
-                if let Some(link) = m.prefs.task_links.get(&key)
-                    && let Some(source) = m.summaries.get(&link.source)
+                if let Some(source) = m
+                    .prefs
+                    .task_links
+                    .get(&key)
+                    .and_then(|link| m.summaries.get(&link.source))
                 {
+                    let view = m.timelines.get(&key).filter(|v| {
+                        v.synced && m.summaries.get(&key).is_some_and(|s| v.seq >= s.seq)
+                    });
                     let mut event = None;
                     ui.row()
                         .w_fill()
@@ -194,7 +200,7 @@ impl Chat {
                                 .small()
                                 .clicked()
                             {
-                                event = Some(tasks::Event::Open(link.source.clone()));
+                                event = Some(tasks::Event::Open(source.id.clone()));
                             }
                             ui.text(crate::session_title(source))
                                 .w_fill()
@@ -202,17 +208,13 @@ impl Chat {
                                 .type_style(d::CAPTION)
                                 .muted();
                             if status == Status::Idle
-                                && let Some(answer) = m
-                                    .timelines
-                                    .get(&key)
-                                    .filter(|v| v.synced)
-                                    .and_then(tasks::result)
+                                && let Some(answer) = view.and_then(tasks::result)
                                 && ui
                                     .button(tr!("cite-result"))
                                     .small()
                                     .ghost()
                                     .icon(I::Quote)
-                                    .disabled(m.pending.contains(&link.source))
+                                    .disabled(m.pending.contains(&source.id))
                                     .clicked()
                             {
                                 self.focus_end = true;
@@ -606,12 +608,10 @@ impl Chat {
                 .gap(space::SM)
                 .children_with_response(|ui| {
                     self.media.draft(ui, m, modal);
-                    if delegating {
-                        tasks::context(ui, m, model_error);
+                    if delegating || m.quotes.contains_key(&key) {
+                        tasks::context(ui, m, model_error.filter(|_| delegating));
                     }
-                    let quoted = m
-                        .delegate_target()
-                        .is_some_and(|target| target.quote.is_some());
+                    let quoted = m.quotes.contains_key(&key);
                     let has_input = m.files.get(&m.file_key()).is_some_and(|f| !f.is_empty());
                     let draft = match &mut self.recall {
                         Some(preview) => &mut preview.text,
@@ -891,7 +891,11 @@ impl Chat {
         if self.cache.len() > 300 {
             self.cache.clear();
         }
-        let active = m.summaries.get(key).and_then(|s| s.active_turn_id.as_ref());
+        let session = m.summaries.get(key);
+        let active = session.and_then(|s| s.active_turn_id.as_ref());
+        let retry = session
+            .filter(|s| m.online && crate::state::failed_request(s, view).is_some())
+            .and_then(|s| tasks::latest(view).map(|last| (s, last.id.as_str())));
         let mut rows = steps::rows(&view.items, active.map(String::as_str), view.interrupted);
         tasks::insert(&mut rows, key, &m.prefs, &m.summaries);
         if let Some(change) = m.pending_changes.get(key) {
@@ -901,7 +905,12 @@ impl Chat {
         let mut visible = HashSet::new();
         let mut event = None;
         let mut share = None;
-        let can_share = m.online
+        let mut quote = None;
+        let can_quote = !modal && !m.pending.contains(key);
+        self.media
+            .selection
+            .begin(ui, key, &m.prefs.settings.ui_font, can_quote);
+        self.media.can_delegate = m.online
             && m.bots_enabled
             && m.prefs.settings.show_bots
             && !m.pending.contains(key)
@@ -909,7 +918,6 @@ impl Chat {
                 m.summaries.get(key).map(|s| s.status),
                 Some(Status::Failed | Status::Closed)
             );
-        self.media.can_delegate = can_share;
         // Track the tail outside the virtual list. Scrolling, prepends and streamed
         // text updates leave its key alone.
         let arrival = rows
@@ -955,11 +963,16 @@ impl Chat {
                                             }
                                             steps::Row::Task(task) => {
                                                 let timeline = m.timelines.get(&task.id);
-                                                if matches!(
-                                                    task.status,
-                                                    Status::Idle | Status::Blocked
-                                                ) && timeline
-                                                    .is_none_or(|v| !v.synced || v.seq < task.seq)
+                                                if (task.pending_count > 0
+                                                    || matches!(
+                                                        task.status,
+                                                        Status::Idle
+                                                            | Status::Blocked
+                                                            | Status::Failed
+                                                    ))
+                                                    && timeline.is_none_or(|v| {
+                                                        !v.synced || v.seq < task.seq
+                                                    })
                                                 {
                                                     visible.insert(task.id.clone());
                                                 }
@@ -989,10 +1002,24 @@ impl Chat {
                                                         },
                                                     );
                                                 }
-                                                if self.message(ui, item, size, *stopped, can_share)
+                                                self.media.selection.enabled = can_quote
+                                                    && matches!(
+                                                        item.kind,
+                                                        Kind::User | Kind::Assistant
+                                                    );
+                                                let task = retry
+                                                    .filter(|(_, id)| *id == item.id)
+                                                    .map(|(task, _)| task);
+                                                if let Some(click) = self.message(
+                                                    ui, item, size, *stopped, task, &m.pending,
+                                                ) {
+                                                    event = Some(click);
+                                                }
+                                                self.media.selection.enabled = false;
+                                                if let Some(text) =
+                                                    self.media.selection.picked.take()
                                                 {
-                                                    share =
-                                                        Some((item.id.clone(), item.text.clone()));
+                                                    quote = Some((item.id.clone(), text));
                                                 }
                                             }
                                             steps::Row::Stopped(_) => {
@@ -1109,7 +1136,12 @@ impl Chat {
             m.history();
         }
         m.watch_tasks(visible);
-        if let Some(click) = event {
+        if let Some(quote) = quote {
+            m.quotes.insert(key.to_owned(), quote);
+            m.focus = true;
+            self.focus_end = true;
+            ui.request_repaint();
+        } else if let Some(click) = event {
             self.focus_end = matches!(click, tasks::Event::Cite(..));
             click.apply(m);
         } else if share.is_some() {
@@ -1123,11 +1155,15 @@ impl Chat {
         item: &Item,
         body_size: i32,
         stopped: bool,
-        can_share: bool,
-    ) -> bool {
+        retry: Option<&crate::Summary>,
+        pending: &HashSet<String>,
+    ) -> Option<tasks::Event> {
         let t = ui.theme();
-        let mut share = false;
         let user = item.kind == Kind::User;
+        let copy = |ui: &mut Ui| {
+            ui.copy_text(&item.text);
+            ui.toast(tr!("markdown-copied"));
+        };
         if !item.blocks.is_empty() {
             ui.column().w_fill().gap(space::SM).children(|ui| {
                 for b in &item.blocks {
@@ -1143,14 +1179,8 @@ impl Chat {
         }
         match item.kind {
             Kind::Attachment => {}
+            Kind::User | Kind::Assistant if item.text.is_empty() => {}
             Kind::User | Kind::Assistant => {
-                if item.text.is_empty() {
-                    return false;
-                }
-                let copy = |ui: &mut Ui| {
-                    ui.copy_text(&item.text);
-                    ui.toast(tr!("markdown-copied"));
-                };
                 if user {
                     let max = ui.available_width() * 0.84;
                     ui.row().w_fill().justify_end().children(|ui| {
@@ -1172,29 +1202,6 @@ impl Chat {
                     });
                 } else {
                     self.document(ui, item, body_size);
-                }
-                if user || item.state != State::Streaming {
-                    let row = ui.row().w_fill().items_center().gap(space::SM);
-                    let row = if user { row.justify_end() } else { row };
-                    row.children(|ui| {
-                        if icon(ui, I::Copy, tr!("copy-markdown")) {
-                            copy(ui);
-                        }
-                        if can_share && item.state == State::Done {
-                            share =
-                                d::composer_button(ui, tr!("delegate-to-bot"), I::Send, |btn| {
-                                    if user {
-                                        btn.icon_only().tooltip(tr!("delegate-to-bot")).response()
-                                    } else {
-                                        btn.response()
-                                    }
-                                })
-                                .clicked();
-                        }
-                        if stopped {
-                            ui.text(tr!("stopped")).muted().type_style(d::CAPTION);
-                        }
-                    });
                 }
             }
 
@@ -1223,18 +1230,43 @@ impl Chat {
                         }
                     });
             }
+            Kind::Error => {
+                ui.text(&item.text)
+                    .text_color(t.danger)
+                    .selectable()
+                    .w_fill();
+            }
             _ => {
                 ui.text(&item.text)
-                    .text_color(if item.kind == Kind::Error {
-                        t.danger
-                    } else {
-                        t.muted_foreground
-                    })
+                    .text_color(t.muted_foreground)
                     .selectable()
                     .w_fill();
             }
         }
-        share
+        let copyable = !item.text.is_empty()
+            && (user || (item.kind == Kind::Assistant && item.state != State::Streaming));
+        if !copyable && retry.is_none() {
+            return None;
+        }
+        let row = ui.row().w_fill().items_center().gap(space::SM);
+        let row = if user { row.justify_end() } else { row };
+        row.children(|ui| {
+            if copyable && icon(ui, I::Copy, tr!("copy-markdown")) {
+                copy(ui);
+            }
+            if stopped {
+                ui.text(tr!("stopped")).muted().type_style(d::CAPTION);
+            }
+            if let Some(task) = retry
+                && ui
+                    .row()
+                    .disabled(pending.contains(&task.id))
+                    .children(|ui| icon(ui, I::Refresh, tasks::retry_label(task)))
+            {
+                return Some(tasks::Event::Retry(task.id.clone()));
+            }
+            None
+        })
     }
 }
 

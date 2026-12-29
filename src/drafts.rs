@@ -192,9 +192,11 @@ impl Model {
     }
 
     pub fn has_content(&self, key: &str) -> bool {
-        self.drafts
-            .get(key)
-            .is_some_and(|text| !text.trim().is_empty())
+        self.quotes.contains_key(key)
+            || self
+                .drafts
+                .get(key)
+                .is_some_and(|text| !text.trim().is_empty())
             || self.files.get(key).is_some_and(|paths| !paths.is_empty())
     }
 

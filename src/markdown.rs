@@ -1,5 +1,6 @@
 mod code;
 pub(crate) mod patch;
+pub(crate) mod selection;
 pub(crate) mod visual;
 use crate::design::{self as d, Typography, radius, space};
 use crate::media::Media;
@@ -843,6 +844,18 @@ fn rich(
     align: Align,
     media: &mut Media,
 ) {
+    let mut paragraph = |ui: &mut Ui, spans: &[Span], fill| {
+        let label = selection::Label {
+            style,
+            strong,
+            mono: false,
+            align,
+            fill,
+        };
+        if let Some((target, code)) = label.show(ui, spans, "", &mut media.selection) {
+            media.follow_markdown(ui, target, code);
+        }
+    };
     if runs.iter().any(|s| s.formula) {
         ui.flow()
             .items_center()
@@ -852,15 +865,13 @@ fn rich(
                 for chunk in runs.chunk_by(|a, b| !a.formula && !b.formula) {
                     if chunk[0].formula {
                         formula_view(ui, &chunk[0].text, style, false);
-                    } else if let Some((target, code)) =
-                        styled(ui, chunk, style, strong, false, align, false)
-                    {
-                        media.follow_markdown(ui, target, code);
+                    } else {
+                        paragraph(ui, chunk, false);
                     }
                 }
             });
-    } else if let Some((target, code)) = styled(ui, runs, style, strong, false, align, true) {
-        media.follow_markdown(ui, target, code);
+    } else {
+        paragraph(ui, runs, true);
     }
 }
 
@@ -890,7 +901,7 @@ fn styled<'a>(
     mono: bool,
     align: Align,
     fill: bool,
-) -> Option<(&'a str, bool)> {
+) -> (Option<(&'a str, bool)>, cpui::Response) {
     let theme = ui.theme();
     let now = ui.elapsed();
     let mut fading = false;
@@ -942,7 +953,7 @@ fn styled<'a>(
         .text_align(align)
         .line_height(style.line)
         .selectable();
-    let clicked = if fill { text.w_fill() } else { text }.clicked_key();
+    let clicked = if fill { text.w_fill() } else { text }.key_with_response();
     if fading {
         ui.request_repaint_after(Duration::from_millis(16));
     }
