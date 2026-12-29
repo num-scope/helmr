@@ -1,10 +1,18 @@
 {
   "机器人协作": [
-    {"key": "delegate", "label": "引用回复派发任务", "bot": "draft", "draft": "检查快速输入和空查询的边界条件。"},
+    {"key": "bot-templates", "label": "机器人模板", "fresh": true, "bots": [], "press": ["浏览模板"]},
+    {"key": "bot-template-detail", "label": "模板职责与示例", "fresh": true, "bots": [], "press": ["浏览模板", "代码审查"]},
+    {"key": "delegate", "label": "从当前对话派发任务", "bot": "draft", "draft": "检查快速搜索在连续输入和清空查询时的行为。"},
     {"key": "bot-approval", "label": "原对话审批", "bot": "approval", "messages": "delegate"},
+    {"key": "bot-question", "label": "原对话回答多选题", "bot": "question", "messages": "delegate", "press": ["连续输入", "清空查询"],
+      "questions": [{"id": "coverage", "question": "需要补充哪些回归测试？", "multiSelect": true, "options": [
+        {"label": "连续输入", "description": "只发送最后一次搜索请求"},
+        {"label": "清空查询", "description": "忽略清空后才返回的旧结果"}
+      ]}]},
+    {"key": "bot-failed", "label": "重试失败的任务", "bot": "failed", "messages": "delegate"},
     {"key": "bot-result", "label": "任务完成", "bot": "result", "messages": "delegate"},
     {"key": "bot-quote", "label": "引用到草稿", "bot": "result", "messages": "delegate", "press": ["引用结果"]},
-    {"key": "bot-picker", "label": "新对话选择机器人", "bot": "picker", "fresh": true, "press": ["选择机器人"]}
+    {"key": "bot-picker", "label": "新对话选择机器人", "bot": "picker", "fresh": true, "draft": "/bot", "press": ["执行"]}
   ],
   "代码审阅": [
     {"key": "review", "label": "完整对话"},

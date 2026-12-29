@@ -13,12 +13,17 @@ pub(super) mod client {
     pub use helmr_client::Update;
     use helmr_protocol::Command;
     pub struct Client {
+        replies: std::sync::mpsc::Sender<Update>,
         pub inbox: std::sync::mpsc::Receiver<Update>,
+        pub message: std::cell::RefCell<Option<String>>,
     }
     impl Client {
         pub fn start(_: String, _: impl Fn()) -> Self {
+            let (replies, inbox) = std::sync::mpsc::channel();
             Self {
-                inbox: std::sync::mpsc::channel().1,
+                replies,
+                inbox,
+                message: Default::default(),
             }
         }
         pub fn install_and_connect(_: InstallRequest, _: impl Fn()) -> Self {
@@ -27,7 +32,30 @@ pub(super) mod client {
         pub fn server_version(&self) -> Option<String> {
             None
         }
-        pub fn send(&self, _: Command) -> bool {
+        pub fn send(&self, command: Command) -> bool {
+            if matches!(command, Command::Providers {} | Command::Unsubscribe { .. }) {
+                return true;
+            }
+            // Switching to a preloaded task still needs Core's subscription acknowledgement.
+            if let Command::Subscribe {
+                from_seq: Some(seq),
+                ..
+            } = command
+            {
+                let reply = helmr_protocol::Response {
+                    id: serde_json::Value::Null,
+                    ok: true,
+                    result: Some(serde_json::json!({"mode":"delta","through_seq":seq})),
+                    error: None,
+                };
+                return self
+                    .replies
+                    .send(Update::Reply(Box::new(command), reply))
+                    .is_ok();
+            }
+            if let Command::Send { text, .. } = command {
+                self.message.replace(Some(text));
+            }
             false
         }
         pub fn send_with_upload(&self, _: Command) -> bool {
@@ -44,6 +72,7 @@ struct Preview {
 impl App for Preview {
     fn ui(&mut self, ui: &mut Ui) {
         let d = &mut self.desktop;
+        d.model.as_mut().unwrap().poll();
         if self.preferences {
             d.settings.show(
                 ui,
@@ -315,16 +344,8 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         if fresh {
             m.choices.insert(m.compose_key().into(), bot);
         } else if stage == "draft" {
-            let reply = m.timelines["demo"].items.last().unwrap();
-            m.delegates.insert(
-                "demo".into(),
-                state::Delegation {
-                    bot,
-                    quote: Some((reply.id.clone(), reply.text.clone())),
-                },
-            );
-        } else if matches!(stage, "approval" | "result") {
-            let waiting = stage == "approval";
+            m.delegates.insert("demo".into(), state::Delegation { bot });
+        } else if matches!(stage, "approval" | "question" | "result" | "failed") {
             let mut task = base.clone();
             task.id = "job".into();
             task.title = Some("检查搜索边界条件".into());
@@ -338,14 +359,30 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
             item.id = "result".into();
             item.text =
                 "清空时计时器会取消。建议补一条用例，验证清空后迟到的旧结果不会覆盖空列表。".into();
-            if waiting {
+            if stage == "failed" {
+                task.last_completed_seq = None;
+                let mut request = item.clone();
+                request.id = "request".into();
+                request.kind = helmr_protocol::Kind::User;
+                request.text = "检查快速搜索在连续输入和清空查询时的行为。".into();
+                timeline.items.push(request);
+                item.kind = helmr_protocol::Kind::Error;
+                item.state = helmr_protocol::State::Failed;
+                item.text = "连接智能体超时，请稍后重试。".into();
+            } else if stage != "result" {
                 task.status = Status::Blocked;
                 task.pending_count = 1;
                 task.active_turn_id = item.turn_id.clone();
                 task.last_completed_seq = None;
-                item.kind = helmr_protocol::Kind::Approval;
                 item.state = helmr_protocol::State::Pending;
-                item.meta = json!({"detail":{"command":"cargo test search","cwd":cwd}});
+                item.text.clear();
+                if stage == "question" {
+                    item.kind = helmr_protocol::Kind::Question;
+                    item.meta = json!({"questions":s["questions"]});
+                } else {
+                    item.kind = helmr_protocol::Kind::Approval;
+                    item.meta = json!({"detail":{"command":"cargo test search","cwd":cwd}});
+                }
             }
             timeline.items.push(item);
             m.timelines.insert(task.id.clone(), timeline);
@@ -389,6 +426,176 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         }],
     });
     app
+}
+
+#[test]
+fn composer_recall_preserves_draft_and_selection() {
+    use cpui::{Key, Shortcut};
+
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({
+                "draft": "草稿",
+                "items": [
+                    {"kind":"user", "text":"first"},
+                    {"kind":"user", "text":"second"},
+                    {"kind":"assistant", "text":"reply"},
+                    {"kind":"user", "text":"second"}
+                ]
+            }),
+            false,
+        ),
+        preferences: false,
+    };
+    app.desktop.model.as_mut().unwrap().focus = true;
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    for _ in 0..3 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    for (key, expected) in [
+        (Key::Up, "草稿"),
+        (Key::Up, "second"),
+        (Key::Up, "first"),
+        (Key::Down, "second"),
+        (Key::Down, "草稿"),
+        (Key::Home, "草稿"),
+        (Key::Up, "second"),
+        (Key::Escape, "草稿"),
+    ] {
+        ctx.input.push_shortcut(Shortcut::new(key));
+        ctx.frame(&mut surface, &mut app);
+        let tree = ctx.accessibility();
+        let (_, input) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+        assert_eq!(input.value(), Some(expected), "{key:?}");
+    }
+    ctx.input.push_shortcut(Shortcut::command('a'));
+    ctx.frame(&mut surface, &mut app);
+    ctx.input.push_shortcut(Shortcut::new('c').ctrl());
+    assert_eq!(
+        ctx.frame(&mut surface, &mut app).clipboard.as_deref(),
+        Some("草稿")
+    );
+    ctx.input.push_shortcut(Shortcut::new(Key::Right));
+    ctx.frame(&mut surface, &mut app);
+    ctx.input.push_shortcut(Shortcut::new('c').ctrl());
+    ctx.frame(&mut surface, &mut app);
+    assert!(app.desktop.model.as_ref().unwrap().drafts["demo"].is_empty());
+}
+
+#[test]
+fn retry_requires_the_failed_turn_and_current_history() {
+    let mut app = desktop(
+        &json!({"bot": "failed", "items": [{"kind": "assistant", "text": "搜索"}]}),
+        false,
+    );
+    let m = app.model.as_mut().unwrap();
+    let task = &m.summaries["job"];
+    let view = m.timelines.get_mut("job").unwrap();
+    assert_eq!(state::failed_request(task, view).unwrap().id, "request");
+    view.seq -= 1;
+    assert!(state::failed_request(task, view).is_none());
+    view.seq = task.seq;
+    view.interrupted = true;
+    assert!(state::failed_request(task, view).is_none());
+    view.interrupted = false;
+    view.items[0].turn_id = Some("previous".into());
+    assert!(state::failed_request(task, view).is_none());
+}
+
+#[test]
+fn quote_and_cancel_delegation_preserves_draft() {
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({
+                "bot": "active",
+                "items": [{"kind":"assistant", "text":"检查 **240 ms** 的搜索防抖"}]
+            }),
+            false,
+        ),
+        preferences: false,
+    };
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    let frame = |ctx: &mut cpui::Context, app: &mut Preview, surface: &mut cpui::Offscreen| {
+        assert!(ctx.frame(surface, app).clipboard.is_none());
+    };
+    for _ in 0..4 {
+        frame(&mut ctx, &mut app, &mut surface);
+    }
+    let bounds = |ctx: &cpui::Context, label: &str| {
+        let tree = ctx.accessibility();
+        tree.nodes
+            .iter()
+            .find_map(|(_, node)| {
+                (node.label() == Some(label) || node.value() == Some(label))
+                    .then(|| node.bounds())
+                    .flatten()
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let gesture = |ctx: &mut cpui::Context,
+                   app: &mut Preview,
+                   surface: &mut cpui::Offscreen,
+                   label: &str,
+                   drag: bool| {
+        let b = bounds(ctx, label);
+        let y = ((b.y0 + b.y1) / 2.) as f32;
+        let x = if drag { b.x0 + 1. } else { (b.x0 + b.x1) / 2. };
+        ctx.input.pointer = Some((x as f32, y));
+        frame(ctx, app, surface);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frame(ctx, app, surface);
+        if drag {
+            ctx.input.pointer = Some((b.x1 as f32 - 1., y));
+            frame(ctx, app, surface);
+        }
+        (ctx.input.released, ctx.input.down) = (true, false);
+        for _ in 0..4 {
+            frame(ctx, app, surface);
+        }
+    };
+    let body = "检查 240 ms 的搜索防抖";
+    gesture(&mut ctx, &mut app, &mut surface, body, true);
+    gesture(
+        &mut ctx,
+        &mut app,
+        &mut surface,
+        tr!("quote-selection"),
+        false,
+    );
+    ctx.input.text.push_str("检查一下 @代码");
+    for _ in 0..3 {
+        frame(&mut ctx, &mut app, &mut surface);
+    }
+    ctx.input
+        .push_shortcut(cpui::Shortcut::new(cpui::Key::Enter));
+    for _ in 0..3 {
+        frame(&mut ctx, &mut app, &mut surface);
+    }
+    let m = app.desktop.model.as_ref().unwrap();
+    assert_eq!(m.delegates["demo"].bot.name, "代码审查");
+    let cancel = bounds(&ctx, tr!("cancel"));
+    let send = bounds(&ctx, tr!("dispatch"));
+    assert_eq!(
+        (cancel.width(), cancel.height()),
+        (send.width(), send.height())
+    );
+    gesture(&mut ctx, &mut app, &mut surface, tr!("cancel"), false);
+    let m = app.desktop.model.as_ref().unwrap();
+    assert!(m.delegate_target().is_none());
+    assert_eq!(m.quotes["demo"].1, body);
+    assert_eq!(m.drafts["demo"], "检查一下");
+    ctx.input
+        .push_shortcut(cpui::Shortcut::new(cpui::Key::Enter));
+    frame(&mut ctx, &mut app, &mut surface);
+    let m = app.desktop.model.as_ref().unwrap();
+    assert_eq!(
+        m.client.message.take().unwrap(),
+        format!("检查一下\n\n> {body}")
+    );
+    // The scene client rejects sends, so the draft is still recoverable.
+    assert_eq!(m.quotes["demo"].1, body);
 }
 
 #[test]
@@ -459,7 +666,7 @@ fn render() {
                 let b = tree
                     .nodes
                     .iter()
-                    .filter(|(_, node)| node.label() == Some(key))
+                    .filter(|(_, node)| node.label().or_else(|| node.value()) == Some(key))
                     .find_map(|(_, node)| node.bounds())
                     .unwrap_or_else(|| panic!("{id}: missing control {key}"));
                 ctx.input.pointer =
