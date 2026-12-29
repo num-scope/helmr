@@ -18,6 +18,8 @@ pub struct Prefs {
     pub(crate) cache_revision: Option<u64>,
     #[serde(skip)]
     pub host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub onboarding: Option<crate::welcome::Step>,
     pub workspace: crate::workspace::Workspace,
     pub settings: crate::workspace::Settings,
     // Each host has its own desktop file. Shared appearance and shortcuts live in Settings.
@@ -71,13 +73,28 @@ impl Prefs {
     pub fn load() -> Self {
         Self::load_host("")
     }
+    fn read_desktop(home: &std::path::Path, host: &str) -> Self {
+        match std::fs::read(home.join(Self::config(host))) {
+            Ok(data) => serde_json::from_slice(&data).unwrap_or_default(),
+            // Older desktop files have no onboarding field. Only a missing local file
+            // starts the guide, even when Core already has its own data in this directory.
+            Err(e) if host.is_empty() && e.kind() == std::io::ErrorKind::NotFound => {
+                let _ = std::fs::create_dir_all(home);
+                Self {
+                    onboarding: Some(crate::welcome::Step::Agents),
+                    ..Default::default()
+                }
+            }
+            Err(_) => Self::default(),
+        }
+    }
     pub fn load_host(host: &str) -> Self {
-        let mut prefs: Self = helmr_protocol::home()
-            .and_then(|h| std::fs::read(h.join(Self::config(host))).ok())
-            .and_then(|data| serde_json::from_slice(&data).ok())
+        let mut prefs = helmr_protocol::home()
+            .map(|home| Self::read_desktop(&home, host))
             .unwrap_or_default();
         prefs.host = host.to_owned();
         if host.is_empty()
+            && prefs.onboarding.is_none()
             && prefs.workspace.spaces.is_empty()
             && !std::path::Path::new(&prefs.folder).is_dir()
         {
@@ -986,4 +1003,29 @@ impl Model {
         }
         self.flush_workspace();
     }
+}
+
+#[test]
+fn onboarding_follows_the_local_desktop_profile() {
+    use crate::welcome::Step;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let file = home.join("desktop.json");
+    let mut prefs = Prefs::read_desktop(home, "");
+    assert_eq!(prefs.onboarding, Some(Step::Agents));
+    assert_eq!(Prefs::read_desktop(home, "dev@server").onboarding, None);
+
+    prefs.onboarding = Some(Step::Project);
+    std::fs::write(&file, serde_json::to_vec(&prefs).unwrap()).unwrap();
+    assert_eq!(
+        Prefs::read_desktop(home, "").onboarding,
+        Some(Step::Project)
+    );
+
+    prefs.onboarding = None;
+    std::fs::write(&file, serde_json::to_vec(&prefs).unwrap()).unwrap();
+    assert_eq!(Prefs::read_desktop(home, "").onboarding, None);
+    std::fs::write(file, r#"{"workspace":{"spaces":[]}}"#).unwrap();
+    assert_eq!(Prefs::read_desktop(home, "").onboarding, None);
 }

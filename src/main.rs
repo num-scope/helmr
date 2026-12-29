@@ -29,6 +29,7 @@ mod settings;
 mod sidebar;
 mod state;
 mod updates;
+mod welcome;
 mod workspace;
 mod worktree;
 
@@ -101,6 +102,7 @@ struct Desktop {
     initial: Option<Prefs>,
     inactive: std::collections::HashMap<String, Model>,
     model: Option<Model>,
+    welcome: welcome::Guide,
     chat: chat::Chat,
     nav: sidebar::Navigation,
     settings: settings::Panel,
@@ -415,6 +417,12 @@ impl App for Desktop {
 impl Desktop {
     fn workspace(&mut self, ui: &mut Ui) -> bool {
         let m = self.model.as_mut().unwrap();
+        if m.prefs.host.is_empty()
+            && let Some(step) = m.prefs.onboarding
+        {
+            self.welcome.show(ui, m, &mut self.nav, step);
+            return true;
+        }
         let t = ui.theme();
         let preferences = ui.is_window_open(settings::window());
         let modal = preferences
