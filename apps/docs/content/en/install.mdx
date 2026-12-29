@@ -27,11 +27,11 @@ Open **Settings → Updates** to see the desktop and local Core versions. You ca
 | Notify only | Notify when available. Download and install manually. | Notify when available. Click the update button to install. |
 | Off | Check manually | Check manually |
 
-In automatic and notification modes, the desktop checks at launch and every 24 hours while running. Opening settings does not trigger another check.
+In Automatic and Notify only modes, each component checks at its own startup and every 24 hours while running. Core waits about 15 seconds after the service starts for its first check. Quitting or reopening the app leaves the schedule of a running Core unchanged.
 
-Core checks about 15 seconds after the service starts and every six hours after that. Checks continue after you quit the desktop app while the service runs.
+Click **Check now** once to check both the app and local Core, even when automatic checks are off. A manual check only fetches version information. Each component has its own result, last check time, and update button. Opening Settings does not trigger a network check.
 
-Click **Check now** to check both components, even when automatic checks are off. The page shows the last check time and links to release notes.
+To choose what to install each time, set both components to **Notify only**. Use **Update to** under Helmr Core to update just Core, or **Download** under Helmr and restart to install the app update. Components set to **Automatic** continue to follow their own schedules.
 
 ### Update local Core
 
@@ -43,7 +43,7 @@ Update remote hosts separately. Source builds disable updates by default. If you
 
 Save unsent drafts and handle attachments before restarting. Local tasks, approvals, uploads, and Git operations can prevent the installer from stopping the service. Finish those first.
 
-The desktop package includes a matching CLI and Core. At startup Helmr prefers a newer, compatible local Core. It uses the bundled version if the protocol is incompatible or local verification fails.
+The desktop package includes a CLI and Core. When you restart to install an in-app update, Helmr tries to keep your current compatible Core. If it exists only in the old app bundle, Helmr may download and verify a separate copy of that same version. If the protocols differ, compatibility information is missing, or Helmr cannot preserve that copy, it asks for confirmation before stopping the service. You can cancel and retry later.
 
 ## Run from source
 
