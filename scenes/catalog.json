@@ -1,4 +1,11 @@
 {
+  "机器人协作": [
+    {"key": "delegate", "label": "引用回复派发任务", "bot": "draft", "draft": "检查快速输入和空查询的边界条件。"},
+    {"key": "bot-approval", "label": "原对话审批", "bot": "approval", "messages": "delegate"},
+    {"key": "bot-result", "label": "任务完成", "bot": "result", "messages": "delegate"},
+    {"key": "bot-quote", "label": "引用到草稿", "bot": "result", "messages": "delegate", "press": ["引用结果"]},
+    {"key": "bot-picker", "label": "新对话选择机器人", "bot": "picker", "fresh": true, "press": ["选择机器人"]}
+  ],
   "代码审阅": [
     {"key": "review", "label": "完整对话"},
     {"key": "diff", "label": "行内差异", "expand": ["review/demo/11/true/0/src/search.rs"], "messages": "steps"},
@@ -146,11 +153,12 @@
   "语言与智能体": [
     {"key": "followup", "label": "任务进行时发送消息", "preferences": true, "w": 858, "h": 580},
     {"key": "language", "label": "界面语言", "preferences": true, "w": 858, "h": 580, "press": ["语言"]},
+    {"key": "motion", "label": "减少动态效果", "preferences": true, "w": 858, "h": 580, "press": ["外观", "开启"]},
     {"key": "proxy", "label": "自定义网络代理", "preferences": true, "w": 858, "h": 580, "press": ["网络", "代理模式", "自定义", "身份验证"]},
     {"key": "restart", "label": "下载完成后重启更新", "downloaded": "0.0.48", "messages": "steps", "w": 960, "h": 640},
     {"key": "agentsettings", "label": "智能体管理", "preferences": true, "w": 858, "h": 580, "press": ["智能体"]},
     {"key": "agentpath", "label": "可执行文件路径", "preferences": true, "w": 858, "h": 580, "english": true, "press": ["Agents", "Codex executable path"]},
-    {"key": "effortzh", "label": "中文界面 · Reasoning effort", "fresh": true, "press": ["Reasoning effort"]},
+    {"key": "effortzh", "label": "中文界面 · 思考强度", "fresh": true, "press": ["思考强度"]},
     {"key": "efforten", "label": "英文界面 · Reasoning effort", "english": true, "fresh": true, "press": ["Reasoning effort"]}
   ],
   "关闭智能体": [

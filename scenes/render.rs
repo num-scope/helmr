@@ -265,6 +265,67 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
     if let Some(text) = s["draft"].as_str() {
         m.drafts.insert(m.compose_key().to_owned(), text.into());
     }
+    if let Some(stage) = s["bot"].as_str() {
+        m.bots_enabled = true;
+        m.prefs.settings.view = workspace::View::Bots;
+        let bot = bot::Preset {
+            id: "review".into(),
+            name: "代码审查".into(),
+            avatar: "helmr:owl".into(),
+            group: "开发".into(),
+            provider: agent.into(),
+            model: model.into(),
+            model_source: base.model_source.clone(),
+            ..Default::default()
+        };
+        m.bots.push(bot.clone());
+        if fresh {
+            m.choices.insert(m.compose_key().into(), bot);
+        } else if stage == "draft" {
+            let reply = m.timelines["demo"].items.last().unwrap();
+            m.delegates.insert(
+                "demo".into(),
+                state::Delegation {
+                    bot,
+                    quote: Some((reply.id.clone(), reply.text.clone())),
+                },
+            );
+        } else if matches!(stage, "approval" | "result") {
+            let waiting = stage == "approval";
+            let mut task = base.clone();
+            task.id = "job".into();
+            task.title = Some("检查搜索边界条件".into());
+            task.bot_id = Some(bot.id);
+            task.bot_name = Some(bot.name);
+            let mut timeline = state::Timeline::default();
+            timeline.seq = task.seq;
+            timeline.synced = true;
+            let mut item = m.timelines["demo"].items.last().unwrap().clone();
+            item.session.clone_from(&task.id);
+            item.id = "result".into();
+            item.text =
+                "清空时计时器会取消。建议补一条用例，验证清空后迟到的旧结果不会覆盖空列表。".into();
+            if waiting {
+                task.status = Status::Blocked;
+                task.pending_count = 1;
+                task.active_turn_id = item.turn_id.clone();
+                task.last_completed_seq = None;
+                item.kind = helmr_protocol::Kind::Approval;
+                item.state = helmr_protocol::State::Pending;
+                item.meta = json!({"detail":{"command":"cargo test search","cwd":cwd}});
+            }
+            timeline.items.push(item);
+            m.timelines.insert(task.id.clone(), timeline);
+            m.prefs.task_links.insert(
+                task.id.clone(),
+                state::TaskLink {
+                    source: "demo".into(),
+                    after: Some("2".into()),
+                },
+            );
+            m.summaries.insert(task.id.clone(), task);
+        }
+    }
     if let Some(arr) = s["expand"].as_array() {
         for x in arr {
             m.expanded.insert(x.as_str().unwrap().to_string());
@@ -317,6 +378,7 @@ fn render() {
             let mut theme = theme(dark, 0);
             theme.motion = 0.;
             let mut ctx = cpui::Context::new(theme);
+            ctx.set_system_dark(dark);
             ctx.set_locale(
                 app.desktop
                     .model
@@ -338,13 +400,13 @@ fn render() {
                     for _ in 0..5 {
                         ctx.frame(surface, app);
                     }
-                    // Charts, formulas and image attachments settle asynchronously.
+                    // Charts, formulas, images and the font picker load asynchronously.
                     let start = std::time::Instant::now();
                     while ctx.accessibility().nodes.iter().any(|(_, node)| {
                         matches!(
                             node.label(),
                             Some("正在绘制图表" | "正在排版公式" | "正在读取图片" | "正在加载图片")
-                        )
+                        ) || (app.preferences && node.label() == Some(tr!("loading")))
                     }) {
                         assert!(
                             start.elapsed() < Duration::from_secs(12),

@@ -1,4 +1,8 @@
 {
+  "delegate": [
+    {"kind": "user", "text": "把快速搜索的防抖时间改为 240 ms，清空搜索框仍然要立即生效。"},
+    {"kind": "assistant", "text": "已更新 `src/search.rs`，非空查询会等待 **240 ms**，清空时会立即取消上一次查询。"}
+  ],
   "plan": [
     {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
     {"kind": "plan", "text": "执行计划", "meta": {"plan": [{"step": "检查搜索入口和现有测试", "status": "completed"}, {"step": "调整防抖时间，保留即时清空", "status": "inProgress"}, {"step": "验证快速输入和空查询", "status": "pending"}]}, "state": "streaming"},
