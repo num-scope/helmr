@@ -139,6 +139,10 @@
     {"key": "jump", "label": "跳转到历史提问", "press": ["跳转到第 5 轮提问"], "messages": "hover"},
     {"key": "dense", "label": "长对话时间线", "title": "使用体验检查"}
   ],
+  "侧栏视图": [
+    {"key": "viewmenu", "label": "空间与机器人", "press": ["空间"], "messages": "steps"},
+    {"key": "agentlist", "label": "查看智能体", "press": ["查看智能体"], "messages": "steps"}
+  ],
   "窗口与字号": [
     {"key": "narrow", "label": "窄窗口与侧栏", "expand": ["review/demo/11/true/0/src/search.rs"], "w": 780, "h": 810, "mini": false, "messages": "steps"},
     {"key": "small", "label": "窄窗口审阅", "expand": ["review/demo/11/true/0/src/search.rs"], "w": 780, "h": 810, "mini": true, "messages": "steps"},

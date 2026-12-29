@@ -40,6 +40,7 @@ pub struct Navigation {
     bots: crate::bot::Rail,
     shown_chat: String,
     before_bots: View,
+    before_agents: View,
     pub open_bots: bool,
     pub machines: crate::machines::Panel,
     adding_remote: bool,
@@ -262,10 +263,12 @@ impl Selector {
                     .gap(if compact { space::XXS } else { space::SM })
                     .items_center()
                     .children(|ui| {
-                        ui.text(label)
-                            .type_style(style)
-                            .when(heading, |text| text.font_medium())
-                            .truncate();
+                        if !label.is_empty() {
+                            ui.text(label)
+                                .type_style(style)
+                                .when(heading, |text| text.font_medium())
+                                .truncate();
+                        }
                         d::overlay_icon(ui, I::ChevronDown, caret, ink);
                     });
             });
@@ -302,26 +305,9 @@ fn view_icon(ui: &mut Ui, view: View) {
                     }
                 }
                 View::Agents => {
-                    path.move_to(3.5, 1.75)
-                        .line_to(9., 1.75)
-                        .quad_to(11., 1.75, 11., 3.75)
-                        .line_to(11., 7.)
-                        .quad_to(11., 9., 9., 9.)
-                        .line_to(6., 9.)
-                        .line_to(2.5, 11.25)
-                        .line_to(2.5, 8.8)
-                        .quad_to(1.25, 8.35, 1.25, 7.)
-                        .line_to(1.25, 3.75)
-                        .quad_to(1.25, 1.75, 3.5, 1.75)
-                        .close();
-                    path.move_to(13.25, 5.5)
-                        .quad_to(14.75, 5.8, 14.75, 7.5)
-                        .line_to(14.75, 10.25)
-                        .quad_to(14.75, 11.6, 13.5, 12.05)
-                        .line_to(13.5, 14.25)
-                        .line_to(10.25, 12.25)
-                        .line_to(7.5, 12.25)
-                        .quad_to(6.4, 12.25, 6., 11.55);
+                    for (y, half) in [(3.5, 6.5), (8., 4.5), (12.5, 2.5)] {
+                        path.move_to(8. - half, y).line_to(8. + half, y);
+                    }
                 }
                 View::Bots => {
                     path.rounded_rect(cpui::Rect::new(2.5, 4.5, 11., 9.), 2.5);
@@ -352,6 +338,34 @@ pub(crate) fn empty_view_icon(ui: &mut Ui, view: View) {
         .h(space::XXL)
         .scale(space::XXL as f32 / d::ICON as f32)
         .children(|ui| ui.with_theme(theme, |ui| view_icon(ui, view)));
+}
+
+fn agents_button(ui: &mut Ui, back: Option<View>) -> bool {
+    let mut theme = ui.theme();
+    let hint = back.map(|view| tr!("back-to-view", view = view.name()));
+    let label = hint.as_deref().unwrap_or(tr!("view-agents"));
+    ui.stack()
+        .size(d::SMALL_CONTROL, d::SMALL_CONTROL)
+        .justify_center()
+        .items_center()
+        .when(back.is_some(), |stack| {
+            stack.rounded(radius::ROW).bg(theme.accent.alpha(0.12))
+        })
+        .children(|ui| {
+            let clicked = ui
+                .button("")
+                .small()
+                .w(d::SMALL_CONTROL)
+                .ghost()
+                .aria_label(label)
+                .tooltip(label)
+                .clicked();
+            if back.is_some() {
+                theme.foreground = theme.accent;
+            }
+            ui.with_theme(theme, |ui| view_icon(ui, View::Agents));
+            clicked
+        })
 }
 
 fn new_chat_button(ui: &mut Ui, m: &mut Model) {
@@ -836,6 +850,9 @@ impl Navigation {
         if m.prefs.settings.view != View::Bots {
             self.before_bots = m.prefs.settings.view;
         }
+        if m.prefs.settings.view != View::Agents {
+            self.before_agents = m.prefs.settings.view;
+        }
         let follow = std::mem::take(&mut m.reveal_tab);
         if follow {
             self.follow_tab(m);
@@ -895,18 +912,7 @@ impl Navigation {
                                 .ghost()
                                 .clicked()
                         } else {
-                            ui.stack().justify_center().items_center().children(|ui| {
-                                let action = ui
-                                    .button("")
-                                    .small()
-                                    .w(d::SMALL_CONTROL)
-                                    .ghost()
-                                    .aria_label(tr!("view-agents"))
-                                    .tooltip(tr!("view-agents"))
-                                    .response();
-                                view_icon(ui, View::Agents);
-                                action.clicked()
-                            })
+                            agents_button(ui, None)
                         };
                         if open_agents {
                             m.prefs.collapsed = false;
@@ -970,10 +976,16 @@ impl Navigation {
     }
 
     fn search_control(&mut self, ui: &mut Ui, m: &Model) {
-        let hint = crate::actions::search_keys(&m.prefs.settings);
-        let tooltip = tr!("search-shortcut", hint = hint);
-        if crate::sized_icon_button(ui, I::Search, tr!("search"), d::SEND_ICON, Some(&tooltip))
-            .clicked()
+        let tooltip = crate::actions::search_shortcut(&m.prefs.settings)
+            .map(|key| tr!("search-shortcut", hint = key.to_string()));
+        if crate::sized_icon_button(
+            ui,
+            I::Search,
+            tr!("search"),
+            d::SEND_ICON,
+            tooltip.as_deref(),
+        )
+        .clicked()
         {
             self.quick.open(ui);
         }
@@ -1058,20 +1070,33 @@ impl Navigation {
         m.prefs.save();
     }
 
+    fn primary_view(&self, view: View) -> View {
+        if view == View::Agents {
+            self.before_agents
+        } else {
+            view
+        }
+    }
+
     pub fn cycle_view(&mut self, m: &mut Model) {
-        let next = match m.prefs.settings.view {
-            View::Spaces => View::Agents,
-            View::Agents => View::Bots,
-            View::Bots => View::Spaces,
+        let next = if self.primary_view(m.prefs.settings.view) == View::Spaces {
+            View::Bots
+        } else {
+            View::Spaces
         };
         self.select_view(m, next);
     }
 
-    fn view_menu(&mut self, ui: &mut Ui, m: &mut Model) {
+    fn view_menu(&mut self, ui: &mut Ui, m: &mut Model, icon_only: bool) {
         let view = m.prefs.settings.view;
-        let trigger = Selector::View(view).button(ui, view.name(), None);
+        let primary = self.primary_view(view);
+        let label = if icon_only { "" } else { primary.name() };
+        let trigger = Selector::View(primary).button(ui, label, Some(primary.name()));
+        if icon_only {
+            ui.tooltip(&trigger, primary.name());
+        }
         ui.dropdown_menu(&trigger).children(|ui| {
-            for item in [View::Spaces, View::Agents, View::Bots] {
+            for item in [View::Spaces, View::Bots] {
                 let current = item == view;
                 let hit = ui.stack().w(d::VIEW_MENU_WIDTH).h(d::ROW).children(|ui| {
                     let response = ui
@@ -1109,15 +1134,22 @@ impl Navigation {
 
     fn toolbar(&mut self, ui: &mut Ui, m: &mut Model, blocked: usize, has_agents: bool) {
         let t = ui.theme();
-        let compact = ui.available_width() < 240.;
+        let width = ui.available_width();
+        let show_alert = blocked > 0 && width >= 240.;
+        let room = width
+            - if show_alert {
+                d::ROW as f32 + space::SM as f32
+            } else {
+                0.
+            };
         ui.row()
             .w_fill()
             .h(d::SIDEBAR_HEADER)
             .items_center()
-            .gap(if compact { 0 } else { space::XS })
+            .gap(if room < 240. { 0 } else { space::XS })
             .children(|ui| {
-                self.view_menu(ui, m);
-                if blocked > 0 && !compact {
+                self.view_menu(ui, m, room < 216.);
+                if show_alert {
                     let mut warn = t;
                     warn.foreground = ink(ui, 0);
                     warn.spacing = space::XS as f32;
@@ -1135,6 +1167,10 @@ impl Navigation {
                     }
                 }
                 ui.spacer();
+                let back = (m.prefs.settings.view == View::Agents).then_some(self.before_agents);
+                if agents_button(ui, back) {
+                    self.select_view(m, back.unwrap_or(View::Agents));
+                }
                 self.search_control(ui, m);
                 if m.prefs.settings.view == View::Bots {
                     if m.online

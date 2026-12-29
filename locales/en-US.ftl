@@ -830,6 +830,7 @@ expand-sidebar = Expand sidebar
 waiting-blocked = Waiting · { $blocked }
 view-chats-needing-attention = View chats needing attention
 view-agents = View agents
+back-to-view = Back to { $view }
 search-shortcut = Search  { $hint }
 current-view = Current view
 switch-view = Switch view

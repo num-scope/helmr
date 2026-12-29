@@ -782,6 +782,7 @@ expand-sidebar = 展开侧栏
 waiting-blocked = 待处理 { $blocked }
 view-chats-needing-attention = 查看待处理的会话
 view-agents = 查看智能体
+back-to-view = 返回{ $view }
 search-shortcut = 搜索  { $hint }
 current-view = 当前视图
 switch-view = 切换视图

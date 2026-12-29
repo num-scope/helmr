@@ -168,8 +168,8 @@ pub fn key(s: &crate::workspace::Settings, i: usize) -> &str {
     s.keys.get(&i).map(String::as_str).unwrap_or(BINDINGS[i].1)
 }
 
-pub fn search_keys(s: &crate::workspace::Settings) -> String {
-    format!("⌘{}  /  ⌘{}", key(s, 1), key(s, 9))
+pub fn search_shortcut(s: &crate::workspace::Settings) -> Option<Shortcut> {
+    shortcut(s, 9).or_else(|| shortcut(s, 1))
 }
 
 fn shortcut(s: &crate::workspace::Settings, i: usize) -> Option<Shortcut> {
