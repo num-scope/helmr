@@ -36,7 +36,7 @@ pub fn reload<'a>(ui: &mut cpui::Ui, modal: bool, mut hosts: impl Iterator<Item 
             || !m.quotes.is_empty()
             || m.drafts.values().any(|text| !text.is_empty())
             || m.files.values().any(|paths| !paths.is_empty())
-            || m.answers.values().any(|text| !text.is_empty())
+            || m.answers.has_drafts()
     }) {
         return;
     }

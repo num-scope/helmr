@@ -502,7 +502,7 @@ waiting-for-your-answer = 等待你的回答
 allow-this-tool-call = 允许此次工具调用？
 allow-file-edits = 允许修改文件？
 allow-this-command = 允许执行命令？
-more-items = 还有 { $count } 项
+next-request = 下一项 { $current }/{ $total }
 stop-task = 停止任务
 folder = 目录
 reason = 原因
@@ -511,10 +511,13 @@ no-details-provided = 未提供操作详情
 deny = 拒绝
 allow-once = 允许一次
 enter-an-answer = 请输入回答
-options = 可选答案
-answer = 回答
+agent-question = 智能体有新的提问
 type-an-answer = 输入回答
 submit-answer = 提交回答
+custom-answer = 或输入其他回答
+answer-hidden = 回答已隐藏
+draft-answer = 将回答填入输入框
+optional-question = 可在任务进行时回答
 
 ## Editor
 external-editor = 外部编辑器

@@ -168,7 +168,7 @@ pub struct Model {
     pub(crate) quotes: HashMap<String, (String, String)>,
     pub skill_aliases: HashMap<String, crate::chat::completion::SkillAliases>,
     pub files: HashMap<String, Vec<String>>,
-    pub answers: HashMap<String, String>,
+    pub answers: crate::chat::questions::Answers,
     pub focus: bool,
     pub pending: HashSet<String>,
     pub expanded: HashSet<String>,
@@ -220,7 +220,7 @@ impl Model {
             quotes: HashMap::new(),
             skill_aliases: HashMap::new(),
             files: HashMap::new(),
-            answers: HashMap::new(),
+            answers: Default::default(),
             focus: true,
             pending: HashSet::new(),
             expanded: HashSet::new(),
@@ -546,23 +546,19 @@ impl Model {
                 decision: decision.into(),
             }
         } else {
-            let mut answers = serde_json::Map::new();
-            for q in item.meta["questions"].as_array().into_iter().flatten() {
-                let Some(k) = q["id"].as_str() else {
-                    return;
-                };
-                let key = format!("{action_id}/{k}");
-                let Some(text) = self.answers.get(&key).filter(|t| !t.trim().is_empty()) else {
-                    return;
-                };
-                answers.insert(k.into(), serde_json::json!({"answers":[text]}));
+            let Some(answers) = self.answers.payload(item) else {
+                return;
+            };
+            if answers.to_string().len() > MAX_TEXT {
+                self.error = tr!("message-too-long").into();
+                return;
             }
             Cmd::Answer {
                 session,
                 turn_id,
                 action_id: action_id.clone(),
                 op_id: id(),
-                answers: answers.into(),
+                answers,
             }
         };
         if self.submit(cmd) {
@@ -586,6 +582,7 @@ impl Model {
 
     // Core can publish the closed summary before it replies to the sender.
     fn agent_closed(&mut self, session: &str) {
+        self.answers.clear(session, None);
         self.pending_changes.remove(session);
         let had_changes = self.prefs.model_changes.remove(session).is_some();
         self.pending.remove(session);
@@ -1076,10 +1073,15 @@ impl Model {
                         Cmd::CancelQueued { item_id, .. } | Cmd::SteerQueued { item_id, .. } => {
                             self.pending.remove(&item_id);
                         }
-                        Cmd::Approve { action_id, .. } | Cmd::Answer { action_id, .. } => {
+                        Cmd::Approve {
+                            session, action_id, ..
+                        }
+                        | Cmd::Answer {
+                            session, action_id, ..
+                        } => {
                             self.pending.remove(&action_id);
                             if r.ok {
-                                self.answers.retain(|k, _| !k.starts_with(&action_id));
+                                self.answers.clear(&session, Some(&action_id));
                             }
                         }
                         _ => {}
@@ -1096,11 +1098,17 @@ impl Model {
                             if self.listings_pending == 0
                                 && let Some(old) = self.summaries.get(&s.id)
                                 && s.seq > old.seq
-                                && s.status != old.status
+                                && (s.status != old.status || s.pending_count > old.pending_count)
                             {
                                 let reason = match s.status {
                                     Status::Blocked if settings.notify_blocked => {
                                         Some(tr!("approval-or-answer-needed"))
+                                    }
+                                    Status::Working
+                                        if settings.notify_blocked
+                                            && s.pending_count > old.pending_count =>
+                                    {
+                                        Some(tr!("agent-question"))
                                     }
                                     Status::Failed if settings.notify_failed => {
                                         Some(tr!("bot-task-failed"))
@@ -1124,6 +1132,7 @@ impl Model {
                     "session.snapshot" => {
                         if let Ok(snap) = serde_json::from_value::<Snapshot>(d) {
                             let (key, summary, timeline) = Timeline::snapshot(snap);
+                            self.answers.sync(&key, &timeline);
                             self.summary(summary);
                             if self.summaries.contains_key(&key) {
                                 self.timelines.insert(key, timeline);
@@ -1143,6 +1152,19 @@ impl Model {
                                 && (key == self.prefs.selected || self.task_views.contains(key))
                             {
                                 self.subscribe_to(key.to_owned(), true);
+                            } else if name == "item.patch" || name == "item.upsert" {
+                                let item = if name == "item.patch" {
+                                    &d["patch"]
+                                } else {
+                                    &d["item"]
+                                };
+                                if item["state"] != "pending"
+                                    && item["kind"] != "assistant"
+                                    && let Some(id) =
+                                        d["item_id"].as_str().or_else(|| item["id"].as_str())
+                                {
+                                    self.answers.clear(key, Some(id));
+                                }
                             } else if rejected && key == self.prefs.selected {
                                 self.toast = Some(tr!("queued-steer-rejected").into());
                             }

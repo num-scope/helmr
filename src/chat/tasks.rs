@@ -6,6 +6,7 @@ pub(super) enum Event {
     Retry(String),
     Stop(String),
     Answer(Item, &'static str),
+    Draft(String, String),
     Cite(String, String),
 }
 
@@ -16,6 +17,17 @@ impl Event {
             Self::Retry(id) => m.retry_task(id),
             Self::Stop(id) => m.interrupt_session(id),
             Self::Answer(item, decision) => m.answer(&item, decision),
+            Self::Draft(session, reply) => {
+                if session != m.prefs.selected {
+                    m.select(session.clone());
+                }
+                let draft = m.drafts.entry(session).or_default();
+                if !draft.is_empty() {
+                    draft.push_str("\n\n");
+                }
+                draft.push_str(&reply);
+                m.focus = true;
+            }
             Self::Cite(task, text) => {
                 let Some(link) = m.prefs.task_links.get(&task) else {
                     return;
@@ -164,7 +176,7 @@ pub(super) fn card(
     bot: Option<&Preset>,
     online: bool,
     pending: &HashSet<String>,
-    answers: &mut HashMap<String, String>,
+    answers: &mut questions::Answers,
 ) -> Option<Event> {
     let t = ui.theme();
     let view = view.filter(|v| v.synced && v.seq >= task.seq);
@@ -251,12 +263,26 @@ pub(super) fn card(
             } else {
                 None
             };
-            if status == Status::Blocked
+            if matches!(status, Status::Working | Status::Blocked)
                 && let Some((v, item)) = action
             {
                 event = ui.key(&item.id, |ui| {
-                    super::action(ui, answers, v, item, !online || pending.contains(&item.id))
+                    super::action(ui, answers, v, online, pending)
                 });
+            } else if status == Status::Idle
+                && let Some(item) = last.filter(|i| {
+                    i.kind == Kind::Assistant
+                        && i.state == State::Done
+                        && i.meta["questions"].is_array()
+                })
+            {
+                if !item.text.is_empty() {
+                    ui.text(&item.text)
+                        .w_fill()
+                        .type_style(d::LABEL)
+                        .selectable();
+                }
+                event = questions::inline(ui, answers, item, pending.contains(&task.id));
             } else if let Some(text) = reply {
                 let mut preview = text.chars().take(200).collect::<String>();
                 if preview.len() < text.len() {
@@ -296,6 +322,7 @@ pub(super) fn card(
                         event = Some(Event::Cite(task.id.clone(), reply.to_owned()));
                     }
                     if status == Status::Working
+                        && action.is_none()
                         && task.active_turn_id.is_some()
                         && ui
                             .button(tr!("stop-task"))

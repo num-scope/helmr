@@ -151,14 +151,14 @@ pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: boo
                     continue;
                 }
                 Kind::Progress | Kind::ToolCall | Kind::Diff | Kind::Plan => true,
-                Kind::Approval | Kind::Question => {
-                    if i.state == State::Pending {
-                        continue;
-                    }
-                    true
-                }
+                Kind::Approval | Kind::Question if i.state == State::Pending => continue,
+                Kind::Approval => true,
                 Kind::ToolResult => true,
-                Kind::Assistant => i.meta["phase"] == "commentary",
+                Kind::Assistant => {
+                    i.meta["phase"] == "commentary"
+                        && i.meta["delivery"] != "async"
+                        && !i.meta["questions"].is_array()
+                }
                 _ => false,
             };
             if !step {

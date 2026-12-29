@@ -541,7 +541,7 @@ waiting-for-your-answer = Waiting for your answer
 allow-this-tool-call = Allow this tool call?
 allow-file-edits = Allow file edits?
 allow-this-command = Allow this command?
-more-items = { $count } more
+next-request = Next { $current }/{ $total }
 stop-task = Stop task
 folder = Folder
 reason = Reason
@@ -550,10 +550,13 @@ no-details-provided = No details provided
 deny = Deny
 allow-once = Allow once
 enter-an-answer = Enter an answer
-options = Options
-answer = Answer
+agent-question = The agent has a question
 type-an-answer = Type an answer
 submit-answer = Submit answer
+custom-answer = Or type another answer
+answer-hidden = Answer hidden
+draft-answer = Add reply to draft
+optional-question = Answer while the task runs
 
 ## Editor
 external-editor = External editor

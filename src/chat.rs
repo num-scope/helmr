@@ -1,6 +1,7 @@
 pub(crate) mod commands;
 pub(crate) mod completion;
 mod controls;
+pub(crate) mod questions;
 mod recall;
 pub(crate) mod resume;
 mod review;
@@ -250,14 +251,14 @@ impl Chat {
                                 self.queue(ui, m, &key);
                                 if let Some(item) = m.timelines.get(&key).and_then(|t| t.pending())
                                 {
-                                    let disabled = !m.online || m.pending.contains(&item.id);
                                     let view = &m.timelines[&key];
+                                    let blocking = item.meta["blocking"] != false;
                                     if let Some(event) = ui.key(&item.id, |ui| {
-                                        action(ui, &mut m.answers, view, item, disabled)
+                                        action(ui, &mut m.answers, view, m.online, &m.pending)
                                     }) {
                                         event.apply(m);
                                     }
-                                    if m.delegate_target().is_none() {
+                                    if blocking && m.delegate_target().is_none() {
                                         return;
                                     }
                                 } else if status == Status::Working
@@ -1021,6 +1022,19 @@ impl Chat {
                                                 {
                                                     quote = Some((item.id.clone(), text));
                                                 }
+                                                if item.kind == Kind::Assistant
+                                                    && item.state == State::Done
+                                                    && item.meta["questions"].is_array()
+                                                    && let Some(reply) = questions::inline(
+                                                        ui,
+                                                        &mut m.answers,
+                                                        item,
+                                                        m.delegates.contains_key(key)
+                                                            || m.pending.contains(key),
+                                                    )
+                                                {
+                                                    event = Some(reply);
+                                                }
                                             }
                                             steps::Row::Stopped(_) => {
                                                 ui.text(tr!("stopped"))
@@ -1142,7 +1156,7 @@ impl Chat {
             self.focus_end = true;
             ui.request_repaint();
         } else if let Some(click) = event {
-            self.focus_end = matches!(click, tasks::Event::Cite(..));
+            self.focus_end = matches!(click, tasks::Event::Cite(..) | tasks::Event::Draft(..));
             click.apply(m);
         } else if share.is_some() {
             self.bots.picker(ui, m, share);
@@ -1179,6 +1193,7 @@ impl Chat {
         }
         match item.kind {
             Kind::Attachment => {}
+            Kind::Question => questions::history(ui, item),
             Kind::User | Kind::Assistant if item.text.is_empty() => {}
             Kind::User | Kind::Assistant => {
                 if user {
@@ -1272,13 +1287,46 @@ impl Chat {
 
 fn action(
     ui: &mut Ui,
-    answers: &mut HashMap<String, String>,
+    answers: &mut questions::Answers,
     view: &crate::state::Timeline,
+    online: bool,
+    pending: &HashSet<String>,
+) -> Option<tasks::Event> {
+    let mut requests = view
+        .items
+        .iter()
+        .filter(|i| i.state == State::Pending)
+        .collect::<Vec<_>>();
+    requests.sort_by_key(|i| i.meta["blocking"] == false);
+    let count = requests.len();
+    let index = ui.local_mut("request", String::new, |id| {
+        requests.iter().position(|i| &i.id == id).unwrap_or(0)
+    });
+    let item = *requests.get(index)?;
+    let disabled = !online || !view.synced || pending.contains(&item.id);
+    let (result, next) = ui.key(&item.id, |ui| {
+        request_card(ui, answers, item, disabled, index, count)
+    });
+    if next {
+        ui.local_mut("request", String::new, |id| {
+            id.clone_from(&requests[(index + 1) % count].id)
+        });
+        ui.request_repaint();
+    }
+    result
+}
+
+fn request_card(
+    ui: &mut Ui,
+    answers: &mut questions::Answers,
     item: &Item,
     disabled: bool,
-) -> Option<tasks::Event> {
+    index: usize,
+    count: usize,
+) -> (Option<tasks::Event>, bool) {
     let t = ui.theme();
     let mut result = None;
+    let mut next = false;
     ui.column()
         .w_fill()
         .p(space::LG)
@@ -1286,18 +1334,15 @@ fn action(
         .rounded(radius::PANEL)
         .bg(t.muted)
         .children(|ui| {
-            let count = view
-                .items
-                .iter()
-                .filter(|i| i.state == State::Pending)
-                .count();
             ui.row()
                 .w_fill()
                 .items_center()
                 .gap(space::SM)
                 .children(|ui| {
                     ui.icon(I::Alert).size(d::ICON).text_color(t.warning);
-                    let title = if item.kind == Kind::Question {
+                    let title = if item.meta["blocking"] == false {
+                        tr!("optional-question")
+                    } else if item.kind == Kind::Question {
                         tr!("waiting-for-your-answer")
                     } else if item.meta["method"] == "session/request_permission" {
                         tr!("allow-this-tool-call")
@@ -1308,9 +1353,12 @@ fn action(
                     };
                     ui.text(title).type_style(d::CONTROL).font_semibold();
                     if count > 1 {
-                        ui.text(tr!("more-items", count = count - 1))
-                            .muted()
-                            .type_style(d::CAPTION);
+                        next = ui
+                            .button(tr!("next-request", current = index + 1, total = count))
+                            .small()
+                            .outline()
+                            .icon_end(I::ChevronRight)
+                            .clicked();
                     }
                     ui.spacer();
                     if ui
@@ -1323,7 +1371,7 @@ fn action(
                         result = Some(tasks::Event::Stop(item.session.clone()));
                     }
                 });
-            let max_height = (ui.window_size().1 * 0.32).clamp(80., 180.);
+            let max_height = (ui.window_size().1 * 0.32).clamp(80., 240.);
             if item.kind == Kind::Approval {
                 let mut detail = item.meta["detail"].clone();
                 let mut lines = Vec::new();
@@ -1384,54 +1432,24 @@ fn action(
                         }
                     });
             } else {
-                let mut ready = !disabled;
-                ui.scroll().w_fill().max_h(max_height).children(|ui| {
-                    for q in item.meta["questions"].as_array().into_iter().flatten() {
-                        let Some(id) = q["id"].as_str() else {
-                            continue;
-                        };
-                        ui.column()
-                            .w_fill()
-                            .gap(space::SM)
-                            .pb(space::XS)
-                            .children(|ui| {
-                                ui.text(q["question"].as_str().unwrap_or(tr!("enter-an-answer")))
-                                    .font_medium()
-                                    .w_fill();
-                                let answer =
-                                    answers.entry(format!("{}/{id}", item.id)).or_default();
-                                if let Some(options) =
-                                    q["options"].as_array().filter(|o| !o.is_empty())
-                                {
-                                    ui.radio_group(answer)
-                                        .aria_label(
-                                            q["question"].as_str().unwrap_or(tr!("options")),
-                                        )
-                                        .children(|group| {
-                                            for label in
-                                                options.iter().filter_map(|o| o["label"].as_str())
-                                            {
-                                                group.item(label.to_owned(), label);
-                                            }
-                                        });
-                                }
-                                ui.text_input(answer)
-                                    .aria_label(q["question"].as_str().unwrap_or(tr!("answer")))
-                                    .w_fill()
-                                    .placeholder(tr!("type-an-answer"));
-                                ready &= !answer.trim().is_empty();
-                            });
-                    }
-                });
+                let (filled, total) = ui
+                    .scroll()
+                    .w_fill()
+                    .max_h(max_height)
+                    .children(|ui| answers.form(ui, item, disabled));
+                let mut label = tr!("submit-answer").to_owned();
+                if total > 1 {
+                    label.push_str(&format!("  {filled}/{total}"));
+                }
                 if ui
-                    .button(tr!("submit-answer"))
+                    .button(label)
                     .primary()
-                    .disabled(!ready)
+                    .disabled(disabled || total == 0 || filled != total)
                     .clicked()
                 {
                     result = Some(tasks::Event::Answer(item.clone(), ""));
                 }
             }
         });
-    result
+    (result, next)
 }
