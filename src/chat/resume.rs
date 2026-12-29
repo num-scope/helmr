@@ -32,6 +32,7 @@ impl Thread {
         show_folder: bool,
     ) -> cpui::Response {
         let t = ui.theme();
+        let focus = crate::motion::state(ui, ("history", &self.handle), selected);
         let (_, row) = ui
             .row()
             .w_fill()
@@ -44,7 +45,7 @@ impl Thread {
             .items_center()
             .gap(space::MD)
             .rounded(radius::ROW)
-            .bg(t.accent.alpha(if selected { 0.13 } else { 0. }))
+            .bg(t.accent.alpha(0.13 * focus))
             .hover(|s| s.bg(t.foreground.alpha(0.07)))
             .children_with_response(|ui| {
                 crate::agent::mark(ui, provider);
@@ -289,7 +290,7 @@ impl Model {
                     .gap(space::SM)
                     .children(|ui| {
                         if loading {
-                            ui.spinner().aria_label(tr!("loading-chat-history"));
+                            d::spinner(ui, d::ICON, tr!("loading-chat-history"));
                         } else if p.error.is_empty() {
                             let line = if !query.is_empty() {
                                 tr!("no-matching-chats")
@@ -353,9 +354,7 @@ impl Model {
                                 .text_color(t.danger);
                         }
                     } else if loading && n > 0 {
-                        ui.spinner()
-                            .size(d::ICON)
-                            .aria_label(tr!("loading-chat-history"));
+                        d::spinner(ui, d::ICON, tr!("loading-chat-history"));
                         ui.text(tr!("loading-chat-history"))
                             .type_style(d::LABEL)
                             .muted();

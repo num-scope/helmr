@@ -86,9 +86,7 @@ impl Panel {
                             ui.focus(&input);
                         }
                         if self.pending.is_some() {
-                            ui.spinner()
-                                .size(d::ICON)
-                                .aria_label(tr!("loading-branches"));
+                            d::spinner(ui, d::ICON, tr!("loading-branches"));
                             return;
                         }
                         let Some(repo) = &self.repo else { return };

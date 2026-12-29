@@ -60,7 +60,7 @@ impl Guide {
             self.folder = path;
         }
         let t = ui.theme();
-        ui.column()
+        crate::motion::page(ui, "project")
             .w_fill()
             .min_h(STEP_HEIGHT)
             .gap(space::MD)
@@ -225,7 +225,7 @@ fn agents(ui: &mut Ui, m: &mut Model) {
     let t = ui.theme();
     let offline = !m.online && m.connection_error.is_some();
     let checking = !offline && m.agents.supported.is_none();
-    ui.column()
+    crate::motion::page(ui, "agents")
         .w_fill()
         .min_h(STEP_HEIGHT)
         .gap(space::SM)
@@ -277,7 +277,7 @@ fn agents(ui: &mut Ui, m: &mut Model) {
                             .items_center()
                             .justify_center()
                             .children(|ui| {
-                                ui.spinner().size(d::ICON);
+                                d::spinner(ui, d::ICON, tr!("checking-agents"));
                                 ui.text(tr!("checking-agents")).muted().type_style(d::LABEL);
                             });
                         return;

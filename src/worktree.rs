@@ -354,9 +354,7 @@ impl Panel {
                                 .muted()
                                 .type_style(d::LABEL);
                             if busy {
-                                ui.spinner()
-                                    .size(d::ICON)
-                                    .aria_label(tr!("loading-worktrees"));
+                                d::spinner(ui, d::ICON, tr!("loading-worktrees"));
                             } else if icon(ui, I::Refresh, tr!("refresh-worktrees")) {
                                 task = Some(Action::Scan);
                             }
@@ -404,9 +402,7 @@ impl Panel {
                 Page::Create { new, branch, path } => {
                     let (Some(repo), Some(current)) = (&self.repo, current) else {
                         if busy {
-                            ui.spinner()
-                                .size(d::ICON)
-                                .aria_label(tr!("loading-worktrees"));
+                            d::spinner(ui, d::ICON, tr!("loading-worktrees"));
                         } else if self.error.is_empty() {
                             ui.text(tr!("worktrees-empty")).muted();
                         }

@@ -106,6 +106,7 @@ impl<'a> SpaceActivity<'a> {
         for &(s, level) in sessions.iter().take(count) {
             ui.key(("space-agent", &s.id), |ui| {
                 let active = p.selected == s.id;
+                let focus = crate::motion::state(ui, "selected", active);
                 let title = session_title(s);
                 let (_, row) = ui
                     .row()
@@ -116,8 +117,8 @@ impl<'a> SpaceActivity<'a> {
                     .gap(space::SM)
                     .items_center()
                     .rounded(radius::ROW)
-                    .bg(t.accent.alpha(if active { 0.11 } else { 0. }))
-                    .hover(|r| r.bg(t.accent.alpha(if active { 0.13 } else { 0.06 })))
+                    .bg(t.accent.alpha(0.11 * focus))
+                    .hover(|r| r.bg(t.accent.alpha(0.06 + 0.07 * focus)))
                     .children_with_response(|ui| {
                         draw_guides(ui, depth);
                         agent::mark(ui, &s.provider);

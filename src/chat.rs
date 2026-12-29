@@ -56,14 +56,14 @@ fn composer_button(
                     .disabled(!enabled)
                     .tooltip(hint)
                     .response();
-                let bg = if hit.hovered() && enabled {
-                    if stop { t.danger.alpha(0.18) } else { t.accent }
-                } else if stop {
-                    t.foreground.alpha(0.12)
-                } else if enabled {
-                    t.foreground
+                let hover = crate::motion::state(ui, "hover", enabled && hit.hovered());
+                let pressed =
+                    crate::motion::state(ui, "pressed", t.motion > 0. && enabled && hit.pressed());
+                let ready = crate::motion::state(ui, "enabled", enabled);
+                let bg = if stop {
+                    t.foreground.alpha(0.12).mix(t.danger.alpha(0.18), hover)
                 } else {
-                    t.foreground.alpha(0.23)
+                    t.foreground.mix(t.accent, hover).alpha(0.23 + 0.77 * ready)
                 };
                 let ink = if !stop {
                     t.background
@@ -76,15 +76,17 @@ fn composer_button(
                     .pointer_events_none()
                     .paint(move |p| {
                         let size = d::ROW as f32;
-                        let glyph = d::SEND_ICON as f32;
+                        let pad = 1.5 * pressed;
+                        let glyph = d::SEND_ICON as f32 - 2. * pressed;
                         let inset = (size - glyph) / 2.;
-                        p.rounded(cpui::Rect::new(0., 0., size, size), size / 2., bg);
+                        let side = size - 2. * pad;
+                        p.rounded(cpui::Rect::new(pad, pad, side, side), side / 2., bg);
                         if !busy {
                             p.icon(icon, cpui::Rect::new(inset, inset, glyph, glyph), ink);
                         }
                     });
                 if busy {
-                    ui.spinner().size(d::ICON).aria_label(tr!("sending"));
+                    d::spinner(ui, d::ICON, tr!("sending"));
                 }
                 hit.clicked()
             })
@@ -105,8 +107,11 @@ impl Chat {
         let status = m.summaries.get(&key).map_or(Status::Idle, |s| s.status);
         if !m.error.is_empty() {
             let t = ui.theme();
+            let shown = crate::motion::enter(ui, "error");
             ui.row()
                 .w_fill()
+                .opacity(shown)
+                .translate(0, -4. * (1. - shown))
                 .px(space::XL)
                 .py(space::SM)
                 .gap(space::SM)
@@ -190,8 +195,15 @@ impl Chat {
                                         .is_none_or(|i| i.kind == Kind::User)
                                 {
                                     ui.row().gap(space::SM).items_center().children(|ui| {
-                                        ui.spinner();
+                                        d::spinner(ui, d::ICON, tr!("working"));
                                         ui.text(tr!("working")).type_style(d::CAPTION).muted();
+                                        steps::shimmer(
+                                            ui,
+                                            tr!("working"),
+                                            cpui::Font::ui(d::CAPTION.size as f32),
+                                            d::ICON + space::SM,
+                                            d::CAPTION.line,
+                                        );
                                     });
                                 }
                                 if ended {
@@ -259,7 +271,7 @@ impl Chat {
         let can_steer = m.steer_turn(key).is_some();
         let steering = view.steering();
         let t = ui.theme();
-        ui.column()
+        crate::motion::page(ui, "queue")
             .w_fill()
             .rounded(radius::ROW)
             .bg(t.muted)
@@ -330,9 +342,7 @@ impl Chat {
                                         || m.pending.contains(&message.id)
                                         || message.steering.is_some();
                                     if message.steering.is_some() {
-                                        ui.spinner()
-                                            .size(d::STATUS_ICON)
-                                            .aria_label(tr!("sending"));
+                                        d::spinner(ui, d::STATUS_ICON, tr!("sending"));
                                     }
                                     if can_steer {
                                         let button = ui
@@ -685,7 +695,7 @@ impl Chat {
                 .gap(space::SM)
                 .children(|ui| {
                     if m.online {
-                        ui.spinner().size(d::ICON).aria_label(tr!("syncing-chat"));
+                        d::spinner(ui, d::ICON, tr!("syncing-chat"));
                         ui.text(tr!("bot-syncing-chat"))
                             .muted()
                             .type_style(d::CAPTION);
@@ -702,6 +712,11 @@ impl Chat {
         }
         let active = m.summaries.get(key).and_then(|s| s.active_turn_id.as_ref());
         let rows = steps::rows(&view.items, active.map(String::as_str), view.interrupted);
+        // Track the tail outside the virtual list. Scrolling, prepends and streamed
+        // text updates leave its key alone.
+        let arrival = rows
+            .last()
+            .map_or(1., |row| crate::motion::enter(ui, ("latest", row.key())));
         let (list, history) = ui.stack().fill().children(|ui| {
             let (list, area) = ui.column().fill().children_with_response(|ui| {
                 ui.list(rows.len())
@@ -721,8 +736,11 @@ impl Chat {
                             }
                             _ => space::MD,
                         };
+                        let shown = if row + 1 == rows.len() { arrival } else { 1. };
                         ui.column()
                             .w_fill()
+                            .opacity(shown)
+                            .translate(0, 6. * (1. - shown))
                             .px(d::TURN_WIDTH + space::XS)
                             .items_center()
                             .children(|ui| {
@@ -768,13 +786,15 @@ impl Chat {
                             });
                     })
             });
-            if !ui.is_scrolled_to_end(&list) {
+            let jump = !ui.is_scrolled_to_end(&list);
+            ui.reveal("latest-button", jump).children(|ui, shown| {
                 let mut theme = ui.theme();
                 theme.radius = theme.control_height / 2.;
                 ui.row()
                     .absolute()
                     .inset_x(0)
-                    .bottom(space::SM)
+                    .bottom(space::SM as f32 * shown)
+                    .opacity(shown)
                     .justify_center()
                     .children(|ui| {
                         let clicked = ui.with_theme(theme, |ui| {
@@ -789,7 +809,7 @@ impl Chat {
                             ui.scroll_to_end(&list);
                         }
                     });
-            }
+            });
             turns::show(
                 ui,
                 &rows,

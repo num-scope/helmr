@@ -1,7 +1,7 @@
 use super::{
     Action, Component, DIALOG, ENDPOINT, Mode, PUBLIC_KEY, Ui, Updates, core::Action as CoreAction,
 };
-use crate::design::space;
+use crate::design::{self as d, space};
 use crate::settings::{block, detail_row as row, heading};
 use std::time::{Duration, Instant, SystemTime};
 use time::{OffsetDateTime, UtcOffset};
@@ -95,7 +95,7 @@ impl Updates {
             ui.dialog(DIALOG)
                 .title(tr!("preparing-to-restart"))
                 .children(|ui| {
-                    ui.spinner().aria_label(tr!("preparing-to-restart"));
+                    d::spinner(ui, d::ICON, tr!("preparing-to-restart"));
                 });
             return;
         }

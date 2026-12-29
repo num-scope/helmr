@@ -280,6 +280,7 @@ impl Palette {
                     ui.column().w_fill().gap(0).children(|ui| {
                         for (i, entry) in rows.into_iter().enumerate() {
                             let active = i == self.selected;
+                            let focus = crate::motion::state(ui, ("result", i), active);
                             let (_, r) = ui
                                 .row()
                                 .w_fill()
@@ -288,13 +289,13 @@ impl Palette {
                                 .rounded(radius::ROW)
                                 .items_center()
                                 .gap(space::MD)
-                                .bg(t.accent.alpha(if active { 0.13 } else { 0. }))
+                                .bg(t.accent.alpha(0.13 * focus))
                                 .hover(|s| s.bg(t.foreground.alpha(0.07)))
                                 .children_with_response(|ui| {
                                     agent::draw(
                                         ui,
                                         entry.icon,
-                                        if active { t.accent } else { t.muted_foreground },
+                                        t.muted_foreground.mix(t.accent, focus),
                                     );
                                     ui.column().w_fill().gap(space::XXS).children(|ui| {
                                         ui.text(&entry.title)

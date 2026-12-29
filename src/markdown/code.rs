@@ -174,9 +174,7 @@ pub(super) fn code(
                             .justify_center()
                             .items_center()
                             .children(|ui| {
-                                ui.spinner()
-                                    .size(d::ICON)
-                                    .aria_label(tr!("rendering-diagram"));
+                                d::spinner(ui, d::ICON, tr!("rendering-diagram"));
                             });
                         return;
                     }

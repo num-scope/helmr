@@ -15,6 +15,7 @@ use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet};
 #[derive(Default, Clone)]
 struct Span {
     text: String,
+    appeared: Option<Duration>,
     code: bool,
     bold: bool,
     italic: bool,
@@ -69,7 +70,10 @@ struct Stream {
     text: String,
     checkpoint: (usize, usize),
     parsed: Instant,
+    arrivals: Vec<(usize, Duration)>,
 }
+
+const TEXT_FADE: Duration = Duration::from_millis(160);
 
 fn syntax(lang: &str, source: &str, dark: bool) -> Vec<Span> {
     if matches!(lang, "diff" | "patch") {
@@ -143,28 +147,59 @@ impl Document {
             })
     }
 
-    pub fn update(&mut self, text: &str, dark: bool, highlight: bool) {
+    fn update(&mut self, text: &str, dark: bool, highlight: bool) {
+        self.update_at(text, dark, highlight, None);
+    }
+
+    pub fn update_at(
+        &mut self,
+        text: &str,
+        dark: bool,
+        highlight: bool,
+        fade_at: Option<Duration>,
+    ) {
         // Only reuse complete top-level blocks. Definitions may change earlier links.
-        let stream = self.stream.take();
+        let stream = self
+            .stream
+            .take()
+            .filter(|s| !highlight && text.starts_with(&s.text));
         let (start, keep) = stream
             .as_ref()
-            .filter(|s| !highlight && text.starts_with(&s.text) && !text.contains("]:"))
+            .filter(|_| !text.contains("]:"))
             .map_or((0, 0), |s| s.checkpoint);
         self.blocks.truncate(keep);
-        let (offset, count) = self.append(&text[start..], dark, highlight, start == 0);
+        let (mut previous, mut arrivals) = stream.map(|s| (s.text, s.arrivals)).unwrap_or_default();
+        // Source offsets survive reparsing when Markdown delimiters close.
+        if let Some(now) = fade_at {
+            arrivals.retain(|&(_, at)| now.saturating_sub(at) < TEXT_FADE);
+            if !previous.is_empty() && text.len() > previous.len() {
+                arrivals.push((previous.len(), now));
+            }
+        } else {
+            arrivals.clear();
+        }
+        let (offset, count) = self.append(&text[start..], dark, highlight, start, &arrivals);
         if !highlight {
-            let mut previous = stream.map(|s| s.text).unwrap_or_default();
             previous.truncate(start);
             previous.push_str(&text[start..]);
             self.stream = Some(Stream {
                 text: previous,
                 checkpoint: (start + offset, count),
                 parsed: Instant::now(),
+                arrivals,
             });
         }
     }
 
-    fn append(&mut self, text: &str, dark: bool, highlight: bool, first: bool) -> (usize, usize) {
+    fn append(
+        &mut self,
+        text: &str,
+        dark: bool,
+        highlight: bool,
+        start: usize,
+        arrivals: &[(usize, Duration)],
+    ) -> (usize, usize) {
+        let first = start == 0;
         let mut checkpoint = (0, self.blocks.len());
         let prefix = text
             .trim_start()
@@ -427,6 +462,42 @@ impl Document {
                     _ => {}
                 },
                 Event::Text(s) | Event::Html(s) if language.is_some() => source.push_str(&s),
+                Event::Text(s)
+                    if !arrivals.is_empty()
+                        && style.link.is_none()
+                        && !s.contains("http")
+                        && text.get(range.clone()) == Some(s.as_ref()) =>
+                {
+                    let base = start + range.start;
+                    let mut from = 0;
+                    let mut appeared = None;
+                    for &(offset, at) in arrivals {
+                        let cut = offset.saturating_sub(base);
+                        if cut >= s.len() {
+                            break;
+                        }
+                        if cut > from {
+                            // A streaming chunk may continue an emoji or a combining mark.
+                            let mut cursor =
+                                unicode_segmentation::GraphemeCursor::new(cut, s.len(), true);
+                            if !cursor.is_boundary(&s, 0).unwrap_or(false) {
+                                continue;
+                            }
+                            runs.push(Span {
+                                text: s[from..cut].into(),
+                                appeared,
+                                ..style.clone()
+                            });
+                            from = cut;
+                        }
+                        appeared = Some(at);
+                    }
+                    runs.push(Span {
+                        text: s[from..].into(),
+                        appeared,
+                        ..style.clone()
+                    });
+                }
                 Event::Text(s) => push_text(&mut runs, &s, &style),
                 Event::InlineHtml(s) if matches!(s.as_ref(), "<br>" | "<br/>" | "<br />") => runs
                     .push(Span {
@@ -803,9 +874,7 @@ fn formula_view(ui: &mut Ui, source: &str, style: d::TypeStyle, display: bool) {
                 .alt(source);
         }
         visual::Preview::Pending => {
-            ui.spinner()
-                .size(style.size)
-                .aria_label(tr!("rendering-formula"));
+            d::spinner(ui, style.size, tr!("rendering-formula"));
         }
         visual::Preview::Unavailable => {
             ui.text(source).mono().type_style(style).selectable();
@@ -822,6 +891,9 @@ fn styled<'a>(
     align: Align,
     fill: bool,
 ) -> Option<(&'a str, bool)> {
+    let theme = ui.theme();
+    let now = ui.elapsed();
+    let mut fading = false;
     let text = ui
         .rich_text(|t| {
             for run in runs {
@@ -854,6 +926,15 @@ fn styled<'a>(
                 }
                 if let Some(color) = run.color {
                     r.text_color(color);
+                } else if theme.motion > 0.
+                    && let Some(at) = run.appeared
+                {
+                    let age = now.saturating_sub(at);
+                    if age < TEXT_FADE {
+                        let remaining = 1. - age.as_secs_f32() / TEXT_FADE.as_secs_f32();
+                        r.text_color(theme.foreground.alpha(1. - 0.72 * remaining * remaining));
+                        fading = true;
+                    }
                 }
             }
         })
@@ -861,7 +942,11 @@ fn styled<'a>(
         .text_align(align)
         .line_height(style.line)
         .selectable();
-    if fill { text.w_fill() } else { text }.clicked_key()
+    let clicked = if fill { text.w_fill() } else { text }.clicked_key();
+    if fading {
+        ui.request_repaint_after(Duration::from_millis(16));
+    }
+    clicked
 }
 
 #[derive(Clone, Copy)]
@@ -1083,6 +1168,25 @@ mod tests {
             &items[0].blocks[..],
             [Block::Para { .. }, Block::List(_), Block::Code { .. }]
         ));
+    }
+
+    #[test]
+    fn streaming_keeps_arrival_times_and_graphemes_across_updates() {
+        let mut doc = Document::parse("进度 ", false, false);
+        let first = Some(Duration::from_millis(20));
+        let next = Some(Duration::from_millis(60));
+        doc.update_at("进度 👍", false, false, first);
+        doc.update_at("进度 👍🏽", false, false, next);
+        doc.update_at("进度 👍🏽 **完成**", false, false, next);
+        let Block::Para { runs, .. } = &doc.blocks[0] else {
+            panic!()
+        };
+        assert_eq!(runs[0].appeared, None);
+        assert_eq!(runs[1].text, "👍🏽");
+        assert_eq!(runs[1].appeared, first);
+        assert!(runs.last().is_some_and(|s| s.bold && s.appeared == next));
+        doc.update_at("重新生成", false, false, next);
+        assert!(matches!(&doc.blocks[0], Block::Para { runs, .. } if runs[0].appeared.is_none()));
     }
 
     #[test]

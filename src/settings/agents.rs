@@ -99,9 +99,7 @@ pub(super) fn show(ui: &mut Ui, m: &mut Model, entering: bool) {
             });
             ui.spacer();
             if m.agents.busy {
-                ui.spinner()
-                    .size(d::ICON)
-                    .aria_label(tr!("checking-agents"));
+                d::spinner(ui, d::ICON, tr!("checking-agents"));
             }
             if ui
                 .button(tr!("check-again"))

@@ -25,6 +25,7 @@ mod machines;
 mod markdown;
 mod media;
 mod models;
+mod motion;
 mod notifications;
 mod proxy;
 mod quick;
@@ -244,62 +245,65 @@ fn chat_panel(
         .pb(space::SM)
         .children(|ui| {
             let first_tab_active = sidebar::tabs(ui, m, &mut nav.close_agent);
-            ui.column()
-                .fill()
-                .bg(t.background)
-                .rounded(radius::PANEL)
-                .rounded_tl(if first_tab_active { 0 } else { radius::PANEL })
-                .children(|ui| {
-                    if m.install_request.is_some() || m.installing {
-                        machines::setup(ui, m);
-                    } else if m.prefs.folder.is_empty() && m.prefs.selected.is_empty() {
-                        ui.column()
-                            .fill()
-                            .justify_center()
-                            .items_center()
-                            .gap(space::LG)
-                            .children(|ui| {
-                                brand(ui, d::WELCOME_MARK);
-                                let remote = !m.prefs.host.is_empty();
-                                if remote && !m.online {
-                                    ui.text(if m.connection_error.is_none() {
-                                        tr!("remote-connecting")
-                                    } else {
-                                        tr!("remote-connect-failed")
-                                    })
-                                    .type_style(d::DISPLAY)
-                                    .font_semibold();
-                                    if let Some(error) = &m.connection_error {
-                                        ui.text(error).type_style(d::CAPTION).muted();
-                                        if ui.button(tr!("reconnect")).outline().clicked() {
-                                            m.next_host = Some(m.prefs.host.clone());
-                                        }
-                                    }
-                                    if ui.button(tr!("back-to-this-computer")).ghost().clicked() {
-                                        m.next_host = Some(String::new());
-                                    }
+            motion::page(
+                ui,
+                ("chat", &m.prefs.host, &m.prefs.folder, m.compose_key()),
+            )
+            .fill()
+            .bg(t.background)
+            .rounded(radius::PANEL)
+            .rounded_tl(if first_tab_active { 0 } else { radius::PANEL })
+            .children(|ui| {
+                if m.install_request.is_some() || m.installing {
+                    machines::setup(ui, m);
+                } else if m.prefs.folder.is_empty() && m.prefs.selected.is_empty() {
+                    ui.column()
+                        .fill()
+                        .justify_center()
+                        .items_center()
+                        .gap(space::LG)
+                        .children(|ui| {
+                            brand(ui, d::WELCOME_MARK);
+                            let remote = !m.prefs.host.is_empty();
+                            if remote && !m.online {
+                                ui.text(if m.connection_error.is_none() {
+                                    tr!("remote-connecting")
                                 } else {
-                                    ui.text(tr!("add-a-project"))
-                                        .type_style(d::DISPLAY)
-                                        .font_semibold();
-                                    if ui
-                                        .button(if remote {
-                                            tr!("remote-path-prompt")
-                                        } else {
-                                            tr!("select-project-folder")
-                                        })
-                                        .icon(I::FolderPlus)
-                                        .primary()
-                                        .clicked()
-                                    {
-                                        nav.add_project(ui, m);
+                                    tr!("remote-connect-failed")
+                                })
+                                .type_style(d::DISPLAY)
+                                .font_semibold();
+                                if let Some(error) = &m.connection_error {
+                                    ui.text(error).type_style(d::CAPTION).muted();
+                                    if ui.button(tr!("reconnect")).outline().clicked() {
+                                        m.next_host = Some(m.prefs.host.clone());
                                     }
                                 }
-                            });
-                    } else {
-                        chat.show(ui, m, modal, &mut nav.git);
-                    }
-                });
+                                if ui.button(tr!("back-to-this-computer")).ghost().clicked() {
+                                    m.next_host = Some(String::new());
+                                }
+                            } else {
+                                ui.text(tr!("add-a-project"))
+                                    .type_style(d::DISPLAY)
+                                    .font_semibold();
+                                if ui
+                                    .button(if remote {
+                                        tr!("remote-path-prompt")
+                                    } else {
+                                        tr!("select-project-folder")
+                                    })
+                                    .icon(I::FolderPlus)
+                                    .primary()
+                                    .clicked()
+                                {
+                                    nav.add_project(ui, m);
+                                }
+                            }
+                        });
+                } else {
+                    chat.show(ui, m, modal, &mut nav.git);
+                }
+            });
         });
 }
 
@@ -328,6 +332,7 @@ impl App for Desktop {
             self.model = Some(connect(ui, prefs));
         }
         let m = self.model.as_mut().unwrap();
+        motion::sync(ui, &m.prefs.settings);
         #[cfg(target_os = "macos")]
         self.cli_menu.sync(m.prefs.settings.language);
         m.poll();
@@ -484,16 +489,30 @@ impl Desktop {
         }
 
         let chrome = Color::hex(if t.is_dark() { 0x101115 } else { 0xf5f5f7 });
-        let width = if m.prefs.collapsed {
-            d::SIDEBAR_COLLAPSED
+        let expanded =
+            (ui.window_size().0 as i32 - d::CHAT_MIN).clamp(d::SIDEBAR_MIN, d::SIDEBAR_WIDTH);
+        let open = ui.animate_with(
+            "sidebar",
+            if m.prefs.collapsed { 0. } else { 1. },
+            cpui::Motion::new(0.20).ease_in_out(),
+        );
+        let width =
+            d::SIDEBAR_COLLAPSED as f32 + ((expanded - d::SIDEBAR_COLLAPSED) as f32 * open).round();
+        // Clip the full-size navigation while opening so its labels never reflow.
+        let layout = if m.prefs.collapsed {
+            width
         } else {
-            (ui.window_size().0 as i32 - d::CHAT_MIN).clamp(d::SIDEBAR_MIN, d::SIDEBAR_WIDTH)
+            expanded as f32
         };
         ui.row().fill().gap(0).bg(chrome).children(|ui| {
-            ui.column().w(width).h_fill().children(|ui| {
-                self.nav
-                    .show(ui, m, width as f32, &mut self.settings, &mut self.inactive)
-            });
+            ui.column()
+                .w(width)
+                .h_fill()
+                .overflow_hidden()
+                .children(|ui| {
+                    self.nav
+                        .show(ui, m, layout, &mut self.settings, &mut self.inactive)
+                });
             chat_panel(ui, m, &mut self.nav, &mut self.chat, modal);
         });
         if std::mem::take(&mut self.nav.open_bots) {

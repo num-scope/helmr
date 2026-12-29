@@ -1559,6 +1559,7 @@ dependencies = [
  "syntect",
  "tempfile",
  "time",
+ "unicode-segmentation",
  "ureq",
  "url",
  "uuid",

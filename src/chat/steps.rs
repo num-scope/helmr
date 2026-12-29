@@ -5,6 +5,47 @@ use crate::markdown::Document;
 // The icon, gap and small button's leading padding make up one text indent.
 const STEP_INDENT: i32 = d::BODY.size * 2;
 
+// Keep the native text/button in charge of layout, hit testing and accessibility.
+// Paint only the moving highlight over its visible glyphs.
+pub(super) fn shimmer(ui: &mut Ui, label: &str, font: cpui::Font, left: i32, height: i32) {
+    let theme = ui.theme();
+    if theme.motion == 0. || !ui.window_focused() || label.is_empty() {
+        return;
+    }
+    let room = ui.available_width() - left as f32;
+    let fonts = ui.font_system();
+    let width = fonts.measure(font, label);
+    if width > room {
+        return;
+    }
+    let metrics = fonts.metrics(font);
+    let top = (height as f32 - metrics.ascent - metrics.descent) / 2.;
+    let radius = (width * 0.35).clamp(24., 64.);
+    let phase = (ui.elapsed().as_secs_f64() % 2.) as f32 / 2.;
+    let center = phase * (width + 2. * radius) - radius;
+    let mut lit = Vec::new();
+    fonts.clusters(font, label, cpui::TextDirection::of(label), |cluster| {
+        let distance = (cluster.x + cluster.width / 2. - center).abs() / radius;
+        if distance < 1. {
+            let light = 0.5 + 0.5 * (distance * std::f32::consts::PI).cos();
+            lit.push((cluster.x, cluster.range, light));
+        }
+    });
+    let layer = ui.row().absolute().left(left).top(0).children(|ui| {
+        ui.canvas(width.ceil(), height)
+            .pointer_events_none()
+            .paint(|p| {
+                for (x, range, light) in lit {
+                    p.text(font, (x, top), &label[range], theme.foreground.alpha(light));
+                }
+            })
+    });
+    let rect = layer.rect();
+    if rect.bottom() >= 0. && rect.y < ui.window_size().1 {
+        ui.request_repaint_after(std::time::Duration::from_millis(40));
+    }
+}
+
 pub(super) enum Row<'a> {
     Message { item: &'a Item, stopped: bool },
     Steps(Vec<Step<'a>>),
@@ -158,20 +199,35 @@ pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: boo
     rows
 }
 
+struct StepLabel<'a> {
+    title: &'a str,
+    state: State,
+    glyph: I,
+    live: bool,
+}
+
 fn fold(
     ui: &mut Ui,
     user: &mut HashSet<String>,
     key: &str,
     auto: bool,
-    title: &str,
-    state: State,
-    glyph: I,
-) -> bool {
+    label: StepLabel<'_>,
+) -> Option<f32> {
+    let StepLabel {
+        title,
+        state,
+        glyph,
+        live,
+    } = label;
     let busy = state == State::Streaming;
     let failed = state == State::Failed;
     let closed = format!("-{key}");
     let open = user.contains(key) || (auto && !user.contains(&closed));
     let t = ui.theme();
+    let sweep = busy
+        && (live || (!open && key.starts_with("steps/")))
+        && t.motion > 0.
+        && ui.window_focused();
     let clicked = ui
         .row()
         .w_fill()
@@ -179,9 +235,7 @@ fn fold(
         .gap(space::XS)
         .children(|ui| {
             if busy && key.starts_with("steps/") {
-                ui.spinner()
-                    .size(d::STATUS_ICON)
-                    .aria_label(tr!("in-progress"));
+                d::spinner(ui, d::STATUS_ICON, tr!("in-progress"));
             } else {
                 ui.icon(if failed { I::Alert } else { glyph })
                     .size(d::STATUS_ICON)
@@ -207,12 +261,12 @@ fn fold(
             let mut theme = t;
             theme.foreground = if failed {
                 t.danger
-            } else if busy {
+            } else if busy && !sweep {
                 t.foreground
             } else {
                 t.muted_foreground
             };
-            ui.with_theme(theme, |ui| {
+            let clicked = ui.with_theme(theme, |ui| {
                 ui.button(&label)
                     .icon_end(if open {
                         I::ChevronDown
@@ -227,7 +281,17 @@ fn fold(
                         title
                     ))
                     .clicked()
-            })
+            });
+            if sweep {
+                shimmer(
+                    ui,
+                    &label,
+                    cpui::Font::ui(t.font_size_sm),
+                    STEP_INDENT,
+                    d::SMALL_CONTROL,
+                );
+            }
+            clicked
         });
     if clicked {
         if open {
@@ -238,9 +302,10 @@ fn fold(
             user.insert(key.into());
         }
         ui.request_repaint();
-        return !open;
     }
-    open
+    let expanded = open != clicked;
+    let shown = crate::motion::state(ui, ("expanded", key), expanded);
+    expanded.then_some(shown)
 }
 
 impl Chat {
@@ -275,7 +340,12 @@ impl Chat {
             if streaming && *theme == dark && !delay.is_zero() {
                 ui.request_repaint_after(delay);
             } else {
-                doc.update(text, dark, !streaming);
+                let fade = streaming
+                    && item.kind == Kind::Assistant
+                    && ui.theme().motion > 0.
+                    && ui.window_focused()
+                    && *theme == dark;
+                doc.update_at(text, dark, !streaming, fade.then(|| ui.elapsed()));
                 *seq = item.updated_seq;
                 *theme = dark;
             }
@@ -338,52 +408,78 @@ impl Chat {
         } else {
             tr!("completed-steps", count = count)
         };
+        // A plan can remain in progress while the agent runs several tools.
+        // Highlight one activity, falling back to the summary when it is folded.
+        let current = group.iter().rfind(|s| {
+            s.item.state == State::Streaming
+                && matches!(s.item.kind, Kind::Progress | Kind::ToolCall)
+        });
         let expanded = fold(
             ui,
             user,
             &key,
             active || failures > 0,
-            &title,
-            if failures > 0 {
-                State::Failed
-            } else if active {
-                State::Streaming
-            } else {
-                State::Done
+            StepLabel {
+                title: &title,
+                state: if failures > 0 {
+                    State::Failed
+                } else if active {
+                    State::Streaming
+                } else {
+                    State::Done
+                },
+                glyph: I::Clock,
+                live: current.is_none(),
             },
-            I::Clock,
         );
         ui.separator();
-        if !expanded {
+        let Some(shown) = expanded else {
             return;
-        }
+        };
         ui.column()
+            .opacity(shown)
             .w_fill()
             .pt(space::SM)
             .gap(space::XS)
             .children(|ui| {
                 for group in group.chunk_by(|a, b| exploration(a.item) && exploration(b.item)) {
                     if let [step] = group {
-                        ui.key(&step.item.id, |ui| self.step(ui, step, user, size));
+                        let live = active && current.is_some_and(|s| s.item.id == step.item.id);
+                        ui.key(&step.item.id, |ui| self.step(ui, step, user, size, live));
                         continue;
                     }
                     let key = format!("explore/{}/{}", first.session, group[0].item.id);
-                    let label = tr!("file-activity-count", count = group.len());
-                    if fold(ui, user, &key, false, &label, State::Done, I::FileSearch) {
+                    let label = StepLabel {
+                        title: &tr!("file-activity-count", count = group.len()),
+                        state: State::Done,
+                        glyph: I::FileSearch,
+                        live: false,
+                    };
+                    if let Some(shown) = fold(ui, user, &key, false, label) {
                         ui.column()
+                            .opacity(shown)
                             .w_fill()
                             .pl(STEP_INDENT)
                             .gap(space::XS)
                             .children(|ui| {
                                 for step in group {
-                                    ui.key(&step.item.id, |ui| self.step(ui, step, user, size));
+                                    ui.key(&step.item.id, |ui| {
+                                        self.step(ui, step, user, size, false)
+                                    });
                                 }
                             });
                     }
                 }
             });
     }
-    fn step(&mut self, ui: &mut Ui, step: &Step<'_>, user: &mut HashSet<String>, size: i32) {
+    fn step(
+        &mut self,
+        ui: &mut Ui,
+        step: &Step<'_>,
+        user: &mut HashSet<String>,
+        size: i32,
+        live: bool,
+    ) {
         let i = step.item;
         let busy = i.state == State::Streaming;
         let failed = i.state == State::Failed;
@@ -515,15 +611,26 @@ impl Chat {
                         .w_fill()
                         .truncate()
                         .text_color(if failed { t.danger } else { t.muted_foreground });
+                    if live {
+                        let font = cpui::Font::new(d::CHAT_FONT, d::LABEL.size as f32);
+                        shimmer(ui, &title, font, STEP_INDENT, d::SMALL_CONTROL);
+                    }
                 });
             return;
         }
         let key = format!("item/{}/{}", i.session, i.id);
         let show = failed || busy && matches!(i.kind, Kind::Progress | Kind::Plan);
-        if !fold(ui, user, &key, show, &title, i.state, glyph) {
+        let label = StepLabel {
+            title: &title,
+            state: i.state,
+            glyph,
+            live,
+        };
+        let Some(shown) = fold(ui, user, &key, show, label) else {
             return;
-        }
+        };
         ui.column()
+            .opacity(shown)
             .w_fill()
             .pl(STEP_INDENT)
             .gap(space::SM)

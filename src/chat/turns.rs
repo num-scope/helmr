@@ -110,7 +110,9 @@ fn preview(ui: &mut Ui, anchor: &Response, turn: &Turn) {
         .as_deref()
         .filter(|s| !s.is_empty())
         .unwrap_or(turn.fallback);
+    let shown = crate::motion::enter(ui, "turn-preview");
     ui.overlay_for(anchor, place)
+        .opacity(0.4 + 0.6 * shown)
         .w(d::TURN_PREVIEW_WIDTH)
         .p(space::LG)
         .gap(6)
@@ -154,16 +156,16 @@ fn tick(ui: &mut Ui, index: usize, selected: bool, edge: usize) -> Response {
                 .response()
         });
         let hot = hit.hovered() || hit.focus_ring() > 0.;
-        let emphasis = ui.animate("highlight", if hot { 1. } else { 0. });
+        let emphasis = crate::motion::state(ui, "highlight", hot);
+        let focus = crate::motion::state(ui, "current", selected);
         ui.canvas(w, h).pointer_events_none().paint(|p| {
             let t = p.theme();
-            let (width, height, color) = if selected {
-                (19., 3., t.accent)
-            } else {
-                let fade = [0.25, 0.52, 0.78].get(edge).copied().unwrap_or(1.);
-                let ink = t.muted_foreground.alpha(0.68 * fade);
-                (9. + 7. * emphasis, 2., ink.mix(t.foreground, emphasis))
-            };
+            let fade = [0.25, 0.52, 0.78].get(edge).copied().unwrap_or(1.);
+            let ink = t.muted_foreground.alpha(0.68 * fade);
+            let color = ink.mix(t.foreground, emphasis).mix(t.accent, focus);
+            let width = 9. + 7. * emphasis;
+            let width = width + (19. - width) * focus;
+            let height = 2. + focus;
             let rect = Rect::new(14., (h as f32 - height) / 2., width, height);
             p.rounded(rect, height / 2., color);
         });

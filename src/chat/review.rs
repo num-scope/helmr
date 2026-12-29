@@ -347,24 +347,27 @@ pub(super) fn card(
                                 media.editor_button(ui, std::path::Path::new(&file.path), None);
                             }
                         });
+                    let shown = crate::motion::state(ui, "changes", open && available);
                     if open && available {
-                        if let Some(old) = &file.previous {
-                            ui.text(format!("{old} → {}", file.path))
-                                .type_style(d::CAPTION)
-                                .w_fill()
-                                .muted()
-                                .selectable();
-                        }
-                        for (n, (kind, change)) in file.patches.iter().enumerate() {
-                            ui.key(n, |ui| {
-                                if file.patches.len() > 1 {
-                                    ui.text(tr!("edit-number", number = n + 1))
-                                        .muted()
-                                        .type_style(d::CAPTION);
-                                }
-                                patch::show(ui, &file.path, kind, change, media);
-                            });
-                        }
+                        ui.column().w_fill().opacity(shown).children(|ui| {
+                            if let Some(old) = &file.previous {
+                                ui.text(format!("{old} → {}", file.path))
+                                    .type_style(d::CAPTION)
+                                    .w_fill()
+                                    .muted()
+                                    .selectable();
+                            }
+                            for (n, (kind, change)) in file.patches.iter().enumerate() {
+                                ui.key(n, |ui| {
+                                    if file.patches.len() > 1 {
+                                        ui.text(tr!("edit-number", number = n + 1))
+                                            .muted()
+                                            .type_style(d::CAPTION);
+                                    }
+                                    patch::show(ui, &file.path, kind, change, media);
+                                });
+                            }
+                        });
                     }
                 });
             }

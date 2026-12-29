@@ -213,7 +213,7 @@ impl Media {
                     .type_style(d::CAPTION);
             }
             None => {
-                ui.spinner().size(d::ICON).aria_label(tr!("loading-image"));
+                d::spinner(ui, d::ICON, tr!("loading-image"));
             }
         }
     }
@@ -284,7 +284,7 @@ impl Media {
                 wake.wake();
             });
         }
-        ui.spinner().size(d::ICON).aria_label(tr!("reading-image"));
+        d::spinner(ui, d::ICON, tr!("reading-image"));
     }
     pub fn paste(&mut self, ui: &mut Ui, m: &mut Model) {
         if !m.can_attach() || m.pending.contains(&m.prefs.selected) {
@@ -353,8 +353,11 @@ impl Media {
             .children(|ui| {
                 for (index, path) in files.iter().enumerate() {
                     ui.key(path, |ui| {
+                        let shown = crate::motion::enter(ui, "attachment");
                         ui.row()
                             .w(204)
+                            .opacity(shown)
+                            .translate(0, 4. * (1. - shown))
                             .h(d::DETAIL_ROW)
                             .items_center()
                             .gap(space::SM)

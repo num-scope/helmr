@@ -262,6 +262,11 @@ impl Panel {
             self.updates
                 .restart_dialog(ui, &m.prefs.settings.proxy, editing);
         });
+        if before.accent != m.prefs.settings.accent
+            || before.reduce_motion != m.prefs.settings.reduce_motion
+        {
+            crate::motion::sync(ui, &m.prefs.settings);
+        }
         if before.language != m.prefs.settings.language {
             m.prefs.settings.language.apply(ui);
             self.query.clear();
@@ -432,7 +437,7 @@ impl Panel {
             }
             ui.key(self.section, |ui| {
                 ui.scroll().fill().children(|ui| {
-                    ui.column()
+                    crate::motion::page(ui, "section")
                         .w_fill()
                         .px(space::XL)
                         .pt(space::MD)
@@ -548,6 +553,16 @@ pub(crate) fn language_picker(ui: &mut Ui, language: &mut crate::i18n::Language)
     .aria_label(tr!("language"));
 }
 
+fn segmented_theme(mut t: Theme) -> Theme {
+    if t.is_dark() {
+        t.muted = t.background;
+        t.surface = t.border_strong;
+    } else {
+        t.muted = t.border;
+    }
+    t
+}
+
 fn general(ui: &mut Ui, m: &mut Model) {
     block(ui, |ui| {
         row(ui, tr!("language"), |ui| {
@@ -556,14 +571,7 @@ fn general(ui: &mut Ui, m: &mut Model) {
     });
     heading(ui, tr!("chat"));
     block(ui, |ui| {
-        let mut t = ui.theme();
-        if t.is_dark() {
-            t.muted = t.background;
-            t.surface = t.border_strong;
-        } else {
-            t.muted = t.border;
-        }
-        ui.with_theme(t, |ui| {
+        ui.with_theme(segmented_theme(ui.theme()), |ui| {
             row(ui, tr!("send-message"), |ui| {
                 ui.segmented(&mut m.prefs.settings.command_enter)
                     .small()
@@ -692,18 +700,18 @@ fn theme_preview(
         .children(|ui| {
             let (hit, frame) = ui.stack().w_fill().h(height).children_with_response(|ui| {
                 let hit = ui.button("").aria_label(label).w_fill().ghost().response();
+                let focus = crate::motion::state(ui, "selected", selected);
+                let hover = crate::motion::state(ui, "hover", hit.hovered());
                 ui.column()
                     .fill()
                     .p(space::XS)
                     .rounded(radius::ROW)
-                    .bg(t.accent.alpha(if selected { 0.08 } else { 0. }))
+                    .bg(t.accent.alpha(0.08 * focus))
                     .border(
-                        if selected { 2. } else { 1. },
-                        if selected {
-                            t.accent
-                        } else {
-                            t.border_strong.alpha(0.65)
-                        },
+                        1. + focus,
+                        t.border_strong
+                            .alpha(0.65)
+                            .mix(t.accent, focus.max(0.45 * hover)),
                     )
                     .children(|ui| {
                         ui.row()
@@ -845,20 +853,14 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
         row(ui, tr!("accent-color"), |ui| {
             for (i, &(name, light, dark)) in crate::accents().iter().enumerate() {
                 let t = ui.theme();
+                let focus = crate::motion::state(ui, ("accent", i), i == s.accent);
                 let (_, r) = ui
                     .column()
                     .size(d::SMALL_CONTROL, d::SMALL_CONTROL)
                     .rounded_full()
                     .items_center()
                     .justify_center()
-                    .border(
-                        1,
-                        if i == s.accent {
-                            t.foreground
-                        } else {
-                            t.border
-                        },
-                    )
+                    .border(1, t.border.mix(t.foreground, focus))
                     .children_with_response(|ui| {
                         ui.column()
                             .size(space::XL, space::XL)
@@ -869,13 +871,25 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
                 ui.tooltip(&r, name);
                 if crate::click(ui, &r) {
                     s.accent = i;
-                    ui.set_themes(crate::theme(false, i), crate::theme(true, i));
                 }
             }
         });
         ui.separator();
         row(ui, tr!("show-project-colors"), |ui| {
             switch(ui, &mut s.colors, tr!("show-project-colors"));
+        });
+        ui.separator();
+        row(ui, tr!("reduce-motion"), |ui| {
+            ui.with_theme(segmented_theme(ui.theme()), |ui| {
+                ui.segmented(&mut s.reduce_motion)
+                    .small()
+                    .aria_label(tr!("reduce-motion"))
+                    .children(|g| {
+                        g.item(None, tr!("system-default"));
+                        g.item(Some(true), tr!("on"));
+                        g.item(Some(false), tr!("off"));
+                    });
+            });
         });
     });
     heading(ui, tr!("layout-and-text"));
@@ -1094,7 +1108,7 @@ fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::
                 notifications.preview(ui);
             }
             if status.pending {
-                ui.spinner().aria_label(tr!("sending-notification"));
+                d::spinner(ui, d::ICON, tr!("sending-notification"));
             } else if let Some(error) = status.error {
                 ui.text(error).type_style(d::CAPTION).muted().w_fill();
             }
