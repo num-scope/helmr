@@ -13,6 +13,7 @@ mod editor;
 mod overview;
 mod rail;
 mod templates;
+pub(crate) use overview::avatar;
 use overview::*;
 pub use rail::Rail;
 pub enum Intent {
@@ -27,6 +28,11 @@ pub enum Intent {
     Jump(String),
 }
 pub const DIALOG: &str = "bot-presets";
+
+pub(crate) fn mark(bot: Option<&Preset>) -> cpui::IconSource {
+    bot.and_then(|b| crew::find(&b.avatar))
+        .map_or_else(|| I::Layers.into(), |portrait| (&*portrait.image).into())
+}
 
 pub(crate) fn active_bot(m: &Model) -> Option<&Preset> {
     let id = if m.prefs.selected.is_empty() {
@@ -129,6 +135,8 @@ pub struct Panel {
     launch: Launch,
     error: String,
     waiting: bool,
+    picker_key: String,
+    quote: Option<(String, String)>,
 }
 
 fn choose(ui: &mut Ui, m: &mut Model, bot: Preset, launch: Launch) {
@@ -181,9 +189,98 @@ impl Panel {
         *self = Self::default();
         ui.open_dialog(DIALOG);
     }
-    pub fn picker(&mut self, ui: &mut Ui) {
+    pub fn picker(&mut self, ui: &mut Ui, m: &Model, quote: Option<(String, String)>) {
         self.open(ui);
         self.page = Page::Pick;
+        self.picker_key = m.compose_key().to_owned();
+        self.quote = quote;
+    }
+
+    pub fn quick_picker(&mut self, ui: &mut Ui, m: &mut Model, trigger: &cpui::Response) {
+        if m.bots.is_empty() {
+            if trigger.clicked() {
+                self.picker(ui, m, None);
+            }
+            return;
+        }
+        let fresh = m.prefs.selected.is_empty();
+        let mut chosen = None;
+        let mut browse = false;
+        let mut clear = false;
+        ui.popover(trigger)
+            .side(cpui::Side::Top)
+            .w(d::BOT_PICKER_WIDTH)
+            .children(|ui| {
+                ui.text(if fresh {
+                    tr!("choose-bot")
+                } else {
+                    tr!("dispatch-scope")
+                })
+                .w_fill()
+                .mx(space::SM)
+                .my(space::XS)
+                .type_style(d::CAPTION)
+                .muted();
+                let activity = sessions(m);
+                let mut choices = m.bots.iter().collect::<Vec<_>>();
+                choices.sort_by_key(|bot| {
+                    (
+                        bot.paused || check(bot, m).is_err(),
+                        !bot.folder.is_empty() && bot.folder != m.prefs.folder,
+                        &bot.name,
+                    )
+                });
+                let limit = if ui.window_size().1 < 650. { 2 } else { 4 };
+                for bot in choices.into_iter().take(limit) {
+                    let issue = check(bot, m).err();
+                    let status = if bot.paused {
+                        tr!("paused").to_owned()
+                    } else if let Some(issue) = issue {
+                        issue.to_owned()
+                    } else {
+                        activity
+                            .get(bot.id.as_str())
+                            .and_then(|v| workload(v))
+                            .unwrap_or_else(|| tr!("idle").into())
+                    };
+                    let detail = format!(
+                        "{} · {} · {status}",
+                        provider_name(&bot.provider),
+                        editor::project_name(m, bot)
+                    );
+                    if ui
+                        .menu_item(&bot.name)
+                        .icon(mark(Some(bot)))
+                        .description(detail)
+                        .disabled(bot.paused || issue.is_some())
+                        .clicked()
+                    {
+                        chosen = Some(bot.clone());
+                    }
+                }
+                ui.menu_separator();
+                if fresh && m.is_bot_chat() {
+                    clear = ui.menu_item(tr!("clear-bot")).icon(I::Close).clicked();
+                }
+                browse = ui.menu_item(tr!("all-bots")).icon(I::Search).clicked();
+            });
+        if let Some(bot) = chosen {
+            *self = Self {
+                picker_key: m.compose_key().to_owned(),
+                ..Default::default()
+            };
+            self.launch(ui, m, bot, Launch::Use, false);
+        } else if browse {
+            self.picker(ui, m, None);
+        } else if clear {
+            let key = m.compose_key().to_owned();
+            m.choices.remove(&key);
+            m.home_drafts.remove(&key);
+            m.options.remove(&key);
+            m.ensure_draft();
+            m.focus = true;
+            ui.request_repaint();
+        }
     }
     fn push(&mut self, ui: &mut Ui, page: Page) {
         if ui.is_dialog_open(DIALOG) {
@@ -212,6 +309,12 @@ impl Panel {
         }
     }
     fn launch(&mut self, ui: &mut Ui, m: &mut Model, bot: Preset, launch: Launch, confirmed: bool) {
+        if launch == Launch::Use
+            && (m.compose_key() != self.picker_key || m.pending.contains(&m.prefs.selected))
+        {
+            ui.close_dialog(DIALOG);
+            return;
+        }
         if m.pending.contains("") {
             ui.toast(tr!("chat-creation-busy"));
             return;
@@ -255,6 +358,20 @@ impl Panel {
             self.draft = bot;
             self.launch = launch;
             self.push(ui, Page::Confirm);
+        } else if launch == Launch::Use && !m.prefs.selected.is_empty() {
+            let key = m.prefs.selected.clone();
+            let quote = self
+                .quote
+                .take()
+                .or_else(|| m.delegates.remove(&key)?.quote);
+            let target = crate::state::Delegation { bot, quote };
+            let cwd = target.cwd(&m.prefs.folder).to_owned();
+            m.request_models(&target.bot.provider, &cwd);
+            m.delegates.insert(key, target);
+            m.focus = true;
+            m.error.clear();
+            ui.close_dialog(DIALOG);
+            ui.request_repaint();
         } else {
             choose(ui, m, bot, launch);
         }
@@ -398,8 +515,10 @@ impl Panel {
         if self.waiting && !m.saving_bot && ui.is_dialog_open(DIALOG) {
             self.saved(ui, m);
         }
+        let delegating = !m.prefs.selected.is_empty() && self.picker_key == m.prefs.selected;
         let title = match self.page {
             Page::List => tr!("manage-bots"),
+            Page::Pick if delegating => tr!("delegate-to-bot"),
             Page::Pick => tr!("choose-bot"),
             Page::Templates => tr!("bot-templates"),
             Page::Jobs => tr!("chats-and-tasks"),
@@ -408,6 +527,7 @@ impl Panel {
             Page::Toggle if self.draft.paused => tr!("bot-resume-bot"),
             Page::Toggle => tr!("bot-pause-bot"),
             Page::Remove => tr!("bot-delete-bot"),
+            Page::Confirm if delegating && self.launch == Launch::Use => tr!("dispatch-project"),
             Page::Confirm => tr!("switch-working-folder"),
             Page::Discard => tr!("discard-unsaved-changes"),
         };
@@ -429,6 +549,12 @@ impl Panel {
             }
             ui.key(self.page, |ui| match self.page {
                 Page::List | Page::Pick => {
+                    if self.page == Page::Pick && delegating {
+                        ui.text(tr!("dispatch-scope"))
+                            .w_fill()
+                            .muted()
+                            .type_style(d::LABEL);
+                    }
                     action = directory(ui, m, &mut self.filter, self.page == Page::Pick)
                 }
                 Page::Templates => action = self.templates.show(ui, m),
@@ -513,6 +639,10 @@ impl Panel {
                         Page::Discard => {
                             (tr!("you-ll-lose-your-edits").into(), tr!("discard-changes"))
                         }
+                        Page::Confirm if delegating && self.launch == Launch::Use => (
+                            tr!("dispatch-project-description", name = &bot.name),
+                            tr!("choose-bot"),
+                        ),
                         Page::Confirm => (
                             tr!("bot-switch-description", name = &bot.name),
                             tr!("switch-and-use"),

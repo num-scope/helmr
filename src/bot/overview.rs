@@ -365,7 +365,11 @@ pub(super) fn directory(
                                 ui.text(status).type_style(d::CAPTION).muted();
                             }
                             if pick {
-                                if m.choice().is_some_and(|b| b.id == bot.id) {
+                                if m.delegate_target()
+                                    .map(|d| &d.bot)
+                                    .or_else(|| m.choice())
+                                    .is_some_and(|b| b.id == bot.id)
+                                {
                                     ui.icon(I::Check).size(d::ICON).text_color(t.accent);
                                 }
                                 return false;

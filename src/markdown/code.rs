@@ -141,6 +141,12 @@ pub(super) fn code(
                             view.preview = !view.preview;
                         }
                     }
+                    if complete
+                        && media.can_delegate
+                        && icon(ui, Icon::Layers, tr!("delegate-code"))
+                    {
+                        media.task_quote = Some(text.to_owned());
+                    }
                     if icon(ui, Icon::Copy, tr!("copy-code")) {
                         ui.copy_text(text);
                         ui.toast(tr!("code-copied"));

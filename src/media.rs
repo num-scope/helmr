@@ -58,7 +58,9 @@ impl Model {
         self.compose_key().to_owned()
     }
     pub fn can_attach(&self) -> bool {
-        let agent = if self.prefs.selected.is_empty() {
+        let agent = if let Some(target) = self.delegate_target() {
+            Some(&target.bot.provider)
+        } else if self.prefs.selected.is_empty() {
             self.choice().map(|b| &b.provider)
         } else {
             self.summaries
@@ -146,6 +148,8 @@ fn decode(bytes: &[u8]) -> Option<Bitmap> {
 
 #[derive(Default)]
 pub struct Media {
+    pub(crate) can_delegate: bool,
+    pub(crate) task_quote: Option<String>,
     viewer: Option<viewer::Viewer>,
     editor: Editor,
     proxy: crate::proxy::Settings,

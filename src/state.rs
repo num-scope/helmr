@@ -1,6 +1,8 @@
+mod delegation;
 mod registry;
 use crate::client::{Client, Update};
 use crate::drafts::TabOrder;
+pub(crate) use delegation::{Delegation, TaskLink};
 use helmr_protocol::{Command as Cmd, Item, Kind, MAX_TEXT, Session, Snapshot, Status, Summary};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +40,8 @@ pub struct Prefs {
     pub bots: Vec<crate::bot::Preset>,
     pub favorites: Vec<(String, String, helmr_protocol::ModelSource)>,
     pub bot_names: HashMap<String, String>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) task_links: HashMap<String, TaskLink>,
     pub read: HashMap<String, u64>,
     pub selected: String,
 }
@@ -143,6 +147,9 @@ pub struct Model {
     pub bot_error: String,
     pub home_drafts: HashMap<String, String>,
     pub bot_pick: Option<crate::bot::Intent>,
+    pub(crate) delegates: HashMap<String, Delegation>,
+    dispatches: HashMap<String, delegation::Dispatch>,
+    task_views: HashSet<String>,
     pub options: HashMap<String, helmr_protocol::TurnOptions>,
     pub choices: HashMap<String, crate::bot::Preset>,
     pub capabilities: HashMap<String, helmr_protocol::Capabilities>,
@@ -190,6 +197,9 @@ impl Model {
             bot_error: String::new(),
             home_drafts: HashMap::new(),
             bot_pick: None,
+            delegates: HashMap::new(),
+            dispatches: HashMap::new(),
+            task_views: HashSet::new(),
             choices: HashMap::new(),
             options: HashMap::new(),
             capabilities: HashMap::new(),
@@ -238,6 +248,7 @@ impl Model {
             return;
         }
         self.error.clear();
+        self.watch_tasks(HashSet::new());
         if self.online && !self.prefs.selected.is_empty() {
             self.submit(Cmd::Unsubscribe {
                 session: self.prefs.selected.clone(),
@@ -260,7 +271,9 @@ impl Model {
         self.subscribe(false);
     }
     fn subscribe(&mut self, reset: bool) {
-        let session = self.prefs.selected.clone();
+        self.subscribe_to(self.prefs.selected.clone(), reset);
+    }
+    fn subscribe_to(&mut self, session: String, reset: bool) {
         if session.is_empty() || !self.online {
             return;
         }
@@ -287,6 +300,10 @@ impl Model {
     }
 
     pub fn send(&mut self, mode: SendMode) {
+        if self.delegates.contains_key(&self.prefs.selected) {
+            self.delegate();
+            return;
+        }
         let follow_up = mode != SendMode::Start;
         let key = self.prefs.selected.clone();
         let text = self
@@ -457,7 +474,9 @@ impl Model {
     }
 
     pub fn interrupt(&mut self) {
-        let session = self.prefs.selected.clone();
+        self.interrupt_session(self.prefs.selected.clone());
+    }
+    pub(crate) fn interrupt_session(&mut self, session: String) {
         if let Some(turn_id) = self
             .summaries
             .get(&session)
@@ -536,6 +555,12 @@ impl Model {
     // Core can publish the closed summary before it replies to the sender.
     fn agent_closed(&mut self, session: &str) {
         self.pending.remove(session);
+        self.delegates.remove(session);
+        self.task_views.remove(session);
+        let before = self.prefs.task_links.len();
+        self.prefs
+            .task_links
+            .retain(|id, link| id != session && link.source != session);
         let active = self.prefs.selected == session;
         let next = if active {
             self.adjacent_tab(session)
@@ -543,6 +568,9 @@ impl Model {
             None
         };
         if self.summaries.remove(session).is_none() && !active {
+            if before != self.prefs.task_links.len() {
+                self.prefs.save();
+            }
             return;
         }
         self.tab_order.remove(session);
@@ -633,6 +661,9 @@ impl Model {
                         self.list_agents(status, None);
                     }
                     self.subscribe(false);
+                    for op_id in self.dispatches.keys().cloned().collect::<Vec<_>>() {
+                        self.submit(Cmd::Operation { op_id });
+                    }
                     for op_id in self.uncertain.keys().cloned().collect::<Vec<_>>() {
                         self.submit(Cmd::Operation { op_id });
                     }
@@ -652,6 +683,11 @@ impl Model {
                     }
                     self.error = message;
                     self.pending.clear();
+                    self.task_views.clear();
+                    for dispatch in self.dispatches.values() {
+                        self.pending.insert(dispatch.link.source.clone());
+                        self.pending.extend(dispatch.task.clone());
+                    }
                     for (key, _) in self.uncertain.values() {
                         self.pending.insert(key.clone());
                     }
@@ -762,6 +798,23 @@ impl Model {
                     }
                     if let Some(e) = &r.error {
                         self.error = format!("{} · {}", e.message, e.code);
+                    }
+                    if let Cmd::Create { op_id, .. }
+                    | Cmd::Send { op_id, .. }
+                    | Cmd::Operation { op_id } = &cmd
+                        && let Some(request) = self.dispatches.remove(op_id)
+                    {
+                        let recovered = matches!(cmd, Cmd::Operation { .. });
+                        let accepted = r.ok && (!recovered || v["status"] == "accepted");
+                        if r.ok && !accepted {
+                            self.error = tr!("dispatch-unconfirmed").into();
+                        }
+                        self.dispatch_reply(
+                            request,
+                            accepted,
+                            if recovered { v["result"].clone() } else { v },
+                        );
+                        continue;
                     }
                     match cmd {
                         Cmd::Providers {} => {
@@ -975,8 +1028,10 @@ impl Model {
                                 && d["attempt"].is_null()
                                 && t.synced
                                 && d["seq"].as_u64() == Some(t.seq + 1);
-                            if t.apply(&name, &d).is_none() && key == self.prefs.selected {
-                                self.subscribe(true);
+                            if t.apply(&name, &d).is_none()
+                                && (key == self.prefs.selected || self.task_views.contains(key))
+                            {
+                                self.subscribe_to(key.to_owned(), true);
                             } else if rejected && key == self.prefs.selected {
                                 self.toast = Some(tr!("queued-steer-rejected").into());
                             }

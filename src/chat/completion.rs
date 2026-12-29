@@ -94,6 +94,18 @@ fn token(text: &str, caret: usize) -> Option<Token> {
 }
 
 pub(super) fn agent_source(m: &Model) -> Option<CompletionSource> {
+    if let Some(target) = m.delegate_target() {
+        return Some(CompletionSource::Agent {
+            provider: target.bot.provider.clone(),
+            profile: target
+                .bot
+                .model_source
+                .as_ref()
+                .and_then(|s| s.profile.clone()),
+            session: None,
+            extended: true,
+        });
+    }
     let session = m.summaries.get(&m.prefs.selected);
     let choice = m.choice();
     let provider = session
@@ -153,9 +165,10 @@ impl SkillAliases {
 
 impl Model {
     fn fetch_candidates(&mut self, source: CompletionSource, refresh: bool) {
+        let cwd = self.completion_folder().to_owned();
         let slot = self.completions.slot(&source);
         if let Some(prev) = slot
-            && prev.cwd == self.prefs.folder
+            && prev.cwd == cwd
             && prev.source == source
             && (!refresh
                 || prev.result.is_none()
@@ -164,7 +177,6 @@ impl Model {
         {
             return;
         }
-        let cwd = self.prefs.folder.clone();
         let sent = self.submit(Command::Complete {
             cwd: cwd.clone(),
             source: source.clone(),
@@ -179,6 +191,11 @@ impl Model {
             self.completions.search = None;
         }
         *self.completions.slot(&source) = Some(request);
+    }
+
+    fn completion_folder(&self) -> &str {
+        self.delegate_target()
+            .map_or(&self.prefs.folder, |target| target.cwd(&self.prefs.folder))
     }
 
     // Keep the initial list visible while a large project is searched on its host.
@@ -228,7 +245,7 @@ impl Model {
                 ui.request_repaint_after(delay);
             } else if !self.completions.search.as_ref().is_some_and(|r| {
                 r.result.is_none()
-                    && r.cwd == self.prefs.folder
+                    && r.cwd == self.completion_folder()
                     && r.at.elapsed() < Duration::from_secs(3)
             }) {
                 self.fetch_candidates(source.clone(), false);
@@ -236,7 +253,7 @@ impl Model {
                 ui.request_repaint_after(Duration::from_millis(150));
             }
             if let Some(req) = &self.completions.search
-                && req.cwd == self.prefs.folder
+                && req.cwd == self.completion_folder()
                 && req.source == source
                 && req.result.is_some()
             {
@@ -271,6 +288,7 @@ fn command_rows(
     resume: bool,
     codex: bool,
     existing: bool,
+    bots: bool,
 ) -> Vec<Row> {
     let mut commands = Vec::new();
     let mut add = |name: &str, detail: &str| {
@@ -280,6 +298,20 @@ fn command_rows(
             skill: false,
         })
     };
+    if bots {
+        add(
+            if query.starts_with('机') {
+                "/机器人"
+            } else {
+                "/bot"
+            },
+            if existing {
+                tr!("delegate-to-bot")
+            } else {
+                tr!("choose-bot")
+            },
+        );
+    }
     if resume {
         add("/resume", tr!("resume-description"));
     }
@@ -298,6 +330,7 @@ fn command_rows(
             .iter()
             .filter(|c| {
                 c.invocation != "/resume"
+                    && !matches!(c.invocation.as_str(), "/bot" | "/机器人")
                     && (fast.is_none() || c.invocation != "/fast")
                     // Older hosts may advertise Codex actions this client cannot execute.
                     && (!codex || c.skill || c.invocation == "/review"
@@ -308,7 +341,8 @@ fn command_rows(
     let mut result = rows(&Completions::Commands(commands), query);
     for row in &mut result {
         if row.kind == Kind::Command
-            && (row.value == "/resume" || (row.value == "/fast" && fast.is_some()))
+            && (matches!(row.value.as_str(), "/resume" | "/bot" | "/机器人")
+                || (row.value == "/fast" && fast.is_some()))
         {
             row.kind = Kind::Local;
         }
@@ -526,9 +560,12 @@ impl Menu {
         let next = draft[active.range.end..].chars().next();
         let standalone = active.range.start == 0 && draft[active.range.end..].trim().is_empty();
         let existing = !m.prefs.selected.is_empty();
-        let codex = !active.files && m.is_codex();
-        let resume = !active.files && m.can_browse_history();
+        let bots = m.bots_enabled && m.prefs.settings.show_bots;
+        let delegating = m.delegate_target().is_some();
+        let codex = !active.files && !delegating && m.is_codex();
+        let resume = !active.files && !delegating && m.can_browse_history();
         let fast = if active.files
+            || delegating
             || m.summaries
                 .get(&m.prefs.selected)
                 .is_some_and(|s| s.status != Status::Idle)
@@ -552,9 +589,15 @@ impl Menu {
                     self.loading = searching;
                     if self.revision != revision {
                         self.rows = match result {
-                            Completions::Commands(commands) => {
-                                command_rows(commands, &active.query, fast, resume, codex, existing)
-                            }
+                            Completions::Commands(commands) => command_rows(
+                                commands,
+                                &active.query,
+                                fast,
+                                resume,
+                                codex,
+                                existing,
+                                bots,
+                            ),
                             _ => rows(result, &active.query),
                         };
                         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
@@ -568,7 +611,7 @@ impl Menu {
             self.rows = if active.files {
                 Vec::new()
             } else {
-                command_rows(&[], &active.query, fast, resume, codex, existing)
+                command_rows(&[], &active.query, fast, resume, codex, existing, bots)
             };
         }
         if self.rows.is_empty() && hint.is_empty() {
@@ -616,7 +659,7 @@ impl Menu {
                 if row.kind == Kind::Skill
                     && matches!(
                         row.label.as_str(),
-                        "/resume" | "/fast" | "/compact" | "/review"
+                        "/resume" | "/fast" | "/compact" | "/review" | "/bot" | "/机器人"
                     )
                 {
                     row.value.clone()
@@ -657,8 +700,10 @@ fn popup(
     let room = anchor.y.max(window - anchor.bottom());
     let capacity = ((room.min(window * 0.42) as i32 - space::XL) / d::ROW).clamp(1, 8);
     let mut clicked = None;
+    let shown = crate::motion::enter(ui, "completions");
     let (_, panel) = ui
         .overlay_for(card, place)
+        .opacity(0.4 + 0.6 * shown)
         .w(anchor.w.max(1.))
         .bg(t.surface)
         .rounded(radius::PANEL)
@@ -706,26 +751,19 @@ fn popup(
                         if i == selected && scroll {
                             ui.scroll_into_view(&r);
                         }
+                        let focus = crate::motion::state(ui, "selected", i == selected);
                         let content = ui
                             .row()
                             .fill()
                             .items_center()
                             .gap(space::SM)
                             .px(space::SM)
-                            .rounded(radius::ROW);
-                        let content = if i == selected {
-                            content.bg(t.accent.alpha(0.11))
-                        } else {
-                            content
-                        };
+                            .rounded(radius::ROW)
+                            .bg(t.accent.alpha(0.11 * focus));
                         content.children(|ui| {
                             ui.icon(icon)
                                 .size(d::STATUS_ICON)
-                                .text_color(if i == selected {
-                                    t.accent
-                                } else {
-                                    t.muted_foreground
-                                });
+                                .text_color(t.muted_foreground.mix(t.accent, focus));
                             row.draw(ui);
                             if !tag.is_empty() {
                                 ui.row()
@@ -808,6 +846,13 @@ fn completion_respects_caret_and_command_boundaries() {
     assert!(active.files);
     assert_eq!(&text[active.range], "@src/示例");
     assert_eq!(token("/review", 7).unwrap().query, "review");
+    for name in ["/bot", "/机器人"] {
+        let query = token(name, name.len()).unwrap().query;
+        let choices = command_rows(&[], &query, None, false, false, true, true);
+        assert!(choices[0].kind == Kind::Local);
+        assert_eq!(choices[0].value, name);
+        assert!(command_rows(&[], &query, None, false, false, true, false).is_empty());
+    }
     let multiline = "建议先检查\n/rev";
     assert_eq!(
         &multiline[token(multiline, multiline.len()).unwrap().range],

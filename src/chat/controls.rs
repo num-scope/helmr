@@ -152,7 +152,7 @@ impl Controls {
         bots: &mut crate::bot::Panel,
         busy: bool,
     ) {
-        let w = ui.available_width();
+        let mut w = ui.available_width();
         if m.can_attach()
             && !m.pending.contains(&m.prefs.selected)
             && d::composer_button(ui, tr!("attach-files"), I::Paperclip, |btn| {
@@ -164,6 +164,58 @@ impl Controls {
         }
         let key = m.compose_key().to_owned();
         let fresh = m.prefs.selected.is_empty();
+        let target = m.delegate_target();
+        let delegating = target.is_some();
+        let enabled = m.bots_enabled && m.prefs.settings.show_bots;
+        if enabled || delegating {
+            let bot = target.map(|t| &t.bot).or_else(|| crate::bot::active_bot(m));
+            let name = bot.map_or(tr!("bots"), |b| b.name.as_str());
+            let label = if name.chars().count() > 9 {
+                format!("{name:.8}…")
+            } else {
+                name.to_owned()
+            };
+            let hint = if fresh {
+                tr!("choose-bot")
+            } else {
+                tr!("delegate-to-bot")
+            };
+            let compact = !delegating && w < 445.;
+            let locked = m.pending.contains(&m.prefs.selected);
+            let trigger = d::composer_button(ui, &label, crate::bot::mark(bot), |btn| {
+                let btn = btn
+                    .aria_label(hint)
+                    .tooltip(format!("{hint} · {name}"))
+                    .disabled(locked || !enabled || !m.online);
+                if compact {
+                    btn.icon_only().response()
+                } else {
+                    btn.response()
+                }
+            });
+            if !locked && enabled && m.online {
+                bots.quick_picker(ui, m, &trigger);
+            }
+            w -= trigger.rect().w + space::XXS as f32;
+            if let Some(target) = m.delegate_target() {
+                let info = format!(
+                    "{} · {}",
+                    crate::provider_name(&target.bot.provider),
+                    crate::folder(target.cwd(&m.prefs.folder))
+                );
+                if !locked && icon(ui, I::Close, tr!("cancel-dispatch")) {
+                    m.delegates.remove(&key);
+                    m.focus = true;
+                    ui.request_repaint();
+                }
+                ui.text(info)
+                    .w_fill()
+                    .truncate()
+                    .muted()
+                    .type_style(d::CAPTION);
+                return;
+            }
+        }
         let session = m.summaries.get(&m.prefs.selected);
         let choice = m.choice();
         let provider = session
@@ -228,7 +280,6 @@ impl Controls {
             self.filter = None;
             m.submit(helmr_protocol::Command::Providers {});
         }
-        let mut open_bot = false;
         let mut selected = None;
         let width = (ui.window_size().0 as i32 - 2 * space::LG).min(d::MODEL_PICKER_WIDTH);
         ui.popover(&trigger)
@@ -262,14 +313,6 @@ impl Controls {
                                     ui.focus(&r);
                                 }
                                 reset |= r.changed();
-                                if fresh
-                                    && m.bots_enabled
-                                    && m.prefs.settings.show_bots
-                                    && icon(ui, I::Layers, tr!("bots"))
-                                {
-                                    open_bot = true;
-                                    ui.close_popover();
-                                }
                                 if icon(ui, I::Refresh, tr!("reload-models")) {
                                     m.submit(helmr_protocol::Command::Providers {});
                                     for agent in m.providers.clone() {
@@ -288,9 +331,6 @@ impl Controls {
                     });
                 });
             });
-        if open_bot {
-            bots.picker(ui);
-        }
         if let Some(choice) = selected {
             m.prefs.remember_model(&choice);
             if fresh {

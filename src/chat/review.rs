@@ -254,14 +254,21 @@ pub(super) fn card(
                                 files.iter().map(|f| f.removed).sum(),
                             );
                         }
+                        let changes = || {
+                            items
+                                .iter()
+                                .map(|i| i.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        };
+                        if media.can_delegate
+                            && items.iter().any(|i| !i.text.trim().is_empty())
+                            && icon(ui, I::Layers, tr!("delegate-changes"))
+                        {
+                            media.task_quote = Some(changes());
+                        }
                         if icon(ui, I::Copy, tr!("copy-turn-changes")) {
-                            ui.copy_text(
-                                items
-                                    .iter()
-                                    .map(|i| i.text.as_str())
-                                    .collect::<Vec<_>>()
-                                    .join("\n"),
-                            );
+                            ui.copy_text(changes());
                             ui.toast(tr!("changes-copied"));
                         }
                     });

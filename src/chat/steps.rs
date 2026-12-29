@@ -47,6 +47,7 @@ pub(super) fn shimmer(ui: &mut Ui, label: &str, font: cpui::Font, left: i32, hei
 }
 
 pub(super) enum Row<'a> {
+    Task(&'a helmr_protocol::Summary),
     Message { item: &'a Item, stopped: bool },
     Steps(Vec<Step<'a>>),
     Stopped(&'a Item),
@@ -66,6 +67,7 @@ impl Row<'_> {
             Self::Steps(s) => (1, &s[0].item.id),
             Self::Review(items) => (2, &items[0].id),
             Self::Stopped(i) => (3, &i.id),
+            Self::Task(s) => (4, &s.id),
         }
     }
 }

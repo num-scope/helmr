@@ -86,7 +86,24 @@ impl Chat {
         else {
             return false;
         };
-        if let Some(query) = argument(text, "/resume") {
+        if let Some(rest) = argument(text, "/bot").or_else(|| argument(text, "/机器人")) {
+            if !m.bots_enabled || !m.prefs.settings.show_bots {
+                ui.toast(if m.bots_enabled {
+                    tr!("bots-are-hidden")
+                } else {
+                    tr!("host-bots-disabled")
+                });
+                return true;
+            }
+            let rest = rest.to_owned();
+            self.bots.picker(ui, m, None);
+            m.drafts.insert(key.clone(), rest);
+            m.skill_aliases.remove(&key);
+            self.menu = Default::default();
+            return true;
+        } else if m.delegate_target().is_some() {
+            return false;
+        } else if let Some(query) = argument(text, "/resume") {
             if query.contains('\n') || !m.can_browse_history() {
                 ui.toast(if query.contains('\n') {
                     tr!("use-resume-on-its-own")
