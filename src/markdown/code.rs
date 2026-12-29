@@ -1,4 +1,4 @@
-use super::{Span, prototype, styled, visual};
+use super::{Span, styled, visual};
 use crate::{
     design::{self as d, Typography, radius, space},
     icon,
@@ -15,16 +15,24 @@ struct View {
     preview: bool,
 }
 
+use super::Code;
+
 pub(super) fn code(
     ui: &mut Ui,
-    label: &str,
+    kind: Code<'_>,
     text: &str,
     runs: &[Span],
     style: d::TypeStyle,
-    complete: bool,
     media: &mut Media,
 ) {
     let t = ui.theme();
+    let (label, complete) = match kind {
+        Code::Fence(label, complete) => (label, complete),
+        Code::Arguments => (tr!("arguments"), false),
+        Code::Command => (tr!("command"), false),
+        Code::Output => (tr!("output"), false),
+        Code::Error => (tr!("error-output"), false),
+    };
     let lang = label.to_ascii_lowercase();
     let html = matches!(lang.as_str(), "html" | "htm");
     let diagram = match lang.as_str() {
@@ -68,16 +76,16 @@ pub(super) fn code(
                             Icon::ChevronDown
                         },
                         if view.collapsed {
-                            "展开代码块"
+                            tr!("expand-code-block")
                         } else {
-                            "折叠代码块"
+                            tr!("collapse-code-block")
                         },
                     ) {
                         view.collapsed = !view.collapsed;
                     }
                     let name = if label.is_empty() { "text" } else { label };
                     ui.text(if view.collapsed {
-                        format!("{name} · {} 行", body.lines().count())
+                        tr!("code-lines", name = name, count = body.lines().count())
                     } else {
                         name.into()
                     })
@@ -88,32 +96,42 @@ pub(super) fn code(
                     .type_style(d::CAPTION);
                     if !view.collapsed {
                         if !view.preview || failed {
-                            ui.toggle(&mut view.numbers, "行号")
+                            ui.toggle(&mut view.numbers, tr!("line-numbers"))
                                 .small()
                                 .icon(Icon::ListOrdered)
                                 .icon_only()
-                                .tooltip("显示行号");
-                            ui.toggle(&mut view.wrap, "自动换行")
+                                .tooltip(tr!("show-line-numbers"));
+                            ui.toggle(&mut view.wrap, tr!("wrap-lines"))
                                 .small()
                                 .icon(Icon::ReturnKey)
                                 .icon_only()
-                                .tooltip("自动换行");
+                                .tooltip(tr!("wrap-lines"));
                         }
                         if let Preview::Ready(graphic) = &graphic
-                            && icon(ui, Icon::Expand, "放大预览")
+                            && icon(ui, Icon::Expand, tr!("enlarge-preview"))
                         {
                             media.enlarge(ui, name, &graphic.bitmap);
                         }
-                        if (html || diagram.is_some())
+                        if html
+                            && complete
+                            && ui
+                                .button(tr!("browser-preview"))
+                                .icon(Icon::Globe)
+                                .small()
+                                .ghost()
+                                .tooltip(tr!("open-in-default-browser"))
+                                .clicked()
+                        {
+                            media.preview_html(ui, text);
+                        }
+                        if diagram.is_some()
                             && !failed
                             && complete
                             && ui
                                 .button(if view.preview {
-                                    "源码"
-                                } else if html {
-                                    "静态预览"
+                                    tr!("source")
                                 } else {
-                                    "预览"
+                                    tr!("preview")
                                 })
                                 .icon(if view.preview { Icon::Code } else { Icon::Eye })
                                 .small()
@@ -123,20 +141,13 @@ pub(super) fn code(
                             view.preview = !view.preview;
                         }
                     }
-                    if icon(ui, Icon::Copy, "复制代码") {
+                    if icon(ui, Icon::Copy, tr!("copy-code")) {
                         ui.copy_text(text);
-                        ui.toast("已复制代码");
+                        ui.toast(tr!("code-copied"));
                     }
                 });
             ui.local_mut(("code", complete), View::default, |v| *v = view);
             if view.collapsed {
-                return;
-            }
-            if view.preview && html {
-                let sketch = ui.local(("sketch", text), || {
-                    std::rc::Rc::new(prototype::Prototype::parse(text))
-                });
-                sketch.show(ui);
                 return;
             }
             if view.preview {
@@ -163,12 +174,14 @@ pub(super) fn code(
                             .justify_center()
                             .items_center()
                             .children(|ui| {
-                                ui.spinner().size(d::ICON).aria_label("正在绘制图表");
+                                ui.spinner()
+                                    .size(d::ICON)
+                                    .aria_label(tr!("rendering-diagram"));
                             });
                         return;
                     }
                     Preview::Unavailable => {
-                        ui.text("无法预览，已显示源码")
+                        ui.text(tr!("preview-unavailable"))
                             .type_style(d::CAPTION)
                             .muted();
                     }
@@ -211,9 +224,9 @@ pub(super) fn code(
                             });
                         }
                     };
-                    if matches!(label, "输出" | "错误输出" | "参数" | "命令") {
+                    if !matches!(kind, Code::Fence(..)) {
                         let scroll = ui.scroll().w_fill().max_h(272);
-                        if matches!(label, "输出" | "错误输出") {
+                        if matches!(kind, Code::Output | Code::Error) {
                             scroll.stick_to_end().children(draw);
                         } else {
                             scroll.children(draw);

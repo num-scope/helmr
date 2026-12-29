@@ -60,7 +60,7 @@ fn parse(path: &str, kind: &str, text: &str, dark: bool) -> Patch {
         let mut body = raw;
         if let Some((a, b)) = hunk(raw) {
             if kind == "fragment" {
-                body = "局部变更";
+                body = tr!("partial-changes");
             } else {
                 old = Some(a);
                 new = Some(b);
@@ -161,9 +161,9 @@ pub(crate) fn show(ui: &mut Ui, path: &str, kind: &str, text: &str, media: &mut 
                     target.map(|line| crate::editor::Position { line, column: None }),
                 );
             }
-            if crate::icon(ui, Icon::Copy, "复制补丁") {
+            if crate::icon(ui, Icon::Copy, tr!("copy-patch")) {
                 ui.copy_text(text);
-                ui.toast("已复制补丁");
+                ui.toast(tr!("patch-copied"));
             }
         });
     let line_height = d::CODE.line + 2;

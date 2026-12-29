@@ -1,4 +1,5 @@
 //! The only automatically decoded paths are attachments selected by the local user.
+mod html;
 mod remote;
 mod viewer;
 use crate::editor::{Editor, Position, location};
@@ -77,7 +78,7 @@ fn clipboard_file(image: cpui::ClipboardImage) -> Option<PathBuf> {
     }
     let folder = helmr_protocol::home()?.join("attachments");
     std::fs::create_dir_all(&folder).ok()?;
-    let path = folder.join(format!("粘贴图片-{}.png", uuid::Uuid::new_v4()));
+    let path = folder.join(tr!("pasted-image", id = uuid::Uuid::new_v4().to_string()));
     let mut file = helmr_protocol::private_file()
         .create_new(true)
         .write(true)
@@ -151,7 +152,7 @@ pub struct Media {
     cwd: PathBuf,
     cache: HashMap<String, Option<Bitmap>>,
     loading: Option<(String, mpsc::Receiver<Option<Bitmap>>)>,
-    html: Option<(String, crate::markdown::prototype::Prototype)>,
+    html_files: HashMap<[u8; 32], tempfile::TempPath>,
     opened: HashSet<String>,
 }
 impl Media {
@@ -162,9 +163,9 @@ impl Media {
         let mut open = ui.local(key, || false);
         if ui
             .button(if open {
-                "收起图片"
+                tr!("collapse-image")
             } else {
-                "预览工具图片"
+                tr!("preview-tool-image")
             })
             .icon(I::Image)
             .ghost()
@@ -200,16 +201,18 @@ impl Media {
                     .min(1.);
                 ui.image(map)
                     .size(w as f32 * scale, h as f32 * scale)
-                    .alt("工具返回的图片");
-                if icon(ui, I::Expand, "放大预览") {
-                    self.enlarge(ui, "工具返回的图片", map);
+                    .alt(tr!("image-from-tool"));
+                if icon(ui, I::Expand, tr!("enlarge-preview")) {
+                    self.enlarge(ui, tr!("image-from-tool"), map);
                 }
             }
             Some(None) => {
-                ui.text("无法解码工具图片").muted().type_style(d::CAPTION);
+                ui.text(tr!("tool-image-decode-failed"))
+                    .muted()
+                    .type_style(d::CAPTION);
             }
             None => {
-                ui.spinner().size(d::ICON).aria_label("正在加载图片");
+                ui.spinner().size(d::ICON).aria_label(tr!("loading-image"));
             }
         }
     }
@@ -255,7 +258,9 @@ impl Media {
             } else if small {
                 ui.icon(I::Image).size(d::ICON);
             } else {
-                ui.text("无法预览此图片").type_style(d::CAPTION).muted();
+                ui.text(tr!("image-preview-failed"))
+                    .type_style(d::CAPTION)
+                    .muted();
             }
             return;
         }
@@ -269,7 +274,7 @@ impl Media {
                 wake.wake();
             });
         }
-        ui.spinner().size(d::ICON).aria_label("正在读取图片");
+        ui.spinner().size(d::ICON).aria_label(tr!("reading-image"));
     }
     pub fn paste(&mut self, ui: &mut Ui, m: &mut Model) {
         if !m.can_attach() || m.pending.contains(&m.prefs.selected) {
@@ -278,12 +283,12 @@ impl Media {
         let files = m.files.entry(m.file_key()).or_default();
         if let Some(image) = ui.clipboard_image() {
             if files.len() == MAX_ATTACHMENTS {
-                ui.toast("一次最多添加 8 个附件");
+                ui.toast(tr!("add-up-to-8-attachments-at"));
             } else if let Some(path) = clipboard_file(image) {
                 files.push(path.to_string_lossy().into_owned());
                 ui.request_repaint();
             } else {
-                ui.toast("无法保存粘贴的图片");
+                ui.toast(tr!("pasted-image-failed"));
             }
         }
     }
@@ -294,7 +299,7 @@ impl Media {
         let files = m.files.entry(key.clone()).or_default();
         if !disabled {
             if supported && ui.files_hovering() {
-                ui.text("松开以添加附件").type_style(d::LABEL).muted();
+                ui.text(tr!("drop-to-attach")).type_style(d::LABEL).muted();
             }
             let mut added = ui
                 .file_dialog_result(("attach", &key))
@@ -302,11 +307,11 @@ impl Media {
                 .to_vec();
             added.extend_from_slice(ui.dropped_files());
             if !added.is_empty() && !supported {
-                ui.toast("请先选择支持本机附件的智能体");
+                ui.toast(tr!("local-files-require-agent"));
             } else {
                 for path in added {
                     if files.len() >= MAX_ATTACHMENTS {
-                        ui.toast("一次最多添加 8 个附件");
+                        ui.toast(tr!("add-up-to-8-attachments-at"));
                         break;
                     }
                     let Some(file) = path.to_str().filter(|s| {
@@ -315,7 +320,7 @@ impl Media {
                             && path.is_absolute()
                             && path.is_file()
                     }) else {
-                        ui.toast("请选择有效的本机文件");
+                        ui.toast(tr!("choose-a-valid-local-file"));
                         continue;
                     };
                     if !files.iter().any(|f| f == file) {
@@ -356,7 +361,9 @@ impl Media {
                                         .text_color(t.muted_foreground);
                                 }
                                 ui.text(name).type_style(d::LABEL).w_fill().truncate();
-                                if !disabled && d::remove_icon(ui, I::Close, "移除附件") {
+                                if !disabled
+                                    && d::remove_icon(ui, I::Close, tr!("remove-attachment"))
+                                {
                                     remove = Some(index)
                                 }
                             });
@@ -367,35 +374,33 @@ impl Media {
             files.remove(i);
         }
         if !supported {
-            ui.text("请移除附件或选择支持附件的智能体")
+            ui.text(tr!("attachments-need-support"))
                 .type_style(d::CAPTION)
                 .muted();
         }
     }
 
-    pub fn follow(&mut self, ui: &mut Ui, target: &str) {
+    pub fn follow(&self, ui: &mut Ui, target: &str) {
+        self.follow_markdown(ui, target, false);
+    }
+
+    pub fn follow_markdown(&self, ui: &mut Ui, target: &str, code: bool) {
         if target.contains(char::is_control) {
             return;
         }
         if http(target) {
-            let command = if cfg!(target_os = "macos") {
-                "open"
-            } else if cfg!(windows) {
-                "explorer.exe"
-            } else {
-                "xdg-open"
-            };
-            if std::process::Command::new(command)
-                .arg(target)
-                .spawn()
-                .is_err()
-            {
-                ui.toast("无法打开链接");
+            if webbrowser::open(target).is_err() {
+                ui.toast(tr!("open-link-failed"));
             }
         } else if let Some(path) = self.local(target) {
-            self.open_file(ui, &path, location(target).1);
+            let pos = location(target).1;
+            if !code && pos.is_none() && !self.remote && html::is_html(&path) {
+                html::open(ui, &path, target.split_once('#').map(|(_, id)| id));
+            } else {
+                self.open_file(ui, &path, pos);
+            }
         } else {
-            ui.toast("不支持此链接");
+            ui.toast(tr!("unsupported-link"));
         }
     }
 
@@ -406,7 +411,7 @@ impl Media {
             } else {
                 ui.copy_text(path.to_string_lossy());
             }
-            ui.toast("已复制远程路径");
+            ui.toast(tr!("remote-path-copied"));
         } else {
             self.editor.open(ui, path, pos);
         }
@@ -415,7 +420,7 @@ impl Media {
     pub fn editor_button(&self, ui: &mut Ui, path: &Path, pos: Option<Position>) {
         let raw = path.to_string_lossy();
         if raw.is_empty()
-            || raw == "文件变更"
+            || raw == tr!("file-changes")
             || raw.contains("://")
             || raw.starts_with("//")
             || raw.starts_with(r"\\")
@@ -425,17 +430,17 @@ impl Media {
         }
         let pos = pos.filter(|p| p.line > 0 && (self.remote || self.editor.supports_position()));
         let label = if self.remote {
-            "复制远程位置".to_owned()
+            tr!("copy-remote-location").to_owned()
         } else {
             self.editor.label()
         };
         let title = if let Some(pos) = pos {
-            format!("{label} · 第 {} 行", pos.line)
+            tr!("open-at-line", label = label, line = pos.line)
         } else {
             label
         };
         let button = ui
-            .button(pos.map_or_else(String::new, |pos| format!("第 {} 行", pos.line)))
+            .button(pos.map_or_else(String::new, |pos| tr!("line-number", line = pos.line)))
             .icon(if self.remote {
                 I::Copy
             } else {
@@ -471,10 +476,10 @@ impl Media {
                 .arg(path.parent().unwrap_or(path))
                 .spawn();
             if status.is_err() {
-                ui.toast("无法在文件夹中显示");
+                ui.toast(tr!("reveal-failed"));
             }
         } else {
-            ui.toast("文件不存在");
+            ui.toast(tr!("file-not-found"));
         }
     }
     fn local(&self, target: &str) -> Option<PathBuf> {
@@ -529,15 +534,8 @@ impl Media {
         let online = http(target);
         let preview = image && (online || (!self.remote && path.is_some() && local_image));
         let open = preview && ((from_user && !online) || self.opened.contains(src));
-        let html = !self.remote
-            && path
-                .as_ref()
-                .and_then(|p| p.extension()?.to_str())
-                .is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
-                });
-        let showing_html = self.html.as_ref().is_some_and(|(key, _)| key == src);
-        if from_user && !image && !html {
+        let html = path.as_deref().filter(|p| !self.remote && html::is_html(p));
+        if from_user && !image && html.is_none() {
             let max = (ui.available_width() * 0.84).max(100.);
             let count = ((max - 45.) / d::LABEL.size as f32).max(4.) as usize;
             let label = if name.chars().count() > count {
@@ -561,9 +559,9 @@ impl Media {
                 self.follow(ui, target);
             }
             ui.context_menu(&file).children(|ui| {
-                if ui.menu_item("复制路径").icon(I::Copy).clicked() {
+                if ui.menu_item(tr!("copy-path")).icon(I::Copy).clicked() {
                     ui.copy_text(src);
-                    ui.toast("已复制路径");
+                    ui.toast(tr!("path-copied"));
                 }
                 if !self.remote
                     && ui
@@ -573,7 +571,11 @@ impl Media {
                 {
                     self.follow(ui, target);
                 }
-                if !self.remote && ui.menu_item("在文件夹中显示").icon(I::FolderOpen).clicked()
+                if !self.remote
+                    && ui
+                        .menu_item(tr!("reveal-in-folder"))
+                        .icon(I::FolderOpen)
+                        .clicked()
                 {
                     self.reveal(ui, Path::new(src));
                 }
@@ -583,7 +585,11 @@ impl Media {
         let t = ui.theme();
         ui.column()
             .w_fill()
-            .max_w(if from_user && !html { 280 } else { 420 })
+            .max_w(if from_user && html.is_none() {
+                280
+            } else {
+                420
+            })
             .rounded(radius::PANEL)
             .border(1, t.border)
             .px(space::MD)
@@ -622,26 +628,15 @@ impl Media {
                                     .truncate();
                             }
                         });
-                        if html
-                            && icon(
-                                ui,
-                                if showing_html { I::ChevronUp } else { I::Eye },
-                                if showing_html {
-                                    "收起预览"
-                                } else {
-                                    "静态预览"
-                                },
-                            )
+                        if let Some(path) = html
+                            && icon(ui, I::Globe, tr!("open-in-default-browser"))
                         {
-                            self.html = None;
-                            if !showing_html {
-                                match read_prototype(src) {
-                                    Some(sketch) => self.html = Some((src.to_string(), sketch)),
-                                    None => {
-                                        ui.toast("无法预览此 HTML 文件");
-                                    }
-                                }
-                            }
+                            let fragment = if from_user || location(target).1.is_some() {
+                                None
+                            } else {
+                                target.split_once('#').map(|(_, id)| id)
+                            };
+                            html::open(ui, path, fragment);
                         }
                         if !image
                             && !self.remote
@@ -651,7 +646,7 @@ impl Media {
                         }
                         if open
                             && let Some(Some(map)) = self.cache.get(src).cloned()
-                            && icon(ui, I::Expand, "放大预览")
+                            && icon(ui, I::Expand, tr!("enlarge-preview"))
                         {
                             self.enlarge(ui, name, &map);
                         }
@@ -661,11 +656,11 @@ impl Media {
                                 ui,
                                 if open { I::ChevronUp } else { I::Eye },
                                 if open {
-                                    "收起图片"
+                                    tr!("collapse-image")
                                 } else if online {
-                                    "加载远程图片"
+                                    tr!("load-remote-image")
                                 } else {
-                                    "预览图片"
+                                    tr!("preview-image")
                                 },
                             )
                         {
@@ -682,29 +677,25 @@ impl Media {
                             ui,
                             I::Copy,
                             if http(target) {
-                                "复制链接"
+                                tr!("copy-link")
                             } else {
-                                "复制路径"
+                                tr!("copy-path")
                             },
                         ) {
                             ui.copy_text(src);
-                            ui.toast("已复制");
+                            ui.toast(tr!("copied"));
                         }
                         if http(target) {
-                            if icon(ui, I::ExternalLink, "打开链接") {
+                            if icon(ui, I::ExternalLink, tr!("open-link")) {
                                 self.follow(ui, target);
                             }
                         } else if !self.remote
                             && path.is_some()
-                            && icon(ui, I::FolderOpen, "在文件夹中显示")
+                            && icon(ui, I::FolderOpen, tr!("reveal-in-folder"))
                         {
                             self.reveal(ui, Path::new(src));
                         }
                     });
-                if html && let Some((_, sketch)) = self.html.as_ref().filter(|(key, _)| key == src)
-                {
-                    sketch.show(ui);
-                }
             });
     }
 }
@@ -716,17 +707,4 @@ fn file_name(path: &str) -> &str {
 }
 pub fn http(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
-}
-fn read_prototype(path: &str) -> Option<crate::markdown::prototype::Prototype> {
-    if !Path::new(path).is_file() {
-        return None;
-    }
-    let f = std::fs::File::open(path).ok()?;
-    let meta = f.metadata().ok()?;
-    if !meta.is_file() || meta.len() > 262144 {
-        return None;
-    }
-    let mut body = String::new();
-    f.take(262145).read_to_string(&mut body).ok()?;
-    (body.len() <= 262144).then(|| crate::markdown::prototype::Prototype::parse(&body))
 }

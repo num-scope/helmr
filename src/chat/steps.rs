@@ -1,4 +1,5 @@
 use super::{Chat, HashMap, HashSet, I, Item, Kind, State, Typography, Ui, d, literal, space};
+use crate::markdown::Code;
 use crate::markdown::Document;
 
 // The icon, gap and small button's leading padding make up one text indent.
@@ -178,7 +179,9 @@ fn fold(
         .gap(space::XS)
         .children(|ui| {
             if busy && key.starts_with("steps/") {
-                ui.spinner().size(d::STATUS_ICON).aria_label("进行中");
+                ui.spinner()
+                    .size(d::STATUS_ICON)
+                    .aria_label(tr!("in-progress"));
             } else {
                 ui.icon(if failed { I::Alert } else { glyph })
                     .size(d::STATUS_ICON)
@@ -220,7 +223,7 @@ fn fold(
                     .small()
                     .aria_label(format!(
                         "{} · {}",
-                        if open { "收起" } else { "展开" },
+                        if open { tr!("collapse") } else { tr!("expand") },
                         title
                     ))
                     .clicked()
@@ -256,7 +259,9 @@ impl Chat {
             if let Some(break_at) = text.find("\n\n").filter(|n| *n < 2048) {
                 text = &text[break_at + 2..];
             }
-            ui.text("正在显示最近的摘要").muted().type_style(d::CAPTION);
+            ui.text(tr!("showing-recent-summaries"))
+                .muted()
+                .type_style(d::CAPTION);
         }
         let (seq, theme, doc) = self.cache.entry(key).or_insert_with(|| {
             (
@@ -309,25 +314,29 @@ impl Chat {
             };
             let seconds = end.saturating_sub(start) / 1000;
             match seconds {
-                0 => "不到 1 秒".into(),
-                1..=59 => format!("{seconds} 秒"),
-                _ => format!("{} 分 {} 秒", seconds / 60, seconds % 60),
+                0 => tr!("under-1s").into(),
+                1..=59 => tr!("elapsed-seconds", seconds = seconds),
+                _ => tr!(
+                    "elapsed-minutes-seconds",
+                    minutes = seconds / 60,
+                    seconds = seconds % 60
+                ),
             }
         });
         let title = if failures > 0 {
-            format!("{count} 个步骤 · {failures} 项失败")
+            tr!("steps-with-failures", count = count, failures = failures)
         } else if interrupted {
-            format!("{count} 个步骤")
+            tr!("steps", count = count)
         } else if let Some(elapsed) = elapsed {
             if active {
-                format!("正在处理 · {elapsed}")
+                tr!("working-elapsed", elapsed = elapsed)
             } else {
-                format!("已用时 {elapsed} · {count} 个步骤")
+                tr!("elapsed-steps", elapsed = elapsed, count = count)
             }
         } else if active {
-            format!("正在处理 · {count} 个步骤")
+            tr!("working-steps", count = count)
         } else {
-            format!("已完成 {count} 个步骤")
+            tr!("completed-steps", count = count)
         };
         let expanded = fold(
             ui,
@@ -359,7 +368,7 @@ impl Chat {
                         continue;
                     }
                     let key = format!("explore/{}/{}", first.session, group[0].item.id);
-                    let label = format!("查看文件与搜索 · {} 项", group.len());
+                    let label = tr!("file-activity-count", count = group.len());
                     if fold(ui, user, &key, false, &label, State::Done, I::FileSearch) {
                         ui.column()
                             .w_fill()
@@ -385,19 +394,22 @@ impl Chat {
         }
         let mut title = if matches!(i.kind, Kind::Approval | Kind::Question) {
             if i.state == State::Done {
-                "已答复".to_string()
+                tr!("answered").to_string()
             } else {
-                "请求已失效".to_string()
+                tr!("request-expired").to_string()
             }
         } else if let Some(title) = i.meta["title"].as_str() {
             title.split_whitespace().collect::<Vec<_>>().join(" ")
         } else {
             match i.kind {
-                Kind::Plan => "计划".into(),
-                Kind::Diff => "文件变更".into(),
-                Kind::ToolResult => "输出".into(),
-                Kind::ToolCall => format!("运行 {}", i.text.lines().next().unwrap_or_default()),
-                _ => "思考摘要".into(),
+                Kind::Plan => tr!("plan").into(),
+                Kind::Diff => tr!("file-changes").into(),
+                Kind::ToolResult => tr!("output").into(),
+                Kind::ToolCall => tr!(
+                    "run-command",
+                    command = i.text.lines().next().unwrap_or_default()
+                ),
+                _ => tr!("reasoning-summary").into(),
             }
         };
         let output = step.result.map_or("", |r| r.text.as_str());
@@ -425,12 +437,12 @@ impl Chat {
         };
         if i.kind == Kind::Progress {
             if busy {
-                title = "正在思考".into();
+                title = tr!("thinking").into();
             } else if activity == "thinking" {
                 title = if i.state == State::Done {
-                    "已思考"
+                    tr!("thought")
                 } else {
-                    "思考"
+                    tr!("reasoning")
                 }
                 .into();
             }
@@ -438,12 +450,12 @@ impl Chat {
         if ty == "pi" {
             let path = i.meta["path"].as_str().unwrap_or_default();
             let action = match activity {
-                "read" => "读取",
-                "edit" => "编辑",
-                "write" => "写入",
-                "grep" | "find" => "搜索",
-                "ls" => "查看目录",
-                "bash" => "运行命令",
+                "read" => tr!("read"),
+                "edit" => tr!("edit"),
+                "write" => tr!("write"),
+                "grep" | "find" => tr!("search"),
+                "ls" => tr!("list-directory"),
+                "bash" => tr!("bot-run-command"),
                 _ => "",
             };
             if !action.is_empty() {
@@ -456,20 +468,23 @@ impl Chat {
                 .iter()
                 .filter(|entry| entry["status"] == "completed")
                 .count();
-            title = format!("执行计划 · {done}/{}", steps.len());
+            title = tr!("plan-progress", done = done, total = steps.len());
         }
         if failed {
-            title.insert_str(0, "失败 · ");
+            title.insert_str(0, tr!("failed-prefix"));
         }
         if let Some(ms) = i.meta["duration_ms"].as_u64() {
             if ms >= 1000 {
-                title.push_str(&format!(" · {:.1} 秒", ms as f32 / 1000.));
+                title.push_str(&tr!(
+                    "step-seconds",
+                    seconds = format!("{:.1}", ms as f32 / 1000.)
+                ));
             } else if activity == "thinking" {
-                title.push_str(" · 不到 1 秒");
+                title.push_str(tr!("step-under-second"));
             }
         }
         if let Some(code) = i.meta["exit_code"].as_i64().filter(|c| *c != 0) {
-            title.push_str(&format!(" · 退出码 {code}"));
+            title.push_str(&tr!("step-exit-code", code = code));
         }
         let attachments =
             |item: &Item| !item.blocks.is_empty() || item.meta["images_omitted"] == true;
@@ -537,7 +552,7 @@ impl Chat {
                                     ui.icon(I::ArrowRight)
                                         .size(d::STATUS_ICON)
                                         .text_color(t.accent)
-                                        .aria_label("当前步骤");
+                                        .aria_label(tr!("current-step"));
                                 } else {
                                     ui.icon(if done { I::Check } else { I::Circle })
                                         .size(d::STATUS_ICON)
@@ -578,13 +593,13 @@ impl Chat {
                     let label = if ty == "commandExecution"
                         || (ty.is_empty() && i.kind == Kind::ToolCall)
                     {
-                        "命令"
+                        Code::Command
                     } else if matches!(ty, "pi" | "acp" | "mcpToolCall" | "dynamicToolCall")
                         && i.meta["call_id"].is_string()
                     {
-                        "参数"
+                        Code::Arguments
                     } else {
-                        "输出"
+                        Code::Output
                     };
                     if let Some(cwd) = i.meta["cwd"].as_str().filter(|s| !s.is_empty()) {
                         ui.text(cwd)
@@ -601,7 +616,7 @@ impl Chat {
                     super::review::card(ui, &[change], user, &mut self.media, false);
                 }
                 if !output.is_empty() {
-                    literal(ui, if failed { "错误输出" } else { "输出" }, output);
+                    literal(ui, if failed { Code::Error } else { Code::Output }, output);
                 }
                 for item in std::iter::once(i).chain(step.result) {
                     for block in &item.blocks {
@@ -613,9 +628,7 @@ impl Chat {
                         }
                     }
                     if item.meta["images_omitted"] == true {
-                        ui.text("部分图片超出预览限制")
-                            .muted()
-                            .type_style(d::CAPTION);
+                        ui.text(tr!("image-limit")).muted().type_style(d::CAPTION);
                     }
                 }
             });

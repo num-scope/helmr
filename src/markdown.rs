@@ -1,6 +1,5 @@
 mod code;
 pub(crate) mod patch;
-pub(crate) mod prototype;
 pub(crate) mod visual;
 use crate::design::{self as d, Typography, radius, space};
 use crate::media::Media;
@@ -257,7 +256,7 @@ impl Document {
                         if !table.is_empty() {
                             runs.push(Span {
                                 text: if alt.is_empty() {
-                                    "图片".into()
+                                    tr!("image").into()
                                 } else {
                                     alt.clone()
                                 },
@@ -584,17 +583,23 @@ impl Document {
                         let (icon, title, ink) = match kind {
                             Some(BlockQuoteKind::Note) => (
                                 Icon::Info,
-                                "说明",
+                                tr!("note"),
                                 Color::hex(if t.is_dark() { 0x80b7fa } else { 0x2268bd }),
                             ),
                             Some(BlockQuoteKind::Tip) => (
                                 Icon::Lightbulb,
-                                "提示",
+                                tr!("tip"),
                                 Color::hex(if t.is_dark() { 0x75d2a1 } else { 0x147342 }),
                             ),
-                            Some(BlockQuoteKind::Important) => (Icon::Alert, "重要", t.accent),
-                            Some(BlockQuoteKind::Warning) => (Icon::Warning, "警告", t.warning),
-                            Some(BlockQuoteKind::Caution) => (Icon::Shield, "注意", t.danger),
+                            Some(BlockQuoteKind::Important) => {
+                                (Icon::Alert, tr!("important"), t.accent)
+                            }
+                            Some(BlockQuoteKind::Warning) => {
+                                (Icon::Warning, tr!("warning"), t.warning)
+                            }
+                            Some(BlockQuoteKind::Caution) => {
+                                (Icon::Shield, tr!("caution"), t.danger)
+                            }
                             None => (Icon::Info, "", t.border_strong),
                         };
                         let inset = if kind.is_some() {
@@ -639,9 +644,14 @@ impl Document {
                                     });
                             });
                     }
-                    Block::Code { source, lang, runs } => {
-                        code(ui, lang, source, runs, scale(d::CODE), !streaming, media)
-                    }
+                    Block::Code { source, lang, runs } => code(
+                        ui,
+                        Code::Fence(lang, !streaming),
+                        source,
+                        runs,
+                        scale(d::CODE),
+                        media,
+                    ),
                     Block::Table(rows, alignments) => {
                         table(ui, rows, alignments, scale(d::BODY), media)
                     }
@@ -771,15 +781,15 @@ fn rich(
                 for chunk in runs.chunk_by(|a, b| !a.formula && !b.formula) {
                     if chunk[0].formula {
                         formula_view(ui, &chunk[0].text, style, false);
-                    } else if let Some(target) =
+                    } else if let Some((target, code)) =
                         styled(ui, chunk, style, strong, false, align, false)
                     {
-                        media.follow(ui, &target);
+                        media.follow_markdown(ui, target, code);
                     }
                 }
             });
-    } else if let Some(target) = styled(ui, runs, style, strong, false, align, true) {
-        media.follow(ui, &target);
+    } else if let Some((target, code)) = styled(ui, runs, style, strong, false, align, true) {
+        media.follow_markdown(ui, target, code);
     }
 }
 
@@ -793,7 +803,9 @@ fn formula_view(ui: &mut Ui, source: &str, style: d::TypeStyle, display: bool) {
                 .alt(source);
         }
         visual::Preview::Pending => {
-            ui.spinner().size(style.size).aria_label("正在排版公式");
+            ui.spinner()
+                .size(style.size)
+                .aria_label(tr!("rendering-formula"));
         }
         visual::Preview::Unavailable => {
             ui.text(source).mono().type_style(style).selectable();
@@ -801,15 +813,15 @@ fn formula_view(ui: &mut Ui, source: &str, style: d::TypeStyle, display: bool) {
     }
 }
 
-fn styled(
+fn styled<'a>(
     ui: &mut Ui,
-    runs: &[Span],
+    runs: &'a [Span],
     style: d::TypeStyle,
     strong: bool,
     mono: bool,
     align: Align,
     fill: bool,
-) -> Option<String> {
+) -> Option<(&'a str, bool)> {
     let text = ui
         .rich_text(|t| {
             for run in runs {
@@ -819,7 +831,10 @@ fn styled(
                     String::new()
                 };
                 let mut r = if let Some(link) = &run.link {
-                    t.link(if run.image { &display } else { &run.text }, link.clone())
+                    t.link(
+                        if run.image { &display } else { &run.text },
+                        (link.as_str(), run.code),
+                    )
                 } else if run.code {
                     t.code(&run.text)
                 } else {
@@ -849,26 +864,27 @@ fn styled(
     if fill { text.w_fill() } else { text }.clicked_key()
 }
 
-pub fn literal(ui: &mut Ui, label: &str, text: &str) {
-    let lang = match label {
-        "参数" => "json",
-        "命令" => "sh",
-        "diff" => "diff",
+#[derive(Clone, Copy)]
+pub enum Code<'a> {
+    Fence(&'a str, bool),
+    Arguments,
+    Command,
+    Output,
+    Error,
+}
+
+pub fn literal(ui: &mut Ui, kind: Code<'_>, text: &str) {
+    let lang = match kind {
+        Code::Arguments => "json",
+        Code::Command => "sh",
+        Code::Fence(lang, _) => lang,
         _ => "",
     };
     let dark = ui.theme().is_dark();
     let runs = ui.local((lang, text, dark), || {
         std::rc::Rc::new(syntax(lang, text.trim_end_matches('\n'), dark))
     });
-    code(
-        ui,
-        label,
-        text,
-        &runs,
-        d::CODE,
-        false,
-        &mut Media::default(),
-    );
+    code(ui, kind, text, &runs, d::CODE, &mut Media::default());
 }
 
 fn is_file_link(s: &Span) -> bool {
@@ -996,7 +1012,7 @@ fn table(
                                 }
                             });
                         }
-                        if i == 0 && crate::icon(ui, Icon::Copy, "复制表格") {
+                        if i == 0 && crate::icon(ui, Icon::Copy, tr!("copy-table")) {
                             let tsv = rows
                                 .iter()
                                 .map(|row| {
@@ -1010,7 +1026,7 @@ fn table(
                                 .collect::<Vec<_>>()
                                 .join("\n");
                             ui.copy_text(tsv);
-                            ui.toast("已复制表格");
+                            ui.toast(tr!("table-copied"));
                         }
                     });
             }

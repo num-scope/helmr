@@ -96,7 +96,7 @@ impl Review {
                 })
                 .or_else(|| value("+++ "))
                 .or_else(|| value("--- "))
-                .unwrap_or("文件变更");
+                .unwrap_or(tr!("file-changes"));
             let kind = if value("new file mode ").is_some() || value("--- ") == Some("/dev/null") {
                 "add"
             } else if value("deleted file mode ").is_some() || value("+++ ") == Some("/dev/null") {
@@ -148,7 +148,7 @@ impl Review {
                     }
                 }
             } else {
-                review.push("文件变更", None, "update", &item.text);
+                review.push(tr!("file-changes"), None, "update", &item.text);
             }
         }
         review
@@ -214,7 +214,7 @@ pub(super) fn card(
     let files = &review.files;
     if files.is_empty() {
         if !first.text.is_empty() {
-            super::literal(ui, "diff", &first.text);
+            super::literal(ui, crate::markdown::Code::Fence("diff", false), &first.text);
         }
         return;
     }
@@ -239,13 +239,13 @@ pub(super) fn card(
                         ui.icon(I::FileDiff)
                             .size(d::ICON)
                             .text_color(t.muted_foreground);
-                        ui.text(format!("本轮变更 · {total} 个文件"))
+                        ui.text(tr!("turn-changes", total = total))
                             .type_style(d::CONTROL)
                             .font_semibold()
                             .w_fill()
                             .truncate();
                         if multiple {
-                            ui.text("累计").type_style(d::CAPTION).muted();
+                            ui.text(tr!("total")).type_style(d::CAPTION).muted();
                         }
                         if files.iter().any(|f| !f.patches.is_empty()) {
                             counts(
@@ -254,7 +254,7 @@ pub(super) fn card(
                                 files.iter().map(|f| f.removed).sum(),
                             );
                         }
-                        if icon(ui, I::Copy, "复制本轮变更") {
+                        if icon(ui, I::Copy, tr!("copy-turn-changes")) {
                             ui.copy_text(
                                 items
                                     .iter()
@@ -262,7 +262,7 @@ pub(super) fn card(
                                     .collect::<Vec<_>>()
                                     .join("\n"),
                             );
-                            ui.toast("已复制本轮变更");
+                            ui.toast(tr!("changes-copied"));
                         }
                     });
                 ui.separator();
@@ -283,18 +283,18 @@ pub(super) fn card(
                         .h(d::NAV_ROW)
                         .children(|ui| {
                             let action = if file.previous.is_some() {
-                                "重命名"
+                                tr!("rename")
                             } else {
                                 match file.kind.as_str() {
-                                    "add" => "新增",
-                                    "delete" => "删除",
-                                    "write" => "写入",
+                                    "add" => tr!("add"),
+                                    "delete" => tr!("delete"),
+                                    "write" => tr!("write"),
                                     _ => "",
                                 }
                             };
                             let name = file.path.rsplit(['/', '\\']).next().unwrap_or_default();
                             let mut label = if !available {
-                                format!("{name} · 无补丁")
+                                tr!("name-no-patch", name = name)
                             } else {
                                 name.into()
                             };
@@ -308,7 +308,7 @@ pub(super) fn card(
                                 label.truncate(at);
                                 label.push('…');
                             }
-                            let title = if open { "收起" } else { "展开" };
+                            let title = if open { tr!("collapse") } else { tr!("expand") };
                             if ui
                                 .button(&label)
                                 .icon(if !available {
@@ -321,7 +321,11 @@ pub(super) fn card(
                                 .small()
                                 .ghost()
                                 .disabled(!available)
-                                .aria_label(format!("{title}变更 · {}", file.path))
+                                .aria_label(tr!(
+                                    "file-change-label",
+                                    title = title,
+                                    file = &file.path
+                                ))
                                 .tooltip(&file.path)
                                 .clicked()
                                 && !expanded.remove(&id)
@@ -354,7 +358,7 @@ pub(super) fn card(
                         for (n, (kind, change)) in file.patches.iter().enumerate() {
                             ui.key(n, |ui| {
                                 if file.patches.len() > 1 {
-                                    ui.text(format!("第 {} 次修改", n + 1))
+                                    ui.text(tr!("edit-number", number = n + 1))
                                         .muted()
                                         .type_style(d::CAPTION);
                                 }
@@ -367,9 +371,9 @@ pub(super) fn card(
             if total > 3
                 && ui
                     .button(if limit == total {
-                        "收起文件列表".into()
+                        tr!("collapse-file-list").into()
                     } else {
-                        format!("展开其余 {} 个文件", total - 3)
+                        tr!("expand-remaining-files", count = total - 3)
                     })
                     .small()
                     .ghost()
@@ -379,7 +383,7 @@ pub(super) fn card(
                 expanded.insert(key.clone());
             }
             if review.truncated {
-                ui.text("部分变更已截断，统计仅包含已显示的内容")
+                ui.text(tr!("changes-truncated"))
                     .type_style(d::CAPTION)
                     .text_color(t.warning);
             }

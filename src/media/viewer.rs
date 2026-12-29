@@ -43,22 +43,22 @@ impl Media {
                             .font_semibold()
                             .w_fill()
                             .truncate();
-                        if icon(ui, I::ZoomOut, "缩小") {
+                        if icon(ui, I::ZoomOut, tr!("zoom-out")) {
                             *zoom = (*zoom / 1.25).max(0.25);
                         }
                         if ui
                             .button(format!("{:.0}%", *zoom * 100.))
                             .small()
                             .ghost()
-                            .tooltip("适应窗口")
+                            .tooltip(tr!("fit-to-window"))
                             .clicked()
                         {
                             *zoom = 1.;
                         }
-                        if icon(ui, I::ZoomIn, "放大") {
+                        if icon(ui, I::ZoomIn, tr!("zoom-in")) {
                             *zoom = (*zoom * 1.25).min(8.);
                         }
-                        if icon(ui, I::Close, "关闭预览") {
+                        if icon(ui, I::Close, tr!("close-preview")) {
                             ui.close_dialog(VIEWER);
                         }
                     });
