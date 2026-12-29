@@ -116,6 +116,18 @@ fn project_toggle(ui: &mut Ui, expandable: bool, folded: bool) -> bool {
     fold_button(ui, !folded, expandable.then_some(label))
 }
 
+fn copy_project_name_item(ui: &mut Ui, name: &str) {
+    if ui
+        .menu_item(tr!("copy-project-name"))
+        .icon(I::Tag)
+        .disabled(name.is_empty())
+        .clicked()
+    {
+        ui.copy_text(name);
+        ui.toast(tr!("project-name-copied"));
+    }
+}
+
 fn project_menu(
     ui: &mut Ui,
     m: &Model,
@@ -144,22 +156,15 @@ fn project_menu(
     }
     ui.menu_separator();
     crate::actions::project_menu(ui, path, &m.prefs);
-    let label = if tree.is_some() {
-        tr!("copy-worktree-name")
-    } else {
-        tr!("copy-project-name")
-    };
-    if ui.menu_item(label).icon(I::Tag).clicked() {
-        ui.copy_text(if tree.is_some() {
-            crate::folder(checkout.map_or(path, |t| &t.path))
-        } else {
-            project.name()
-        });
-        ui.toast(if tree.is_some() {
-            tr!("worktree-name-copied")
-        } else {
-            tr!("project-name-copied")
-        });
+    if tree.is_none() {
+        copy_project_name_item(ui, project.name());
+    } else if ui
+        .menu_item(tr!("copy-worktree-name"))
+        .icon(I::Tag)
+        .clicked()
+    {
+        ui.copy_text(crate::folder(checkout.map_or(path, |t| &t.path)));
+        ui.toast(tr!("worktree-name-copied"));
     }
     ui.menu_separator();
     let pinned = w.pinned_projects.contains(&project.folder);

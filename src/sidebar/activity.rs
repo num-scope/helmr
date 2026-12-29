@@ -212,6 +212,7 @@ pub(super) fn agent_menu(
                 .clicked();
             ui.menu_separator();
             crate::actions::project_menu(ui, &s.cwd, p);
+            super::copy_project_name_item(ui, p.workspace.name(&s.cwd));
             ui.menu_separator();
             close.menu_item(ui, m, s);
             toggle
