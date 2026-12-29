@@ -20,7 +20,11 @@ async function digest(path) {
 for (const channel of ['win-x64', 'linux-x64', 'osx-arm64', 'osx-x64']) {
   const dir = join('target/artifacts', 'package-' + channel)
   const feed = await readFile(join(dir, 'releases.' + channel + '.json'), 'utf8')
-  const { Assets } = JSON.parse(feed)
+  const { Assets, Core } = JSON.parse(feed)
+  if (!/^\d+\.\d+\.\d+$/.test(Core?.version) ||
+      !Number.isSafeInteger(Core.protocol) || Core.protocol < 1 || Core.protocol > 0xffffffff) {
+    throw new Error('Missing or invalid bundled Core for ' + channel)
+  }
   const [asset] = Assets
   const name = 'Helmr-' + tag.slice(1) + '-' + channel + '-full.nupkg'
   if (Assets.length !== 1 || asset.PackageId !== 'Helmr' || asset.Type !== 'Full' ||

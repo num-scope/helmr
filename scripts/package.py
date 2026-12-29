@@ -131,6 +131,12 @@ def main():
             packaged = check / "squashfs-root/usr/bin"
         if sys.platform != "darwin" or channel.endswith("arm64") == (platform.machine() == "arm64"):
             subprocess.run([sys.executable, CORE / "scripts/smoke.py", packaged], check=True)
+            # Bind the actual bundled Core to the signed desktop feed.
+            info = json.loads(subprocess.check_output([packaged / ("helmr-core" + suffix), "--release-info"]))
+            manifest = out / f"releases.{channel}.json"
+            feed = json.loads(manifest.read_bytes())
+            feed["Core"] = {"version": info["version"], "protocol": info["protocol"]}
+            manifest.write_text(json.dumps(feed, separators=(",", ":")), encoding="utf8")
     if not (out / f"releases.{channel}.json").is_file():
         sys.exit("No update manifest produced")
 

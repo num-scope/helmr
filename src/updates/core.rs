@@ -3,7 +3,7 @@ use helmr_client::updates::{BUNDLED_VERSION, CoreStatus};
 use std::{
     process::Command,
     sync::mpsc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -11,9 +11,18 @@ pub(super) enum Action {
     Status,
     Check,
     Install,
+    Preserve,
 }
 
-fn run(action: Action, proxy: &crate::proxy::Settings) -> Result<CoreStatus, String> {
+// Read the optional timestamp even when linked against an older helmr-client.
+#[derive(serde::Deserialize)]
+struct Report {
+    checked_at: Option<u64>,
+    #[serde(flatten)]
+    status: CoreStatus,
+}
+
+fn run(action: Action, proxy: &crate::proxy::Settings) -> Result<Report, String> {
     let mut cmd = Command::new(helmr_client::core_path().ok_or(tr!("local-core-not-found"))?);
     #[cfg(windows)]
     {
@@ -34,6 +43,9 @@ fn run(action: Action, proxy: &crate::proxy::Settings) -> Result<CoreStatus, Str
         Action::Check => {
             cmd.arg("--check");
         }
+        Action::Preserve => {
+            cmd.arg("--preserve");
+        }
         Action::Install => {}
     }
     let output = cmd.output().map_err(|_| tr!("core-update-launch-failed"))?;
@@ -49,12 +61,30 @@ fn run(action: Action, proxy: &crate::proxy::Settings) -> Result<CoreStatus, Str
     serde_json::from_slice(&output.stdout).map_err(|_| tr!("core-version-failed").to_owned())
 }
 
+pub(super) fn preserve(
+    target: Option<&super::BundledCore>,
+    proxy: &crate::proxy::Settings,
+) -> Result<(), &'static str> {
+    if std::env::var_os("HELMR_CORE").is_some() {
+        return Ok(());
+    }
+    let target = target.ok_or(tr!("core-compatibility-unknown"))?;
+    if target.protocol != helmr_protocol::VERSION {
+        return Err(tr!("core-protocol-change"));
+    }
+    if target.version != BUNDLED_VERSION {
+        run(Action::Preserve, proxy).map_err(|_| tr!("core-preserve-failed"))?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Core {
     pub mode: Mode,
     pub status: Option<CoreStatus>,
+    pub checked: Option<SystemTime>,
     pub error: Option<String>,
-    worker: Option<(Action, mpsc::Receiver<Result<CoreStatus, String>>)>,
+    worker: Option<(Action, mpsc::Receiver<Result<Report, String>>)>,
     next: Option<Instant>,
     refreshed: Option<Instant>,
     running: Option<String>,
@@ -130,8 +160,15 @@ impl Core {
             self.worker = None;
             self.refreshed = Some(now);
             match result {
-                Ok(status) => {
+                Ok(Report { status, checked_at }) => {
+                    if let Some(time) = checked_at {
+                        self.checked =
+                            SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(time));
+                    } else if action != Action::Status {
+                        self.checked = Some(SystemTime::now());
+                    }
                     if let Some(v) = &status.available
+                        && action == Action::Status
                         && self.mode != Mode::Off
                         && self.available() != Some(v)
                     {

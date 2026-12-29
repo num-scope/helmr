@@ -5,7 +5,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use helmr_client::updates::{Component, Mode};
 use std::{
     path::Path,
-    sync::mpsc,
+    sync::{Arc, OnceLock, mpsc},
     time::{Duration, Instant, SystemTime},
 };
 use velopack::{
@@ -25,6 +25,13 @@ struct SignedSource {
     base: String,
     key: VerifyingKey,
     agent: ureq::Agent,
+    core: Arc<OnceLock<BundledCore>>,
+}
+
+#[derive(Clone, serde::Deserialize)]
+struct BundledCore {
+    version: String,
+    protocol: u32,
 }
 
 #[derive(serde::Deserialize)]
@@ -59,6 +66,14 @@ impl SignedSource {
             })
         {
             return Err(invalid());
+        }
+        #[derive(serde::Deserialize)]
+        struct Metadata {
+            #[serde(rename = "Core")]
+            core: Option<BundledCore>,
+        }
+        if let Some(core) = serde_json::from_str::<Metadata>(&envelope.feed)?.core {
+            self.core.set(core).map_err(|_| invalid())?;
         }
         Ok(feed)
     }
@@ -112,10 +127,15 @@ impl UpdateSource for SignedSource {
 struct Package {
     manager: UpdateManager,
     info: Box<UpdateInfo>,
+    core: Option<BundledCore>,
     downloaded: bool,
 }
 
-fn check(download: bool, proxy: &crate::proxy::Settings) -> Result<Option<Package>, &'static str> {
+fn prepare(
+    selected: Option<Package>,
+    download: bool,
+    proxy: &crate::proxy::Settings,
+) -> Result<Outcome, &'static str> {
     let key = PUBLIC_KEY
         .and_then(|v| STANDARD.decode(v).ok())
         .and_then(|b| VerifyingKey::from_bytes(b.as_slice().try_into().ok()?).ok())
@@ -124,7 +144,9 @@ fn check(download: bool, proxy: &crate::proxy::Settings) -> Result<Option<Packag
         .filter(|v| v.starts_with("https://"))
         .ok_or(tr!("invalid-update-url"))?
         .trim_end_matches('/');
+    let core = Arc::new(OnceLock::new());
     let source = SignedSource {
+        core: core.clone(),
         base: base.to_owned(),
         agent: ureq::Agent::config_builder()
             .proxy(proxy.resolve(base, false)?)
@@ -134,34 +156,43 @@ fn check(download: bool, proxy: &crate::proxy::Settings) -> Result<Option<Packag
         key,
     };
     let manager = UpdateManager::new(source, None, None).map_err(|_| tr!("enable-updates-hint"))?;
-    let status = manager.check_for_updates().map_err(|e| match e {
-        Error::InvalidPackage(_) => tr!("signature-invalid"),
-        _ => tr!("update-check-failed"),
-    })?;
-    match status {
-        UpdateCheck::UpdateAvailable(info) => {
-            if download {
-                manager
-                    .download_updates(&info, None)
-                    .map_err(|_| tr!("download-failed"))?;
-            }
-            Ok(Some(Package {
-                manager,
-                info,
-                downloaded: download,
-            }))
+    let (info, core) = if let Some(package) = selected {
+        // Download the exact signed offer shown in Settings, using the current proxy.
+        (package.info, package.core)
+    } else {
+        let status = manager.check_for_updates().map_err(|e| match e {
+            Error::InvalidPackage(_) => tr!("signature-invalid"),
+            _ => tr!("update-check-failed"),
+        })?;
+        match status {
+            UpdateCheck::UpdateAvailable(info) => (info, core.get().cloned()),
+            UpdateCheck::NoUpdateAvailable => return Ok(Outcome::Checked(None)),
+            UpdateCheck::RemoteIsEmpty => return Err(tr!("release-unavailable")),
         }
-        UpdateCheck::NoUpdateAvailable => Ok(None),
-        UpdateCheck::RemoteIsEmpty => Err(tr!("release-unavailable")),
+    };
+    if download {
+        manager
+            .download_updates(&info, None)
+            .map_err(|_| tr!("download-failed"))?;
     }
+    Ok(Outcome::Checked(Some(Package {
+        manager,
+        info,
+        core,
+        downloaded: download,
+    })))
 }
 
-fn install(Package { manager, info, .. }: &Package) -> Result<(), &'static str> {
+fn install(
+    package: &Package,
+    proxy: &crate::proxy::Settings,
+    allow_core_change: bool,
+) -> Result<Outcome, &'static str> {
     use sha2::{Digest, Sha256};
     use velopack::locator::{LocationContext, auto_locate_app_manifest};
 
     // Velopack may reuse an already cached file. Recheck it before stopping the daemon.
-    let asset = &info.TargetFullRelease;
+    let asset = &package.info.TargetFullRelease;
     let dir = auto_locate_app_manifest(LocationContext::FromCurrentExe)
         .map_err(|_| tr!("update-folder-missing"))?
         .get_packages_dir();
@@ -173,6 +204,9 @@ fn install(Package { manager, info, .. }: &Package) -> Result<(), &'static str> 
     if size != asset.Size || !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(&asset.SHA256) {
         return Err(tr!("verification-failed"));
     }
+    if !allow_core_change && let Err(reason) = core::preserve(package.core.as_ref(), proxy) {
+        return Ok(Outcome::ConfirmCore(reason));
+    }
     let exe = std::env::current_exe().map_err(|_| tr!("executable-missing"))?;
     let mut cmd = std::process::Command::new(
         exe.with_file_name(format!("helmr-core{}", std::env::consts::EXE_SUFFIX)),
@@ -182,24 +216,44 @@ fn install(Package { manager, info, .. }: &Package) -> Result<(), &'static str> 
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    if !cmd.arg("stop-if-idle").status().is_ok_and(|s| s.success()) {
-        return Err(tr!("core-busy"));
-    }
-    manager
-        .apply_updates_and_restart(&**info)
-        .map_err(|_| tr!("updater-launch-failed"))
+    helmr_client::pause_for_update(true);
+    let result = if cmd.arg("stop-if-idle").status().is_ok_and(|s| s.success()) {
+        package
+            .manager
+            .apply_updates_and_restart(&*package.info)
+            .map(|()| Outcome::Restarting)
+            .map_err(|_| tr!("updater-launch-failed"))
+    } else {
+        Err(tr!("core-busy"))
+    };
+    helmr_client::pause_for_update(false);
+    result
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     Check,
+    Automatic,
     Download,
     Install,
+    InstallWithCore,
+}
+
+impl Action {
+    fn installing(self) -> bool {
+        matches!(self, Self::Install | Self::InstallWithCore)
+    }
+}
+
+enum Outcome {
+    Checked(Option<Package>),
+    ConfirmCore(&'static str),
+    Restarting,
 }
 
 struct Worker {
     action: Action,
-    result: mpsc::Receiver<Result<Option<Package>, &'static str>>,
+    result: mpsc::Receiver<Result<Outcome, &'static str>>,
 }
 
 #[derive(Default)]
@@ -213,6 +267,7 @@ pub struct Updates {
     package: Option<Package>,
     error: Option<&'static str>,
     reminder: Option<(String, Instant)>,
+    confirm_core: Option<&'static str>,
     blocked: Option<&'static str>,
 }
 
@@ -247,11 +302,9 @@ impl Updates {
             .find_map(|model| {
                 if !model.pending.is_empty()
                     || model.saving_bot
-                    || model
-                        .drafts
-                        .values()
-                        .chain(model.answers.values())
-                        .any(|text| !text.trim().is_empty())
+                    || !model.quotes.is_empty()
+                    || model.drafts.values().any(|text| !text.trim().is_empty())
+                    || model.answers.has_drafts()
                     || model.files.values().any(|files| !files.is_empty())
                 {
                     return Some(tr!("pending-drafts-warning"));
@@ -281,7 +334,9 @@ impl Updates {
             }
             self.initialized = true;
         }
-        self.core.tick(ui);
+        if !self.worker.as_ref().is_some_and(|w| w.action.installing()) {
+            self.core.tick(ui);
+        }
         if ENDPOINT.is_none() {
             return;
         }
@@ -295,8 +350,10 @@ impl Updates {
             let action = worker.action;
             self.worker = None;
             match result {
-                Ok(package) if action != Action::Install => {
-                    self.checked = Some(now);
+                Ok(Outcome::Checked(package)) => {
+                    if action != Action::Download {
+                        self.checked = Some(now);
+                    }
                     if let Some(new) = &package {
                         let version = &new.info.TargetFullRelease.Version;
                         let previous = self
@@ -309,7 +366,9 @@ impl Updates {
                             ui.waker().wake();
                         } else if !new.downloaded && previous.is_none() {
                             self.reminder = None;
-                            ui.toast(format!("Helmr {version} {}", tr!("app-available")));
+                            if action != Action::Check {
+                                ui.toast(format!("Helmr {version} {}", tr!("app-available")));
+                            }
                         }
                         if new.downloaded || previous != Some(true) {
                             self.package = package;
@@ -319,21 +378,30 @@ impl Updates {
                         self.package = None;
                     }
                 }
-                Ok(_) => {}
+                Ok(Outcome::ConfirmCore(reason)) => {
+                    self.confirm_core = Some(reason);
+                    self.reminder = self
+                        .package
+                        .as_ref()
+                        .map(|p| (p.info.TargetFullRelease.Version.clone(), Instant::now()));
+                    ui.waker().wake();
+                }
+                Ok(Outcome::Restarting) => {}
                 Err(message) => {
                     self.error = Some(message);
-                    if action == Action::Install {
+                    if action.installing() {
                         ui.toast(message);
                     }
                 }
             }
         }
-        if self.mode == Mode::Off {
+        if self.mode == Mode::Off || self.confirm_core.is_some() {
             return;
         }
         // Shared by all windows. Opening Settings must never start a second check.
         if self.next.is_none_or(|next| next <= now) {
-            self.start(ui, Action::Check, proxy);
+            self.next = Some(now + PERIOD);
+            self.start(ui, Action::Automatic, proxy);
         }
         if let Some(next) = self.next {
             ui.request_repaint_after(next.duration_since(now).unwrap_or_default());
@@ -344,7 +412,12 @@ impl Updates {
         if self.worker.is_some() {
             return;
         }
-        let package = if action == Action::Install {
+        let package = if action == Action::Download {
+            let Some(package) = self.package.as_ref().filter(|p| !p.downloaded) else {
+                return;
+            };
+            Some(package.clone())
+        } else if action.installing() {
             if self.blocked.is_some() || self.core.action().is_some() {
                 return;
             }
@@ -352,26 +425,25 @@ impl Updates {
                 return;
             };
             self.reminder = None;
+            self.confirm_core = None;
             // Keep the verified package available for retry if Core is busy.
             Some(package.clone())
         } else {
             None
         };
-        self.next = Some(SystemTime::now() + PERIOD);
-        let download = action == Action::Download || self.mode == Mode::Auto;
+        let download =
+            action == Action::Download || action == Action::Automatic && self.mode == Mode::Auto;
         let (tx, result) = mpsc::channel();
         self.worker = Some(Worker { action, result });
         self.error = None;
         let proxy = proxy.clone();
         let wake = ui.waker();
         std::thread::spawn(move || {
-            let result = if let Some(package) = package {
-                helmr_client::pause_for_update(true);
-                let result = install(&package);
-                helmr_client::pause_for_update(false);
-                result.map(|()| None)
-            } else {
-                check(download, &proxy)
+            let result = match package {
+                Some(p) if action.installing() => {
+                    install(&p, &proxy, action == Action::InstallWithCore)
+                }
+                selected => prepare(selected, download, &proxy),
             };
             let _ = tx.send(result);
             wake.wake();
@@ -385,10 +457,11 @@ fn release_feed_is_bound_to_the_platform_and_content() {
     let key = SigningKey::from_bytes(&[41; 32]);
     let source = SignedSource {
         base: String::new(),
+        core: Default::default(),
         agent: ureq::Agent::new_with_defaults(),
         key: key.verifying_key(),
     };
-    let feed = serde_json::json!({"Assets": [{
+    let feed = serde_json::json!({"Core":{"version":"1.1.0","protocol":1},"Assets": [{
         "PackageId": "Helmr", "Type": "Full", "Version": "1.2.3", "FileName": "Helmr-1.2.3-win-x64-full.nupkg",
         "Size": 512, "SHA256": "ab".repeat(32)
     }]}).to_string();
@@ -396,6 +469,13 @@ fn release_feed_is_bound_to_the_platform_and_content() {
     let signature = STANDARD.encode(key.sign(message.as_bytes()).to_bytes());
     let data = serde_json::json!({"feed":feed,"signature":signature}).to_string();
     assert!(source.verify(data.as_bytes(), "win-x64", "Helmr").is_ok());
+    assert_eq!(source.core.get().unwrap().version, "1.1.0");
+    let altered = data.replace("1.1.0", "2.0.0");
+    assert!(
+        source
+            .verify(altered.as_bytes(), "win-x64", "Helmr")
+            .is_err()
+    );
     assert!(
         source
             .verify(data.as_bytes(), "linux-x64", "Helmr")
