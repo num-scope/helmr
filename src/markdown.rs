@@ -542,7 +542,7 @@ impl Document {
                     }
                     Block::List(items) => {
                         // Share a text edge across all markers, widening only for long numbers.
-                        let font = cpui::Font::ui(body_size as f32);
+                        let font = cpui::Font::new(d::CHAT_FONT, body_size as f32);
                         let width = items
                             .iter()
                             .filter(|item| item.marker.ends_with('.'))

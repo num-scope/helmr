@@ -2,6 +2,7 @@ use crate::design::{self as d, Typography, radius, space};
 use crate::{I, Model, icon, sidebar::Navigation};
 use cpui::{Appearance, Color, Key, KeyCode, Options, Place, Shortcut, Theme, Ui, Window};
 pub(crate) mod agents;
+mod fonts;
 mod network;
 
 #[derive(Default, PartialEq, Eq, Hash, Clone, Copy)]
@@ -81,6 +82,7 @@ pub fn window() -> Window {
 #[derive(Default)]
 pub struct Panel {
     agent_host: Option<String>,
+    fonts: fonts::Picker,
     network: Option<network::Form>,
     pub(crate) updates: crate::updates::Updates,
     section: Section,
@@ -221,7 +223,8 @@ impl Panel {
         if !editing && !restarting && ui.input().preedit.is_empty() {
             if ui.shortcut_pressed(Shortcut::command('w')) {
                 self.dismiss = true;
-            } else if ui.take_key(Key::Escape) {
+            } else if ui.key_pressed(Key::Escape) {
+                ui.take_key(Key::Escape);
                 if self.recording.take().is_some() {
                     self.conflict.clear();
                 } else if !self.query.is_empty() {
@@ -263,10 +266,10 @@ impl Panel {
             m.prefs.settings.language.apply(ui);
             self.query.clear();
             ui.set_title(tr!("settings"));
-            ui.waker().wake();
         }
         if before != m.prefs.settings || previous_dark != m.prefs.dark {
             m.prefs.save();
+            ui.waker().wake();
         }
     }
 
@@ -473,7 +476,7 @@ impl Panel {
                                         &m.prefs.settings.proxy,
                                     );
                                 }
-                                Section::Appearance => appearance(ui, m),
+                                Section::Appearance => appearance(ui, m, &mut self.fonts),
                                 Section::Keys => self.shortcuts(ui, m),
                                 Section::Alerts => alerts(ui, m, notifications),
                                 Section::Machines => nav.machines.manage(ui, m, peers),
@@ -813,7 +816,7 @@ fn theme_preview(
         })
 }
 
-fn appearance(ui: &mut Ui, m: &mut Model) {
+fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
     let width = (ui.available_width() - (2 * space::MD) as f32) / 3.;
     let height =
         ((width * 10. / 16.).round() as i32).clamp(d::THEME_PREVIEW_MIN, d::THEME_PREVIEW_MAX);
@@ -875,8 +878,16 @@ fn appearance(ui: &mut Ui, m: &mut Model) {
             switch(ui, &mut s.colors, tr!("show-project-colors"));
         });
     });
-    heading(ui, tr!("text-and-zoom"));
+    heading(ui, tr!("layout-and-text"));
     block(ui, |ui| {
+        row(ui, tr!("full-width"), |ui| {
+            switch(ui, &mut s.full_width, tr!("full-width"));
+        });
+        ui.separator();
+        row(ui, tr!("interface-font"), |ui| {
+            fonts.show(ui, &mut s.ui_font);
+        });
+        ui.separator();
         row(ui, tr!("chat-font-size"), |ui| {
             if icon(ui, I::Minus, tr!("decrease-font-size")) {
                 s.body_size = (s.body_size - 1).max(13);

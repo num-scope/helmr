@@ -254,7 +254,7 @@ impl Media {
         let max = if small {
             d::WELCOME_MARK as f32
         } else {
-            ui.available_width().min(d::CONTENT_WIDTH as f32)
+            ui.available_width()
         };
         if let Some(entry) = self.cache.get(path) {
             if let Some(map) = entry {

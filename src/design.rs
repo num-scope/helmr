@@ -81,8 +81,44 @@ pub const TURN_SPACING: i32 = 16;
 pub const TURN_WIDTH: i32 = 38;
 pub const TURN_PREVIEW_WIDTH: i32 = 336;
 
+// The first extra stack keeps conversation text on the system face.
+pub const CHAT_FONT: cpui::FontKind = cpui::FontKind::Custom(0);
+
+pub fn fonts(name: &str) -> cpui::FontSet {
+    let mut fonts = cpui::FontSet::default();
+    if !name.is_empty() {
+        fonts.ui.push(cpui::FontSpec::Name(name.into()));
+        // SystemUi resolves to one face, so supply the platform's Chinese face
+        // before CPUI falls through to the selected interface font.
+        fonts.add(cpui::FontStack::proportional(vec![
+            cpui::FontSpec::Generic(cpui::GenericFamily::SystemUi),
+            #[cfg(target_os = "macos")]
+            cpui::FontSpec::Name("PingFang SC".into()),
+            #[cfg(target_os = "windows")]
+            cpui::FontSpec::Name("Microsoft YaHei".into()),
+            #[cfg(target_os = "linux")]
+            cpui::FontSpec::Name("Noto Sans CJK SC".into()),
+        ]));
+    }
+    fonts
+}
+
 pub fn narrow_sidebar(ui: &Ui) -> bool {
     ui.window_size().0 < (HOST_BRANCH_MIN + CHAT_MIN) as f32
+}
+
+pub fn spinner(ui: &mut Ui, size: i32, label: &str) {
+    let t = ui.theme();
+    // CPUI's spinner requests frames independently of the theme's transitions.
+    if t.motion > 0. {
+        ui.spinner().size(size).aria_label(label);
+    } else {
+        ui.icon(IconName::Hourglass)
+            .size(size)
+            .text_color(t.muted_foreground)
+            .aria_role(cpui::accesskit::Role::ProgressIndicator)
+            .aria_label(label);
+    }
 }
 
 pub fn apply(theme: &mut Theme) {

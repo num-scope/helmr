@@ -79,6 +79,7 @@ fn main() -> Result<(), cpui::Error> {
     };
     let options = Options::new("Helmr")
         .size(1240, 800)
+        .fonts(d::fonts(&prefs.settings.ui_font))
         .zoom(prefs.settings.zoom.clamp(85, 125) as f32 / 100.)
         .min_size(740, 500)
         .integrated_title_bar(true)
@@ -314,6 +315,13 @@ fn connect(ui: &mut Ui, prefs: Prefs) -> Model {
 
 impl App for Desktop {
     fn ui(&mut self, ui: &mut Ui) {
+        // All windows share the font cache. Repaint even text whose bounds stayed the same.
+        let revision = ui.font_system().revision();
+        let (width, height) = ui.window_size();
+        ui.custom_area(0, width, height)
+            .absolute()
+            .pointer_events_none()
+            .revision(revision);
         ui.set_toast_position(cpui::ToastPosition::TopCenter);
         if self.model.is_none() {
             let prefs = self.initial.take().unwrap();

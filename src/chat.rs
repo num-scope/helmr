@@ -13,6 +13,14 @@ use cpui::{Key, Response, Ui};
 use helmr_protocol::{Item, Kind, State, Status};
 use std::collections::{HashMap, HashSet};
 
+const COMPOSER_GAP: i32 = space::XS;
+
+fn page_column<'u, 'a>(ui: &'u mut Ui<'a>, full_width: bool) -> cpui::Container<'u, 'a> {
+    ui.column()
+        .w_fill()
+        .when(!full_width, |column| column.max_w(d::CONTENT_WIDTH))
+}
+
 #[derive(Default)]
 pub struct Chat {
     cache: HashMap<(String, String), (u64, bool, Document)>,
@@ -129,9 +137,7 @@ impl Chat {
                     .items_center()
                     .justify_center()
                     .children(|ui| {
-                        ui.column()
-                            .w_fill()
-                            .max_w(d::CONTENT_WIDTH)
+                        page_column(ui, m.prefs.settings.full_width)
                             .items_center()
                             .gap(space::XXL)
                             .pb(lift)
@@ -154,16 +160,21 @@ impl Chat {
                     });
             } else {
                 self.timeline(ui, m, &key, modal);
+                let pending = m.timelines.get(&key).and_then(|t| t.pending());
+                let ended = matches!(status, Status::Failed | Status::Closed);
+                let bottom = if pending.is_some() || ended {
+                    space::SM
+                } else {
+                    COMPOSER_GAP
+                };
                 ui.column()
                     .w_fill()
                     .items_center()
                     .px(space::XXL)
                     .pt(space::SM)
-                    .pb(space::SM)
+                    .pb(bottom)
                     .children(|ui| {
-                        ui.column()
-                            .w_fill()
-                            .max_w(d::CONTENT_WIDTH)
+                        page_column(ui, m.prefs.settings.full_width)
                             .gap(space::SM)
                             .children(|ui| {
                                 self.queue(ui, m, &key);
@@ -183,7 +194,7 @@ impl Chat {
                                         ui.text(tr!("working")).type_style(d::CAPTION).muted();
                                     });
                                 }
-                                if matches!(status, Status::Failed | Status::Closed) {
+                                if ended {
                                     ui.row().w_fill().gap(space::SM).items_center().children(
                                         |ui| {
                                             ui.text(if status == Status::Closed {
@@ -480,14 +491,13 @@ impl Chat {
         {
             m.interrupt();
         }
-        ui.column().w_fill().gap(space::XS).children(|ui| {
+        ui.column().w_fill().gap(COMPOSER_GAP).children(|ui| {
             let (_, card) = ui
                 .column()
                 .w_fill()
-                .bg(t.background)
+                .bg(t.background.mix(t.muted_foreground, 0.12))
                 .rounded(radius::BUBBLE)
-                .shadow_sm()
-                .border(1, t.border_strong)
+                .border(1, t.border)
                 .focus_within(|s| s.border(1, t.muted_foreground.alpha(0.65)))
                 .px(space::MD)
                 .pt(space::LG)
@@ -514,7 +524,11 @@ impl Chat {
                         tr!("reply-placeholder")
                     };
                     let r = ui.column().w_fill().px(space::XS).children(|ui| {
-                        ui.with_theme(t.with_font_size(m.prefs.settings.body_size), |ui| {
+                        let mut input = t.with_font_size(m.prefs.settings.body_size);
+                        if !t.is_dark() {
+                            input.muted_foreground = t.muted_foreground.mix(t.foreground, 0.2);
+                        }
+                        ui.with_theme(input, |ui| {
                             // Leave room for the tabs, welcome or conversation, and composer controls.
                             let mut height = ui.window_size().1 - 360.;
                             if has_input {
@@ -723,9 +737,8 @@ impl Chat {
                             .px(d::TURN_WIDTH + space::XS)
                             .items_center()
                             .children(|ui| {
-                                ui.column()
-                                    .w_fill()
-                                    .max_w(d::CONTENT_WIDTH)
+                                page_column(ui, m.prefs.settings.full_width)
+                                    .font(d::CHAT_FONT)
                                     .pt(top)
                                     .pb(space::MD)
                                     .gap(space::XS)

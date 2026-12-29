@@ -120,6 +120,8 @@ pub struct Settings {
     pub steer_followups: bool,
     pub hosts: Vec<String>,
     pub accent: usize,
+    pub full_width: bool,
+    pub ui_font: String,
     pub body_size: i32,
     pub notify_blocked: bool,
     pub notify_done: bool,
@@ -144,6 +146,8 @@ impl Default for Settings {
             steer_followups: false,
             hosts: Vec::new(),
             accent: 0,
+            full_width: false,
+            ui_font: String::new(),
             body_size: crate::d::BODY.size,
             notify_blocked: true,
             notify_done: true,
@@ -544,7 +548,11 @@ mod tests {
         .unwrap();
         prefs.init_workspace();
         assert_eq!(prefs.settings.view, View::Agents);
+        assert!(!prefs.settings.full_width);
+        assert!(prefs.settings.ui_font.is_empty());
         assert_eq!(prefs.settings.agent_order, AgentOrder::Recent);
+        prefs.settings.full_width = true;
+        prefs.settings.ui_font = "Menlo".into();
         prefs.settings.agent_order = AgentOrder::Space;
         prefs.settings.view = View::Bots;
         let w = &mut prefs.workspace;
@@ -576,6 +584,8 @@ mod tests {
         w.active_space = "other".into();
         assert!(w.visible_projects().is_empty());
         assert_eq!(restored.settings.body_size, 14);
+        assert!(restored.settings.full_width);
+        assert_eq!(restored.settings.ui_font, "Menlo");
         assert_eq!(restored.settings.view, View::Bots);
     }
 }
