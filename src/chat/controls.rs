@@ -53,6 +53,55 @@ fn effort_label(value: &str) -> &str {
     }
 }
 
+pub(super) fn switch_notice(ui: &mut Ui, change: &crate::models::SelectionChange) {
+    fn level(value: &Option<String>) -> &str {
+        value
+            .as_deref()
+            .map(effort_label)
+            .unwrap_or(tr!("selection-default"))
+    }
+    let from = &change.from;
+    let to = &change.to;
+    let line = |ui: &mut Ui, glyph: I, text: String| {
+        let color = ui.theme().muted_foreground;
+        let width = (ui.available_width() - (d::STATUS_ICON + space::SM) as f32).max(1.);
+        ui.row()
+            .w_fill()
+            .justify_center()
+            .items_center()
+            .gap(space::SM)
+            .children(|ui| {
+                ui.icon(glyph).size(d::STATUS_ICON).text_color(color);
+                ui.column().max_w(width).children(|ui| {
+                    ui.text(text)
+                        .text_align(cpui::Align::Center)
+                        .type_style(d::LABEL)
+                        .muted();
+                });
+            });
+    };
+    ui.column().w_fill().gap(space::XS).children(|ui| {
+        if from.model != to.model {
+            line(
+                ui,
+                I::ArrowLeftRight,
+                tr!("model-changed", from = &from.model, to = &to.model),
+            );
+        }
+        if from.effort != to.effort {
+            line(
+                ui,
+                I::Zap,
+                tr!(
+                    "reasoning-effort-changed",
+                    from = level(&from.effort),
+                    to = level(&to.effort)
+                ),
+            );
+        }
+    });
+}
+
 fn label(value: &str) -> &str {
     match value {
         "fast" => tr!("fast"),
@@ -292,6 +341,7 @@ impl Controls {
                 });
             });
         if let Some(choice) = selected {
+            let before = m.selection();
             m.prefs.remember_model(&choice);
             if fresh {
                 m.home_drafts.remove(&key);
@@ -321,6 +371,7 @@ impl Controls {
                     },
                 );
             }
+            m.selection_changed(before);
             m.error.clear();
             m.focus = true;
             return;
@@ -460,7 +511,11 @@ impl Controls {
             can_change,
         );
         if changes != RunSettings::default() {
+            let before = changes.effort.is_some().then(|| m.selection());
             m.change_settings(&provider, &model, changes);
+            if let Some(before) = before {
+                m.selection_changed(before);
+            }
             m.focus = true;
         }
     }

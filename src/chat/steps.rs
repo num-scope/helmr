@@ -48,6 +48,7 @@ pub(super) fn shimmer(ui: &mut Ui, label: &str, font: cpui::Font, left: i32, hei
 
 pub(super) enum Row<'a> {
     Task(&'a helmr_protocol::Summary),
+    PendingChange(&'a crate::models::SelectionChange),
     Message { item: &'a Item, stopped: bool },
     Steps(Vec<Step<'a>>),
     Stopped(&'a Item),
@@ -68,6 +69,7 @@ impl Row<'_> {
             Self::Review(items) => (2, &items[0].id),
             Self::Stopped(i) => (3, &i.id),
             Self::Task(s) => (4, &s.id),
+            Self::PendingChange(_) => (5, ""),
         }
     }
 }
@@ -358,11 +360,17 @@ impl Chat {
         &mut self,
         ui: &mut Ui,
         group: &[Step<'_>],
-        active: bool,
+        active_turn: Option<&str>,
+        following: &[Row<'_>],
         user: &mut HashSet<String>,
         size: i32,
     ) {
         let first = group[0].item;
+        let active = active_turn.is_some()
+            && active_turn == first.turn_id.as_deref()
+            && following
+                .iter()
+                .all(|row| matches!(row, Row::Task(_) | Row::PendingChange(_)));
         let key = format!("steps/{}/{}", first.session, first.id);
         let failures = group
             .iter()
@@ -416,11 +424,27 @@ impl Chat {
             s.item.state == State::Streaming
                 && matches!(s.item.kind, Kind::Progress | Kind::ToolCall)
         });
+        // Keep failed steps visible only until this turn has a successful reply.
+        let unanswered_failure = failures > 0
+            && !following
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Message { item, stopped } => Some((*item, *stopped)),
+                    _ => None,
+                })
+                .take_while(|(item, _)| item.turn_id == first.turn_id && item.kind != Kind::User)
+                .any(|(item, stopped)| {
+                    !stopped
+                        && item.kind == Kind::Assistant
+                        && item.state == State::Done
+                        && item.meta["phase"] != "commentary"
+                        && !item.meta["questions"].is_array()
+                });
         let expanded = fold(
             ui,
             user,
             &key,
-            active || failures > 0,
+            active || unanswered_failure,
             StepLabel {
                 title: &title,
                 state: if failures > 0 {
@@ -621,7 +645,7 @@ impl Chat {
             return;
         }
         let key = format!("item/{}/{}", i.session, i.id);
-        let show = failed || busy && matches!(i.kind, Kind::Progress | Kind::Plan);
+        let show = busy && matches!(i.kind, Kind::Progress | Kind::Plan);
         let label = StepLabel {
             title: &title,
             state: i.state,

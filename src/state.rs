@@ -42,6 +42,8 @@ pub struct Prefs {
     pub bot_names: HashMap<String, String>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub(crate) task_links: HashMap<String, TaskLink>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) model_changes: HashMap<String, HashMap<String, crate::models::SelectionChange>>,
     pub read: HashMap<String, u64>,
     pub selected: String,
 }
@@ -151,6 +153,7 @@ pub struct Model {
     dispatches: HashMap<String, delegation::Dispatch>,
     task_views: HashSet<String>,
     pub options: HashMap<String, helmr_protocol::TurnOptions>,
+    pub(crate) pending_changes: HashMap<String, crate::models::SelectionChange>,
     pub choices: HashMap<String, crate::bot::Preset>,
     pub capabilities: HashMap<String, helmr_protocol::Capabilities>,
     pub catalogs: HashMap<String, HashMap<String, crate::models::Catalog>>,
@@ -202,6 +205,7 @@ impl Model {
             task_views: HashSet::new(),
             choices: HashMap::new(),
             options: HashMap::new(),
+            pending_changes: HashMap::new(),
             capabilities: HashMap::new(),
             catalogs: HashMap::new(),
             completions: Default::default(),
@@ -554,6 +558,8 @@ impl Model {
 
     // Core can publish the closed summary before it replies to the sender.
     fn agent_closed(&mut self, session: &str) {
+        self.pending_changes.remove(session);
+        let had_changes = self.prefs.model_changes.remove(session).is_some();
         self.pending.remove(session);
         self.delegates.remove(session);
         self.task_views.remove(session);
@@ -568,7 +574,7 @@ impl Model {
             None
         };
         if self.summaries.remove(session).is_none() && !active {
-            if before != self.prefs.task_links.len() {
+            if had_changes || before != self.prefs.task_links.len() {
                 self.prefs.save();
             }
             return;
@@ -934,13 +940,27 @@ impl Model {
                                         self.error = tr!("chat-restored").into();
                                     }
                                 } else if r.ok && v["status"] != "not_found" {
-                                    if !(text.trim() == "/compact"
+                                    let receipt = v.get("result").unwrap_or(&v);
+                                    let compact = text.trim() == "/compact"
                                         && self
                                             .summaries
                                             .get(&key)
-                                            .is_some_and(|s| s.provider == "codex"))
+                                            .is_some_and(|s| s.provider == "codex");
+                                    if !compact
+                                        && receipt["queued"] != true
+                                        && receipt["steering"] != true
                                     {
                                         self.options.remove(&key);
+                                        if let Some(id) = receipt["item_id"].as_str()
+                                            && let Some(change) = self.pending_changes.remove(&key)
+                                        {
+                                            self.prefs
+                                                .model_changes
+                                                .entry(key.clone())
+                                                .or_default()
+                                                .insert(id.to_owned(), change);
+                                            self.prefs.save();
+                                        }
                                     }
                                     self.files.remove(&key);
                                     if self.drafts.get(&key) == Some(&text) {

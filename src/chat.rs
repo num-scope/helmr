@@ -165,7 +165,14 @@ impl Chat {
                                             .letter_spacing(0.3);
                                     }
                                 });
-                                ui.key("composer", |ui| self.composer(ui, m, status, modal, git));
+                                ui.column().w_fill().gap(space::SM).children(|ui| {
+                                    if let Some(change) = m.pending_changes.get(m.compose_key()) {
+                                        controls::switch_notice(ui, change);
+                                    }
+                                    ui.key("composer", |ui| {
+                                        self.composer(ui, m, status, modal, git)
+                                    });
+                                });
                             });
                     });
             } else {
@@ -887,6 +894,10 @@ impl Chat {
         let active = m.summaries.get(key).and_then(|s| s.active_turn_id.as_ref());
         let mut rows = steps::rows(&view.items, active.map(String::as_str), view.interrupted);
         tasks::insert(&mut rows, key, &m.prefs, &m.summaries);
+        if let Some(change) = m.pending_changes.get(key) {
+            rows.push(steps::Row::PendingChange(change));
+        }
+        let changes = m.prefs.model_changes.get(key);
         let mut visible = HashSet::new();
         let mut event = None;
         let mut share = None;
@@ -939,6 +950,9 @@ impl Chat {
                                     .children(|ui| {
                                         let size = m.prefs.settings.body_size;
                                         match &rows[row] {
+                                            steps::Row::PendingChange(change) => {
+                                                controls::switch_notice(ui, change);
+                                            }
                                             steps::Row::Task(task) => {
                                                 let timeline = m.timelines.get(&task.id);
                                                 if matches!(
@@ -965,6 +979,16 @@ impl Chat {
                                                 }
                                             }
                                             steps::Row::Message { item, stopped } => {
+                                                if item.kind == Kind::User
+                                                    && let Some(change) =
+                                                        changes.and_then(|v| v.get(&item.id))
+                                                {
+                                                    ui.column().w_fill().pb(space::XL).children(
+                                                        |ui| {
+                                                            controls::switch_notice(ui, change);
+                                                        },
+                                                    );
+                                                }
                                                 if self.message(ui, item, size, *stopped, can_share)
                                                 {
                                                     share =
@@ -986,15 +1010,11 @@ impl Chat {
                                                 );
                                             }
                                             steps::Row::Steps(group) => {
-                                                let running = active.is_some()
-                                                    && active == group[0].item.turn_id.as_ref()
-                                                    && rows[row + 1..]
-                                                        .iter()
-                                                        .all(|r| matches!(r, steps::Row::Task(_)));
                                                 self.steps(
                                                     ui,
                                                     group,
-                                                    running,
+                                                    active.map(String::as_str),
+                                                    &rows[row + 1..],
                                                     &mut m.expanded,
                                                     size,
                                                 );

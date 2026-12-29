@@ -69,7 +69,79 @@ pub struct Catalog {
     pub error: Option<String>,
 }
 
+#[derive(PartialEq, Serialize, Deserialize)]
+pub(crate) struct Selection {
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SelectionChange {
+    pub from: Selection,
+    pub to: Selection,
+}
+
 impl Model {
+    pub(crate) fn selection(&self) -> Selection {
+        let session = self.summaries.get(&self.prefs.selected);
+        let choice = self.choice();
+        let provider = session
+            .map(|s| s.provider.as_str())
+            .or_else(|| choice.map(|c| c.provider.as_str()))
+            .unwrap_or_default();
+        let model = self.composer_model();
+        let effort = self
+            .composer_settings(model)
+            .and_then(|s| s.effort)
+            .or_else(|| model?.controls.default_effort.clone());
+        let name = if let Some(m) = model {
+            let folder = &self.prefs.folder;
+            if self.catalog(provider, folder).is_some_and(|catalog| {
+                catalog.models.iter().any(|other| {
+                    other.name == m.name && (other.id != m.id || other.source != m.source)
+                })
+            }) {
+                model_label(crate::provider_name(provider), &m.id, Some(&m.source))
+            } else if session.is_none()
+                && self.providers.iter().any(|p| {
+                    p != provider
+                        && self.catalog(p, folder).is_some_and(|catalog| {
+                            catalog.models.iter().any(|other| other.name == m.name)
+                        })
+                })
+            {
+                format!("{} · {}", m.name, crate::provider_name(provider))
+            } else {
+                m.name.clone()
+            }
+        } else if provider == "fake" {
+            tr!("mock-model").to_owned()
+        } else {
+            session
+                .and_then(|s| s.model.clone())
+                .or_else(|| choice.map(|c| c.model.clone()))
+                .unwrap_or_default()
+        };
+        Selection {
+            model: name,
+            effort,
+        }
+    }
+
+    pub(crate) fn selection_changed(&mut self, before: Selection) {
+        let to = self.selection();
+        if before == to || before.model.is_empty() {
+            return;
+        }
+        let key = self.compose_key().to_owned();
+        // Only the final choice will be sent with the next message.
+        let from = self.pending_changes.remove(&key).map_or(before, |c| c.from);
+        if from != to {
+            self.pending_changes
+                .insert(key, SelectionChange { from, to });
+        }
+    }
+
     pub fn is_bot_chat(&self) -> bool {
         self.choice().is_some_and(|c| !c.id.is_empty())
             || self
