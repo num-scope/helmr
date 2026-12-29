@@ -59,12 +59,10 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           elif [[ -n "$REQUEST" ]]; then
             ref="$REQUEST"
-          elif [[ "$BRANCH" == main ]] && git ls-remote --exit-code --tags "https://github.com/$repo.git" "refs/tags/$pin" >/dev/null; then
-            ref="$pin"
           elif git ls-remote --exit-code --heads "https://github.com/$repo.git" "refs/heads/$BRANCH" >/dev/null; then
-            ref="$BRANCH"
+            ref="refs/heads/$BRANCH"
           else
-            ref=main
+            ref=refs/heads/main
           fi
           sha=$(gh api "repos/$repo/commits/$(jq -rn --arg ref "$ref" '$ref|@uri')" --jq .sha)
           [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
