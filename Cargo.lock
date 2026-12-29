@@ -1412,6 +1412,7 @@ dependencies = [
  "helmr-client",
  "helmr-protocol",
  "html5gum",
+ "image-webp",
  "imagesize",
  "mathra",
  "mermaid-rs-renderer",

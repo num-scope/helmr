@@ -10,6 +10,7 @@
     <link rel="icon" href="/assets/helmr.svg">
     <link rel="preload" as="image" href="/assets/hero-garden.webp">
     <link rel="stylesheet" href="/src/styles.css">
+    <link rel="stylesheet" href="/src/demo.css">
     <script type="module" src="/src/main.js"></script>
   </head>
   <body id="top">
@@ -55,10 +56,10 @@
             </a>
           </div>
         </div>
-        <a class="shot" href="assets/spaces.webp" aria-label="放大查看 Helmr 空间视图">
-          <img src="/assets/spaces.webp" width="2080" height="1296" fetchpriority="high"
-               alt="Helmr 空间视图，左侧按项目和工作树排列多个智能体会话，右侧是新对话和模型选择入口">
-        </a>
+        <section class="shot" id="demo" aria-label="Helmr 交互预览，使用本地示例数据">
+          <div id="desktop"></div>
+          <noscript><img src="/assets/spaces.webp" width="2080" height="1296" alt="Helmr 空间视图"></noscript>
+        </section>
         <div class="providers" data-reveal>
           <p>继续使用你熟悉的编程智能体</p>
           <ul>

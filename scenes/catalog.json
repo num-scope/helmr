@@ -1,0 +1,157 @@
+{
+  "代码审阅": [
+    {"key": "review", "label": "完整对话"},
+    {"key": "diff", "label": "行内差异", "expand": ["review/demo/11/true/0/src/search.rs"], "messages": "steps"},
+    {"key": "result", "label": "本轮变更", "messages": "steps"},
+    {"key": "testdiff", "label": "测试文件差异", "expand": ["review/demo/11/true/1/tests/search.rs"], "messages": "steps"},
+    {"key": "docdiff", "label": "文档差异", "expand": ["review/demo/11/true/2/docs/search.md"], "messages": "steps"},
+    {"key": "full", "label": "展开文件列表与补丁", "expand": ["review/demo/11/true/0/src/search.rs", "review/demo/11/true"], "press": [], "h": 848, "messages": "steps"},
+    {"key": "more", "label": "展开全部文件", "expand": ["review/demo/11/true"], "messages": "steps"},
+    {"key": "added", "label": "新增文件", "expand": ["review/demo/11/true", "review/demo/11/true/3/tests/fixtures/rapid.txt"], "messages": "steps"}
+  ],
+  "任务进度": [
+    {"key": "execution", "label": "完整对话"},
+    {"key": "plan", "label": "执行计划与思考", "status": "working"},
+    {"key": "planfold", "label": "折叠执行计划", "status": "working", "expand": ["-item/demo/2"], "messages": "plan"},
+    {"key": "thoughtfold", "label": "收起思考摘要", "status": "working", "expand": ["-item/demo/3"], "messages": "plan"},
+    {"key": "bothfold", "label": "只保留状态", "status": "working", "expand": ["-item/demo/2", "-item/demo/3"], "messages": "plan"},
+    {"key": "busy", "label": "收起全部步骤", "status": "working", "expand": ["-steps/demo/2"], "messages": "plan"},
+    {"key": "stream", "label": "流式回复", "status": "working"},
+    {"key": "queue", "label": "排队与追加消息", "status": "working", "queue": [{"id": "q", "text": "顺便把文档中的时间也改成 240 ms。"}], "draft": "再检查一下粘贴多行文本的情况。", "messages": "plan"},
+    {"key": "elapsed", "label": "总耗时与步骤数", "expand": ["steps/demo/2"]}
+  ],
+  "交互确认": [
+    {"key": "decision", "label": "完整对话"},
+    {"key": "ask", "label": "等待用户选择", "status": "blocked"},
+    {"key": "answered", "label": "已选择回答", "status": "blocked", "press": ["立即清空"], "messages": "ask"},
+    {"key": "later", "label": "选择另一项", "status": "blocked", "press": ["等到下一次搜索"], "messages": "ask"}
+  ],
+  "图表与数据": [
+    {"key": "report", "label": "完整对话"},
+    {"key": "table", "label": "表格与对齐", "title": "搜索开发笔记"},
+    {"key": "flow", "label": "Mermaid 流程图", "title": "搜索开发笔记", "press": []},
+    {"key": "flowsrc", "label": "图表源码", "title": "搜索开发笔记", "press": ["源码"], "messages": "flow"},
+    {"key": "zoom", "label": "放大图表", "title": "搜索开发笔记", "press": ["放大预览"], "messages": "flow"},
+    {"key": "zoomout", "label": "缩小图表", "title": "搜索开发笔记", "press": ["放大预览", "缩小"], "messages": "flow"},
+    {"key": "scale", "label": "缩放图表", "title": "搜索开发笔记", "press": ["放大预览", "放大"], "messages": "flow"},
+    {"key": "sequence", "label": "Mermaid 时序图", "title": "搜索开发笔记"},
+    {"key": "svg", "label": "SVG 图形", "title": "搜索开发笔记"}
+  ],
+  "新建对话": [
+    {"key": "new", "label": "新建对话", "fresh": true, "draft": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"key": "empty", "label": "空白输入框", "fresh": true, "draft": ""},
+    {"key": "multiline", "label": "多行输入", "fresh": true, "draft": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。\n\n请注意以下情况\n1. 连续输入只触发一次搜索\n2. 清空时立即清除结果\n3. 加一个 239 ms 的边界断言"},
+    {"key": "longdraft", "label": "超长输入", "fresh": true, "h": 880}
+  ],
+  "智能体思考": [
+    {"key": "pi", "label": "Pi 思考状态", "agent": "pi", "status": "working"},
+    {"key": "grok", "label": "Grok 思考状态", "agent": "grok", "status": "working", "messages": "pi"}
+  ],
+  "执行过程": [
+    {"key": "completedplan", "label": "回看已完成计划", "expand": ["steps/demo/2", "item/demo/2"], "h": 1060, "messages": "steps"},
+    {"key": "steps", "label": "展开处理过程", "expand": ["steps/demo/2"], "h": 970},
+    {"key": "reason", "label": "回看思考摘要", "expand": ["steps/demo/2", "item/demo/3"], "h": 1030, "messages": "steps"},
+    {"key": "stepdiff", "label": "单步文件变更", "expand": ["steps/demo/2", "item/demo/7"], "h": 1170, "messages": "steps"}
+  ],
+  "文件探索": [
+    {"key": "search", "label": "搜索结果", "expand": ["steps/demo/2", "explore/demo/2", "item/demo/2"]},
+    {"key": "explore", "label": "文件探索", "expand": ["steps/demo/2", "explore/demo/2"]},
+    {"key": "read", "label": "读取文件", "expand": ["steps/demo/2", "explore/demo/2", "item/demo/3"]},
+    {"key": "listing", "label": "查看目录", "expand": ["steps/demo/2", "explore/demo/2", "item/demo/4"]}
+  ],
+  "命令与工具": [
+    {"key": "command", "label": "命令与输出", "expand": ["steps/demo/2", "item/demo/2"]},
+    {"key": "logs", "label": "长日志滚动", "expand": ["item/demo/2"], "status": "working"},
+    {"key": "mcp", "label": "MCP 工具调用", "expand": ["steps/demo/2", "item/demo/2"]},
+    {"key": "tools", "label": "其他工具类型", "expand": ["steps/demo/2", "item/demo/4"]}
+  ],
+  "请求授权": [
+    {"key": "approve", "label": "命令授权", "agent": "codex", "status": "blocked"},
+    {"key": "editok", "label": "文件修改授权", "agent": "codex", "status": "blocked"},
+    {"key": "toolok", "label": "工具调用授权", "agent": "grok", "status": "blocked"},
+    {"key": "deny", "label": "拒绝执行"}
+  ],
+  "停止与异常": [
+    {"key": "stop", "label": "中途停止", "expand": ["steps/demo/2", "item/demo/3"], "stopped": true},
+    {"key": "stopwork", "label": "工具运行时停止", "expand": ["steps/demo/2", "item/demo/3"], "stopped": true},
+    {"key": "failed", "label": "命令失败"},
+    {"key": "offline", "label": "会话异常", "status": "failed"}
+  ],
+  "文件操作": [
+    {"key": "rename", "label": "重命名与二进制文件", "expand": ["review/demo/3/true/0/src/search.rs"]},
+    {"key": "deleted", "label": "删除文件", "expand": ["review/demo/3/true/1/src/legacy.rs"], "messages": "rename"},
+    {"key": "multiple", "label": "连续修改同一文件", "expand": ["review/demo/2/true/0/src/search.rs"], "h": 940},
+    {"key": "fragment", "label": "局部替换", "agent": "pi", "expand": ["review/demo/2/true/0/src/search.rs"]},
+    {"key": "truncated", "label": "大补丁与截断", "expand": ["review/demo/2/true/0/tests/data.json"], "h": 920},
+    {"key": "reverted", "label": "撤回全部修改", "expand": ["steps/demo/2"]}
+  ],
+  "Markdown 正文": [
+    {"key": "lists", "label": "列表与任务清单", "title": "搜索开发笔记"},
+    {"key": "text", "label": "标题、强调与引用", "title": "搜索开发笔记"},
+    {"key": "align", "label": "多位编号与换行", "title": "搜索开发笔记"},
+    {"key": "alerts", "label": "提示与警告", "title": "搜索开发笔记", "h": 900},
+    {"key": "math", "label": "行内公式与独立公式", "title": "搜索开发笔记"}
+  ],
+  "代码块": [
+    {"key": "wrap", "label": "长行自动换行", "title": "搜索开发笔记", "press": ["行号", "自动换行"], "messages": "code"},
+    {"key": "code", "label": "代码高亮", "title": "搜索开发笔记", "press": []},
+    {"key": "numbers", "label": "显示行号", "title": "搜索开发笔记", "press": ["行号"], "messages": "code"},
+    {"key": "wraponly", "label": "换行与隐藏行号", "title": "搜索开发笔记", "press": ["自动换行"], "messages": "code"},
+    {"key": "collapse", "label": "折叠代码", "title": "搜索开发笔记", "press": ["折叠代码块"], "messages": "code"},
+    {"key": "fence", "label": "补丁代码块", "title": "搜索开发笔记"}
+  ],
+  "HTML 预览": [
+    {"key": "htmlview", "label": "HTML 静态预览", "title": "搜索开发笔记", "press": ["静态预览"], "messages": "html"},
+    {"key": "html", "label": "HTML 源码", "title": "搜索开发笔记", "press": []},
+    {"key": "fallback", "label": "无法预览时显示源码", "title": "搜索开发笔记"}
+  ],
+  "文件链接": [
+    {"key": "refs", "label": "文件定位", "title": "搜索开发笔记"},
+    {"key": "refscode", "label": "VS Code 文件定位", "editor": "code", "messages": "refs"},
+    {"key": "refscursor", "label": "Cursor 文件定位", "editor": "cursor", "messages": "refs"},
+    {"key": "refsbasic", "label": "无法定位时打开文件", "arg": "file", "editor": "custom", "messages": "refs"}
+  ],
+  "图片与附件": [
+    {"key": "attachment", "label": "用户附件"},
+    {"key": "localshow", "label": "内联图片", "title": "搜索开发笔记", "press": ["预览图片"], "messages": "local"},
+    {"key": "local", "label": "本地图片", "title": "搜索开发笔记"},
+    {"key": "localzoom", "label": "图片查看器", "title": "搜索开发笔记", "press": ["预览图片", "放大预览"], "messages": "local"},
+    {"key": "remote", "label": "远程图片", "title": "搜索开发笔记"},
+    {"key": "missing", "label": "图片不可用", "title": "搜索开发笔记", "press": ["预览图片"]}
+  ],
+  "工具图片": [
+    {"key": "toolopen", "label": "查看工具图片", "expand": ["steps/demo/2", "item/demo/2"], "press": ["预览工具图片"], "h": 878, "messages": "toolpic"},
+    {"key": "toolpic", "label": "工具返回图片", "expand": ["steps/demo/2", "item/demo/2"], "press": [], "h": 878},
+    {"key": "toolzoom", "label": "放大工具图片", "expand": ["steps/demo/2", "item/demo/2"], "press": ["预览工具图片", "放大预览"], "h": 878, "messages": "toolpic"},
+    {"key": "over", "label": "图片超出限制", "expand": ["steps/demo/2", "item/demo/2"]}
+  ],
+  "对话时间线": [
+    {"key": "hover", "label": "时间线悬停卡片", "press": ["~跳转到第 5 轮提问"]},
+    {"key": "timeline", "label": "多轮时间线", "press": [], "messages": "hover"},
+    {"key": "jump", "label": "跳转到历史提问", "press": ["跳转到第 5 轮提问"], "messages": "hover"},
+    {"key": "dense", "label": "长对话时间线", "title": "使用体验检查"}
+  ],
+  "窗口与字号": [
+    {"key": "narrow", "label": "窄窗口与侧栏", "expand": ["review/demo/11/true/0/src/search.rs"], "w": 780, "h": 810, "mini": false, "messages": "steps"},
+    {"key": "small", "label": "窄窗口审阅", "expand": ["review/demo/11/true/0/src/search.rs"], "w": 780, "h": 810, "mini": true, "messages": "steps"},
+    {"key": "minimum", "label": "最小窗口", "status": "working", "w": 740, "h": 500, "messages": "plan"},
+    {"key": "largefont", "label": "大号正文", "size": 21, "w": 980}
+  ],
+  "编辑器选择": [
+    {"key": "choose", "label": "切换外部编辑器", "preferences": true, "w": 858, "h": 580, "press": ["外部编辑器"]},
+    {"key": "editor", "label": "选择外部编辑器", "preferences": true, "w": 858, "h": 580},
+    {"key": "editorcode", "label": "VS Code", "preferences": true, "w": 858, "h": 580, "editor": "code"},
+    {"key": "editorcursor", "label": "Cursor", "preferences": true, "w": 858, "h": 580, "editor": "cursor"},
+    {"key": "custom", "label": "自定义程序", "preferences": true, "w": 858, "h": 580, "editor": "custom"},
+    {"key": "format", "label": "可选行号参数", "preferences": true, "w": 858, "h": 580, "press": ["行号参数"], "editor": "custom"},
+    {"key": "basic", "label": "仅打开文件", "preferences": true, "w": 858, "h": 580, "arg": "file", "editor": "custom"},
+    {"key": "goto", "label": "使用 --goto 参数", "preferences": true, "w": 858, "h": 580, "arg": "goto", "editor": "custom"},
+    {"key": "plus", "label": "使用 +行 参数", "preferences": true, "w": 858, "h": 580, "arg": "plus", "editor": "custom"}
+  ],
+  "项目菜单": [
+    {"key": "menuwinc", "label": "默认右键菜单", "menu": true, "messages": "steps"},
+    {"key": "projectmenu", "label": "项目右键菜单", "menu": true, "editor": "code", "messages": "steps"},
+    {"key": "menucursor", "label": "使用 Cursor 打开", "menu": true, "editor": "cursor", "messages": "steps"},
+    {"key": "menucustom", "label": "使用自定义编辑器打开", "menu": true, "editor": "custom", "messages": "steps"}
+  ]
+}

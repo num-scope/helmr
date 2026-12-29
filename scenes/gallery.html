@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Helmr · 对话场景</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090a0d;
+      --bar: #16171b;
+      --line: #303139;
+      --muted: #aaaab7;
+      --ink: #f4f4f7;
+      --select: #302d43;
+      --accent: #cdc5ff;
+      font: 14px/1.4 system-ui, sans-serif;
+    }
+    :root.light {
+      color-scheme: light;
+      --bg: #e9eaf0;
+      --bar: #fafafd;
+      --line: #d6d7df;
+      --muted: #656675;
+      --ink: #20212b;
+      --select: #ebe6ff;
+      --accent: #6252c2;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; display: flex; flex-direction: column; height: 100dvh; background: var(--bg); color: var(--ink); }
+    header, nav, footer { display: flex; align-items: center; gap: 8px; }
+    header, footer { flex: none; padding: 12px 22px; background: var(--bar); }
+    header { border-bottom: 1px solid var(--line); }
+    strong { font-size: 19px; margin-right: 14px; letter-spacing: -.035em; }
+    nav { flex: 1; min-width: 0; justify-content: center; }
+    select { min-width: 0; }
+    footer { justify-content: space-between; border-top: 1px solid var(--line); font-size: 13px; }
+    footer, output { color: var(--muted); font-variant-numeric: tabular-nums; }
+    select, button, a { min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; color: inherit; font: inherit; background: var(--bar); cursor: pointer; }
+    button:hover, a:hover, [aria-pressed=true] { background: var(--select); color: var(--accent); }
+    a { display: inline-flex; align-items: center; text-decoration: none; }
+    main { flex: 1; display: flex; overflow: auto; container-type: size; }
+    img { flex: none; display: block; margin: auto; box-shadow: 0 0 0 1px var(--line); }
+    main.fit img { width: min(100%, var(--w), var(--ratio)); height: auto; }
+    @media (max-width: 880px) {
+      header { flex-wrap: wrap; }
+      strong { margin-right: auto; }
+      nav { flex-basis: 100%; order: 1; gap: 4px; }
+      #group { flex: 1; max-width: 150px; }
+      #scene { flex: 1.4; max-width: 320px; }
+      header, footer { padding: 8px; }
+      select, button, a { padding: 0 8px; }
+      footer span { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Helmr</strong>
+    <nav aria-label="浏览场景">
+      <button id="prev" aria-label="上一个场景">←</button>
+      <select id="group" aria-label="选择场景"></select>
+      <select id="scene" aria-label="选择状态"></select>
+      <button id="next" aria-label="下一个场景">→</button>
+    </nav>
+    <button id="fit" aria-pressed="false">适应窗口</button>
+    <button id="native" aria-pressed="true">1:1</button>
+    <button id="theme">浅色</button>
+    <a id="save" download>原图</a>
+  </header>
+  <main tabindex="0" aria-label="客户端窗口"><img alt=""></main>
+  <footer>
+    <output id="number"></output>
+    <span>← → 切换场景　·　D 切换主题　·　1 原尺寸　·　0 适应窗口</span>
+    <output id="dimensions"></output>
+  </footer>
+  <script>
+    const scenes = __SCENES__;
+    const $ = id => document.getElementById(id);
+    const screen = document.querySelector("main");
+    const image = screen.querySelector("img");
+    const group = $("group"), scene = $("scene");
+    const groups = [...new Set(scenes.map(s => s.group))];
+    for (const name of groups) group.add(new Option(name, name));
+    let current;
+    let light = false;
+    function show(index) {
+      const s = scenes[index];
+      if (scenes[current]?.group !== s.group) {
+        group.value = s.group;
+        scene.replaceChildren();
+        scenes.forEach((other, i) => {
+          if (other.group === s.group) scene.add(new Option(other.label, i));
+        });
+      }
+      current = index;
+      scene.value = current;
+      document.documentElement.classList.toggle("light", light);
+      document.title = s.group + " · " + s.label + " · Helmr";
+      $("theme").textContent = light ? "深色" : "浅色";
+      $("number").textContent = "场景 " + (group.selectedIndex + 1) + "/" + groups.length
+        + "　·　状态 " + (scene.selectedIndex + 1) + "/" + scene.length;
+      $("dimensions").textContent = s.w + " × " + s.h + "　@2x";
+      image.alt = s.group + " · " + s.label;
+      image.width = s.w;
+      image.height = s.h;
+      image.style.setProperty("--w", s.w + "px");
+      image.style.setProperty("--ratio", 100 * s.w / s.h + "cqh");
+      image.src = "home/views/" + s.key + (light ? "-light.webp" : "-dark.webp");
+      $("save").href = image.src;
+      screen.scrollTo(0, 0);
+      history.replaceState(null, "", "#" + s.key + (light ? "-light" : ""));
+    }
+    function resize(fit) {
+      screen.classList.toggle("fit", fit);
+      $("fit").setAttribute("aria-pressed", fit);
+      $("native").setAttribute("aria-pressed", !fit);
+      screen.scrollTo(0, 0);
+    }
+    function step(delta) {
+      const name = groups[(group.selectedIndex + delta + groups.length) % groups.length];
+      show(scenes.findIndex(s => s.group === name));
+    }
+    group.onchange = () => step(0);
+    scene.onchange = () => show(Number(scene.value));
+    $("prev").onclick = () => step(-1);
+    $("next").onclick = () => step(1);
+    $("theme").onclick = () => { light = !light; show(current); };
+    $("native").onclick = () => resize(false);
+    $("fit").onclick = () => resize(true);
+    document.addEventListener("keydown", event => {
+      if (event.target.tagName === "SELECT" || event.altKey || event.metaKey || event.ctrlKey) return;
+      const action = { arrowleft: "prev", arrowright: "next", "0": "fit", "1": "native", d: "theme" }[event.key.toLowerCase()];
+      if (action) {
+        event.preventDefault();
+        $(action).click();
+      }
+    });
+    function readHash() {
+      light = location.hash.endsWith("-light");
+      const key = location.hash.slice(1).replace(/-light$/, "");
+      show(Math.max(0, scenes.findIndex(s => s.key === key)));
+    }
+    window.addEventListener("hashchange", readHash);
+    readHash();
+  </script>
+</body>
+</html>

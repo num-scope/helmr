@@ -4,7 +4,13 @@ mod actions;
 mod agent;
 mod bot;
 mod chat;
+#[cfg(not(all(test, feature = "scenes")))]
 use helmr_client as client;
+#[cfg(all(test, feature = "scenes"))]
+#[path = "../scenes/render.rs"]
+mod scenes;
+#[cfg(all(test, feature = "scenes"))]
+use scenes::client;
 mod design;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dev;
@@ -369,6 +375,34 @@ impl App for Desktop {
         }
         self.notifications.dispatch(ui, m, true);
         self.nav.git.update(ui, m);
+        let modal = self.workspace(ui);
+        let m = self.model.as_mut().unwrap();
+        m.flush_workspace();
+        if let Some(local) = self.inactive.get_mut("")
+            && local.prefs.settings.hosts != m.prefs.settings.hosts
+        {
+            local
+                .prefs
+                .settings
+                .hosts
+                .clone_from(&m.prefs.settings.hosts);
+            local.prefs.save();
+            local.flush_workspace();
+        }
+        #[cfg(all(debug_assertions, target_os = "macos"))]
+        dev::reload(
+            ui,
+            modal,
+            std::iter::once(&*m).chain(self.inactive.values()),
+        );
+        #[cfg(not(all(debug_assertions, target_os = "macos")))]
+        let _ = modal;
+    }
+}
+
+impl Desktop {
+    fn workspace(&mut self, ui: &mut Ui) -> bool {
+        let m = self.model.as_mut().unwrap();
         let t = ui.theme();
         let preferences = ui.is_window_open(settings::window());
         let modal = preferences
@@ -474,23 +508,6 @@ impl App for Desktop {
                         }
                     });
             });
-        m.flush_workspace();
-        if let Some(local) = self.inactive.get_mut("")
-            && local.prefs.settings.hosts != m.prefs.settings.hosts
-        {
-            local
-                .prefs
-                .settings
-                .hosts
-                .clone_from(&m.prefs.settings.hosts);
-            local.prefs.save();
-            local.flush_workspace();
-        }
-        #[cfg(all(debug_assertions, target_os = "macos"))]
-        dev::reload(
-            ui,
-            modal,
-            std::iter::once(&*m).chain(self.inactive.values()),
-        );
+        modal
     }
 }

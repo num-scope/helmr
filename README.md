@@ -29,4 +29,10 @@ macOS 上可用 `./scripts/dev-macos.sh` 开启自动重载。
 
 文档源文件位于 [apps/docs/content/docs](./apps/docs/content/docs)。`pnpm build:landing` 将官网和文档一起构建到 `apps/landing/dist`，Cloudflare Pages 另从 [functions](./functions) 部署更新接口。
 
-首屏云景来自 [Pix 落地页](https://github.com/num-scope/pix/tree/main/apps/landing)，产品截图使用示例数据渲染。
+首屏云景来自 [Pix 落地页](https://github.com/num-scope/pix/tree/main/apps/landing)。首页的交互预览和桌面端场景共用[示例对话](./scenes/featured.mjs)。预览中的输入和操作只在当前页面生效，不会连接智能体或执行命令。
+
+## 对话场景
+
+在仓库根目录运行 `pnpm scenes`，打开生成的 `target/previews/scenes/index.html`。左右方向键切换场景，第二个下拉框查看同一场景的不同状态。按 `D` 切换深浅主题，按 `1` 查看原尺寸，按 `0` 适应窗口。
+
+完整场景使用 [示例数据](./scenes) 和客户端的原生组件在本地离屏渲染，沿用桌面端的构建依赖，无需启动后台服务。已有全部截图时，`pnpm scenes --reuse` 可直接重建浏览页面。

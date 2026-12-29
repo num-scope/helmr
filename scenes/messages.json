@@ -1,0 +1,277 @@
+{
+  "plan": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "plan", "text": "执行计划", "meta": {"plan": [{"step": "检查搜索入口和现有测试", "status": "completed"}, {"step": "调整防抖时间，保留即时清空", "status": "inProgress"}, {"step": "验证快速输入和空查询", "status": "pending"}]}, "state": "streaming"},
+    {"kind": "progress", "text": "输入变化时，`SearchBox` 会重置计时器。只改 **非空查询** 的等待时间，清空输入框仍然立即生效。", "state": "streaming"}
+  ],
+  "stream": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "tool_call", "text": "rg -n DEBOUNCE_MS src", "meta": {"title": "搜索 DEBOUNCE_MS", "type": "commandExecution", "activity": "search"}},
+    {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
+    {"kind": "tool_call", "text": "ls tests", "meta": {"title": "查看目录 tests", "type": "commandExecution", "activity": "listFiles"}},
+    {"kind": "assistant", "text": "已找到搜索入口。这里可以把等待时间封装成常量。\n\n~~~rust\nconst DEBOUNCE_MS: u64 = 240;\n\nfn ready(elapsed: Duration) -> bool {\n    elapsed >= Duration::from_millis(DEBOUNCE_MS)", "state": "streaming"}
+  ],
+  "pi": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "progress", "meta": {"activity": "thinking", "duration_ms": 3600}},
+    {"kind": "tool_call", "text": "rg -n DEBOUNCE_MS src", "meta": {"title": "搜索 DEBOUNCE_MS", "type": "commandExecution", "activity": "search"}},
+    {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
+    {"kind": "progress", "meta": {"activity": "thinking"}, "state": "streaming"}
+  ],
+  "elapsed": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "plan", "text": "执行计划", "meta": {"plan": [{"step": "检查搜索入口和现有测试", "status": "completed"}, {"step": "调整防抖时间，保留即时清空", "status": "completed"}, {"step": "验证快速输入和空查询", "status": "completed"}]}, "elapsed": 82},
+    {"kind": "progress", "text": "输入变化时，`SearchBox` 会重置计时器。只改 **非空查询** 的等待时间，清空输入框仍然立即生效。", "meta": {"title": "思考摘要"}},
+    {"kind": "tool_call", "text": "rg -n DEBOUNCE_MS src", "meta": {"title": "搜索 DEBOUNCE_MS", "type": "commandExecution", "activity": "search"}},
+    {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
+    {"kind": "tool_call", "text": "ls tests", "meta": {"title": "查看目录 tests", "type": "commandExecution", "activity": "listFiles"}},
+    {"kind": "assistant", "text": "搜索防抖已调整到 **240 ms**，清空输入仍会立即生效。3 项测试全部通过。"}
+  ],
+  "steps": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "plan", "text": "执行计划", "meta": {"plan": [{"step": "检查搜索入口和现有测试", "status": "completed"}, {"step": "调整防抖时间，保留即时清空", "status": "completed"}, {"step": "验证快速输入和空查询", "status": "completed"}]}},
+    {"kind": "progress", "text": "输入变化时，`SearchBox` 会重置计时器。只改 **非空查询** 的等待时间，清空输入框仍然立即生效。", "meta": {"title": "思考摘要"}},
+    {"kind": "tool_call", "text": "rg -n DEBOUNCE_MS src", "meta": {"title": "搜索 DEBOUNCE_MS", "type": "commandExecution", "activity": "search"}},
+    {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
+    {"kind": "tool_call", "text": "ls tests", "meta": {"title": "查看目录 tests", "type": "commandExecution", "activity": "listFiles"}},
+    {"kind": "diff", "text": "diff --git a/src/search.rs b/src/search.rs\n--- a/src/search.rs\n+++ b/src/search.rs\n@@ -8,2 +8,2 @@\n-const DEBOUNCE_MS: u64 = 120;\n+const DEBOUNCE_MS: u64 = 240;\n const MAX_RESULTS: usize = 50;", "meta": {"title": "编辑 src/search.rs"}},
+    {"kind": "tool_call", "text": "cargo test search", "meta": {"title": "运行 cargo test search", "type": "commandExecution", "activity": "", "duration_ms": 1742, "exit_code": 0, "cwd": "Atlas"}},
+    {"kind": "tool_result", "text": "running 3 tests\ntest search::empty_query ... ok\ntest search::rapid_input ... ok\ntest search::at_threshold ... ok\n\ntest result: ok. 3 passed; 0 failed", "meta": {"call_id": "8"}},
+    {"kind": "assistant", "text": "搜索防抖已调整到 **240 ms**，清空输入仍会立即生效。3 项测试全部通过。"},
+    {"kind": "diff", "text": "diff --git a/src/search.rs b/src/search.rs\n--- a/src/search.rs\n+++ b/src/search.rs\n@@ -8,2 +8,2 @@\n-const DEBOUNCE_MS: u64 = 120;\n+const DEBOUNCE_MS: u64 = 240;\n const MAX_RESULTS: usize = 50;\ndiff --git a/tests/search.rs b/tests/search.rs\n--- a/tests/search.rs\n+++ b/tests/search.rs\n@@ -22,2 +22,4 @@ fn at_threshold() {\n-    assert!(ready(120));\n+    assert!(!ready(120));\n+    assert!(!ready(239));\n+    assert!(ready(240));\n }\ndiff --git a/docs/search.md b/docs/search.md\n--- a/docs/search.md\n+++ b/docs/search.md\n@@ -3 +3 @@\n-等待 120 ms 后搜索。\n+等待 240 ms 后搜索。\ndiff --git a/tests/fixtures/rapid.txt b/tests/fixtures/rapid.txt\nnew file mode 100644\n--- /dev/null\n+++ b/tests/fixtures/rapid.txt\n@@ -0,0 +1,3 @@\n+0    a\n+60   at\n+115  atlas", "meta": {"aggregate": true}}
+  ],
+  "explore": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "tool_call", "text": "rg -n DEBOUNCE_MS src", "meta": {"title": "搜索 DEBOUNCE_MS", "type": "commandExecution", "activity": "search"}},
+    {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
+    {"kind": "tool_call", "text": "ls tests", "meta": {"title": "查看目录 tests", "type": "commandExecution", "activity": "listFiles"}},
+    {"kind": "assistant", "text": "防抖常量定义在 `src/search.rs:8`，阈值测试位于 `tests/search.rs`。"}
+  ],
+  "search": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "tool_call", "text": "rg -n DEBOUNCE_MS src", "meta": {"title": "搜索 DEBOUNCE_MS", "type": "commandExecution", "activity": "search"}},
+    {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
+    {"kind": "tool_call", "text": "ls tests", "meta": {"title": "查看目录 tests", "type": "commandExecution", "activity": "listFiles"}},
+    {"kind": "tool_result", "text": "src/search.rs:8:const DEBOUNCE_MS: u64 = 120;", "meta": {"call_id": "2"}}
+  ],
+  "read": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "tool_call", "text": "rg -n DEBOUNCE_MS src", "meta": {"title": "搜索 DEBOUNCE_MS", "type": "commandExecution", "activity": "search"}},
+    {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
+    {"kind": "tool_call", "text": "ls tests", "meta": {"title": "查看目录 tests", "type": "commandExecution", "activity": "listFiles"}},
+    {"kind": "tool_result", "text": "const DEBOUNCE_MS: u64 = 120;\nconst MAX_RESULTS: usize = 50;", "meta": {"call_id": "3"}}
+  ],
+  "listing": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "tool_call", "text": "rg -n DEBOUNCE_MS src", "meta": {"title": "搜索 DEBOUNCE_MS", "type": "commandExecution", "activity": "search"}},
+    {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
+    {"kind": "tool_call", "text": "ls tests", "meta": {"title": "查看目录 tests", "type": "commandExecution", "activity": "listFiles"}},
+    {"kind": "tool_result", "text": "fixtures\nsearch.rs\nindex.rs", "meta": {"call_id": "4"}}
+  ],
+  "command": [
+    {"kind": "user", "text": "跑一下搜索相关的测试。"},
+    {"kind": "tool_call", "text": "cargo test search", "meta": {"title": "运行 cargo test search", "type": "commandExecution", "activity": "", "duration_ms": 1742, "exit_code": 0, "cwd": "Atlas"}},
+    {"kind": "tool_result", "text": "running 3 tests\ntest search::empty_query ... ok\ntest search::rapid_input ... ok\ntest search::at_threshold ... ok\n\ntest result: ok. 3 passed; 0 failed", "meta": {"call_id": "2"}}
+  ],
+  "logs": [
+    {"kind": "user", "text": "运行整个工作区的测试。"},
+    {"kind": "tool_call", "text": "cargo test --workspace", "meta": {"title": "运行 cargo test --workspace", "type": "commandExecution", "activity": ""}, "state": "streaming"},
+    {"kind": "tool_result", "meta": {"call_id": "2"}, "state": "streaming"}
+  ],
+  "mcp": [
+    {"kind": "user", "text": "查一下搜索模块的配置说明。"},
+    {"kind": "tool_call", "text": "{\n  \"query\": \"debounce\",\n  \"scope\": \"search\"\n}", "meta": {"type": "mcpToolCall", "title": "docs · lookup", "call_id": "2", "duration_ms": 1340}},
+    {"kind": "tool_result", "text": "docs/search.md · 3\n非空搜索在停止输入后触发，空查询立即清空列表。", "meta": {"call_id": "2"}}
+  ],
+  "tools": [
+    {"kind": "user", "text": "查找相关设计说明，交叉检查实现。"},
+    {"kind": "tool_call", "meta": {"title": "搜索网页 debounce input", "type": "webSearch"}},
+    {"kind": "tool_call", "meta": {"title": "协作智能体 · 复核测试", "type": "collabAgentToolCall"}},
+    {"kind": "tool_call", "text": "{ \"module\": \"search\" }", "meta": {"title": "调用 list_checks", "type": "dynamicToolCall", "call_id": "4"}},
+    {"kind": "tool_result", "text": "empty_query, rapid_input, at_threshold", "meta": {"call_id": "4"}}
+  ],
+  "ask": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "assistant", "text": "我会保留 240 ms 的输入防抖，还需要确认一下清空行为。"},
+    {"kind": "question", "meta": {"action_id": "ask", "questions": [{"id": "q", "question": "清空搜索框时，旧结果应该怎样处理？", "options": [{"label": "立即清空"}, {"label": "等到下一次搜索"}]}]}, "state": "pending"}
+  ],
+  "approve": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "progress", "text": "输入变化时，`SearchBox` 会重置计时器。只改 **非空查询** 的等待时间，清空输入框仍然立即生效。", "meta": {"title": "思考摘要"}},
+    {"kind": "assistant", "text": "继续前需要你确认这一步。"},
+    {"kind": "approval", "meta": {"method": "item/commandExecution/requestApproval", "detail": {"command": "cargo test --workspace", "cwd": "Atlas", "reason": "运行全量测试，需要写入本地构建缓存。"}, "action_id": "permission"}, "state": "pending"}
+  ],
+  "editok": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "progress", "text": "输入变化时，`SearchBox` 会重置计时器。只改 **非空查询** 的等待时间，清空输入框仍然立即生效。", "meta": {"title": "思考摘要"}},
+    {"kind": "assistant", "text": "继续前需要你确认这一步。"},
+    {"kind": "approval", "meta": {"method": "item/fileChange/requestApproval", "detail": {"reason": "更新防抖时间，并补充阈值边界测试。", "files": ["src/search.rs", "tests/search.rs"]}, "action_id": "permission"}, "state": "pending"}
+  ],
+  "toolok": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "progress", "text": "输入变化时，`SearchBox` 会重置计时器。只改 **非空查询** 的等待时间，清空输入框仍然立即生效。", "meta": {"title": "思考摘要"}},
+    {"kind": "assistant", "text": "继续前需要你确认这一步。"},
+    {"kind": "approval", "meta": {"method": "session/request_permission", "detail": {"reason": "读取搜索服务配置。", "参数": {"path": "config/search.toml"}}, "action_id": "permission"}, "state": "pending"}
+  ],
+  "deny": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "approval", "meta": {"title": "请求授权"}},
+    {"kind": "assistant", "text": "已取消这次操作，工作区没有发生变化。"}
+  ],
+  "failed": [
+    {"kind": "user", "text": "检查边界测试。"},
+    {"kind": "tool_call", "text": "cargo test search", "meta": {"title": "运行 cargo test search", "type": "commandExecution", "activity": "", "exit_code": 101, "duration_ms": 1420}, "state": "failed"},
+    {"kind": "tool_result", "text": "test search::at_threshold ... FAILED\n\nassertion failed at tests/search.rs:22\n  left: 120\n right: 240", "meta": {"call_id": "2"}, "state": "failed"},
+    {"kind": "assistant", "text": "测试仍使用旧阈值。将断言改为 **240 ms** 后再运行。"}
+  ],
+  "stop": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "progress", "text": "输入变化时，`SearchBox` 会重置计时器。只改 **非空查询** 的等待时间，清空输入框仍然立即生效。", "meta": {"title": "思考摘要"}},
+    {"kind": "tool_call", "text": "cargo test --workspace", "meta": {"title": "运行 cargo test --workspace", "type": "commandExecution", "activity": ""}, "state": "cancelled"},
+    {"kind": "tool_result", "text": "Compiling atlas v0.8.0\nRunning integration tests ...", "meta": {"call_id": "3"}, "state": "cancelled"},
+    {"kind": "assistant", "text": "已完成索引检查。测试已开始运行，接下来会核对返回的结果。", "state": "cancelled"}
+  ],
+  "stopwork": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "progress", "text": "输入变化时，`SearchBox` 会重置计时器。只改 **非空查询** 的等待时间，清空输入框仍然立即生效。", "meta": {"title": "思考摘要"}},
+    {"kind": "tool_call", "text": "cargo test --workspace", "meta": {"title": "运行 cargo test --workspace", "type": "commandExecution", "activity": ""}, "state": "cancelled"},
+    {"kind": "tool_result", "text": "Compiling atlas v0.8.0\nRunning integration tests ...", "meta": {"call_id": "3"}, "state": "cancelled"}
+  ],
+  "offline": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "error", "text": "与智能体的连接已中断，当前会话已保留。"}
+  ],
+  "rename": [
+    {"kind": "user", "text": "整理旧的搜索实现。"},
+    {"kind": "assistant", "text": "已重命名搜索模块，移除旧实现，并更新测试数据。"},
+    {"kind": "diff", "text": "diff --git a/src/旧搜索.rs b/src/search.rs\nsimilarity index 98%\nrename from src/旧搜索.rs\nrename to src/search.rs\n--- a/src/旧搜索.rs\n+++ b/src/search.rs\n@@ -8 +8 @@\n-const DEBOUNCE_MS: u64 = 120;\n+const DEBOUNCE_MS: u64 = 240;\ndiff --git a/src/legacy.rs b/src/legacy.rs\ndeleted file mode 100644\n--- a/src/legacy.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-const LIMIT: u8 = 12;\n-const DELAY: u8 = 60;\ndiff --git a/fixtures/archive.bin b/fixtures/archive.bin\nBinary files a/fixtures/archive.bin and b/fixtures/archive.bin differ", "meta": {"aggregate": true}}
+  ],
+  "multiple": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "diff", "text": "diff --git a/src/search.rs b/src/search.rs\n--- a/src/search.rs\n+++ b/src/search.rs\n@@ -8,2 +8,2 @@\n-const DEBOUNCE_MS: u64 = 120;\n+const DEBOUNCE_MS: u64 = 240;\n const MAX_RESULTS: usize = 50;", "meta": {"title": "编辑 src/search.rs"}},
+    {"kind": "diff", "text": "diff --git a/src/search.rs b/src/search.rs\n--- a/src/search.rs\n+++ b/src/search.rs\n@@ -8,2 +8,2 @@\n-const DEBOUNCE_MS: u64 = 240;\n+const DEBOUNCE_MS: u64 = 300;\n const MAX_RESULTS: usize = 50;", "meta": {"title": "编辑 src/search.rs"}},
+    {"kind": "assistant", "text": "先调整到 240 ms，按最新要求改为 300 ms。"}
+  ],
+  "truncated": [
+    {"kind": "user", "text": "给搜索配置增加一组测试数据。"},
+    {"kind": "diff", "text": "diff --git a/tests/data.json b/tests/data.json\n--- a/tests/data.json", "meta": {"aggregate": true, "truncated": true}}
+  ],
+  "fragment": [
+    {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
+    {"kind": "diff", "text": "--- src/search.rs\n@@ -1 +1 @@\n-const DEBOUNCE_MS: u64 = 120;\n+const DEBOUNCE_MS: u64 = 240;", "meta": {"changes": [{"path": "src/search.rs", "kind": "fragment", "start": 18, "end": 91}]}},
+    {"kind": "assistant", "text": "等待时间已更新。"}
+  ],
+  "reverted": [
+    {"kind": "user", "text": "试一下 240 ms，然后恢复原值。"},
+    {"kind": "diff", "text": "diff --git a/src/search.rs b/src/search.rs\n--- a/src/search.rs\n+++ b/src/search.rs\n@@ -8,2 +8,2 @@\n-const DEBOUNCE_MS: u64 = 120;\n+const DEBOUNCE_MS: u64 = 240;\n const MAX_RESULTS: usize = 50;", "meta": {"title": "编辑 src/search.rs"}},
+    {"kind": "diff", "text": "diff --git a/src/search.rs b/src/search.rs\n--- a/src/search.rs\n+++ b/src/search.rs\n@@ -8,2 +8,2 @@\n-const DEBOUNCE_MS: u64 = 240;\n+const DEBOUNCE_MS: u64 = 120;\n const MAX_RESULTS: usize = 50;", "meta": {"title": "编辑 src/search.rs"}},
+    {"kind": "assistant", "text": "已完成对比并恢复到 120 ms。工作区没有剩余修改。"},
+    {"kind": "diff", "meta": {"aggregate": true}}
+  ],
+  "text": [
+    {"kind": "user", "text": "把这次变化写成简短的发布说明。"},
+    {"kind": "assistant", "text": "# 更安静的搜索体验\n\n输入时，**Atlas** 会等你停下再发起搜索。等待时间从 ~~120 ms~~ 调整到 **240 ms**。\n\n## 保留即时反馈\n\n清空输入框时依旧会调用 `clear_results()`，*无需等待下一次查询*。\n\n> 连续输入只触发一次请求，清空时立刻移除旧结果。\n\n---\n\n实现见 [搜索模块](src/search.rs#L8)，相关说明见 [Rust 文档](https://doc.rust-lang.org/)。"}
+  ],
+  "lists": [
+    {"kind": "user", "text": "列一个搜索回归清单。"},
+    {"kind": "assistant", "text": "## 搜索回归清单\n\n1. 检查键盘输入\n   - 连续输入多个字符\n   - 输入法选词后再开始计时\n2. 验证结果列表\n   - 保留最新查询结果\n   - 清空输入后立即复位\n\n### 本次进度\n\n- [x] 快速输入只发送一次请求\n- [x] 空查询不等待\n- [ ] 在低速网络下复测"}
+  ],
+  "align": [
+    {"kind": "user", "text": "列出最后三项验证工作。"},
+    {"kind": "assistant", "text": "## 最后检查\n\n9. 复核输入法组合状态，遇到连续输入、全选替换和一次粘贴大量文字的情况时，确认只有最后一次输入会真正触发搜索。\n10. 对照空白输入的边界测试。\n    - 删除最后一个字符\n    - 只输入空格\n11. 检查搜索结果和缓存是否同步清空。"}
+  ],
+  "table": [
+    {"kind": "user", "text": "对比防抖调整前后的请求数。"},
+    {"kind": "assistant", "text": "## 请求量对比\n\n使用同一组模拟输入回放了 100 次。\n\n| 输入方式 | 120 ms | 240 ms | 状态 |\n| :--- | ---: | ---: | :---: |\n| 逐字输入 | 428 | **213** | 通过 |\n| 粘贴文本 | 100 | 100 | 通过 |\n| 清空输入 | 0 | 0 | 通过 |\n\n> [!NOTE]\n> 这组数据只描述示例输入，实际请求数会随打字速度变化。"}
+  ],
+  "alerts": [
+    {"kind": "user", "text": "这次改动有哪些注意事项？"},
+    {"kind": "assistant", "text": "> [!NOTE]\n> 时间单位是毫秒。\n\n> [!TIP]\n> 用虚拟时钟测试边界，不必真实等待。\n\n> [!IMPORTANT]\n> 清空输入时必须取消上一次请求。\n\n> [!WARNING]\n> 旧请求可能在新结果之后返回。\n\n> [!CAUTION]\n> 避免在输入法组合文字期间发送搜索请求。"}
+  ],
+  "math": [
+    {"kind": "user", "text": "怎样衡量防抖减少的请求？"},
+    {"kind": "assistant", "text": "## 请求减少率\n\n令 $N_0$ 为调整前的请求量，$N_1$ 为调整后的请求量。减少率为\n\n$$r=\\frac{N_0-N_1}{N_0}\\times 100\\%$$\n\n当 $N_0=428$ 且 $N_1=213$ 时，减少率约为 **50.2%**。\n\n### 多轮平均\n\n$$\\bar{r}=\\frac{1}{n}\\sum_{i=1}^{n}\\left(1-\\frac{N_{1,i}}{N_{0,i}}\\right)$$"}
+  ],
+  "code": [
+    {"kind": "user", "text": "给我一个最小的 Rust 示例，包含边界测试。"},
+    {"kind": "assistant", "text": "~~~rust\nconst DEBOUNCE_MS: u64 = 240;\n\nfn should_search(query: &str, elapsed_ms: u64) -> bool {\n    !query.trim().is_empty() && elapsed_ms >= DEBOUNCE_MS\n}\n\n#[test]\nfn at_threshold() {\n    assert!(!should_search(\"atlas\", 239), \"wait until the full debounce window has elapsed before sending a search request\");\n    assert!(should_search(\"atlas\", 240));\n}\n~~~\n\n这里用 **239 ms** 和 **240 ms** 验证阈值两侧。"}
+  ],
+  "fence": [
+    {"kind": "user", "text": "直接贴出补丁。"},
+    {"kind": "assistant", "text": "~~~diff\ndiff --git a/src/search.rs b/src/search.rs\n--- a/src/search.rs\n+++ b/src/search.rs\n@@ -8,2 +8,2 @@\n-const DEBOUNCE_MS: u64 = 120;\n+const DEBOUNCE_MS: u64 = 240;\n const MAX_RESULTS: usize = 50;\n~~~\n\n~~~diff\ndiff --git a/tests/search.rs b/tests/search.rs\n--- a/tests/search.rs\n+++ b/tests/search.rs\n@@ -22,2 +22,4 @@ fn at_threshold() {\n-    assert!(ready(120));\n+    assert!(!ready(120));\n+    assert!(!ready(239));\n+    assert!(ready(240));\n }\n~~~"}
+  ],
+  "flow": [
+    {"kind": "user", "text": "画出搜索触发的完整路径。"},
+    {"kind": "assistant", "text": "~~~mermaid\nflowchart LR\n  A[输入变化] --> B{为空？}\n  B -->|是| C[清空结果]\n  B -->|否| D[等待 240 ms]\n  D --> E[执行搜索]\n~~~\n\n清空分支直接返回。继续输入时，等待窗口会重新计时。"}
+  ],
+  "sequence": [
+    {"kind": "user", "text": "用时序图表示重复输入。"},
+    {"kind": "assistant", "text": "~~~mermaid\nsequenceDiagram\n  participant U as 用户\n  participant A as Atlas\n  participant S as 搜索服务\n  U->>A: 输入 a\n  U->>A: 输入 atlas\n  A->>A: 等待 240 ms\n  A->>S: 搜索 atlas\n  S-->>A: 返回结果\n  A-->>U: 更新列表\n~~~"}
+  ],
+  "svg": [
+    {"kind": "user", "text": "画一张输入节奏对比图。"},
+    {"kind": "assistant", "text": "## 两组输入回放\n\n~~~svg\n<svg width=\"560\" height=\"178\" viewBox=\"0 0 560 178\" xmlns=\"http://www.w3.org/2000/svg\">\n<rect width=\"560\" height=\"178\" rx=\"14\" fill=\"#191c2a\"/>\n<path d=\"M25 37H535M25 72H535M25 107H535M25 142H535\" stroke=\"#36394d\" stroke-width=\"1\"/>\n<path d=\"M26 103 L68 90 L110 108 L152 45 L194 85 L236 70 L278 104 L320 30 L362 59 L404 43 L446 66 L488 37 L530 51\" fill=\"none\" stroke=\"#a39aff\" stroke-width=\"3\"/>\n<path d=\"M26 123 L68 117 L110 120 L152 81 L194 126 L236 102 L278 119 L320 83 L362 91 L404 106 L446 116 L488 93 L530 106\" fill=\"none\" stroke=\"#48d6b3\" stroke-width=\"3\"/>\n<circle cx=\"320\" cy=\"30\" r=\"5\" fill=\"#c0b8ff\"/>\n<circle cx=\"320\" cy=\"83\" r=\"5\" fill=\"#67e3c0\"/></svg>\n\n~~~\n\n紫色为原始输入，绿色为防抖后触发的请求。"}
+  ],
+  "html": [
+    {"kind": "user", "text": "做一个防抖参数的设置界面。"},
+    {"kind": "assistant", "text": "~~~html\n<section>\n  <h2>搜索设置</h2>\n  <p>在最后一次输入后开始搜索</p>\n  <label>等待时间</label>\n  <input placeholder=\"240 ms\">\n  <button>保存设置</button>\n</section>\n~~~"}
+  ],
+  "fallback": [
+    {"kind": "user", "text": "检查这段不完整的 SVG。"},
+    {"kind": "assistant", "text": "~~~svg\n<svg viewBox=\"0 0 320 120\">\n  <path d=\"M10 10 H300\"\n</svg>\n~~~"}
+  ],
+  "refs": [
+    {"kind": "user", "text": "防抖时间是在哪里定义的？"},
+    {"kind": "assistant", "text": "防抖常量在 `src/search.rs:8` 定义。\n\n[search.rs](src/search.rs#L8)\n\n清空逻辑见 `src/search.rs:13:9`。也可以直接打开 [搜索模块](src/search.rs)。\n\n没有行号时，点 `src/search.rs` 直接打开文件。\n\n[search.rs](src/search.rs)"}
+  ],
+  "local": [
+    {"kind": "user", "text": "看看输入节奏对比图。"},
+    {"kind": "assistant", "text": "![latency.png](latency.png)\n\n紫线为原始请求，绿线为应用防抖后的请求。"}
+  ],
+  "remote": [
+    {"kind": "user", "text": "报告里还有哪些外部图片？"},
+    {"kind": "assistant", "text": "![搜索回放图](https://example.invalid/atlas/search.png)\n\n> [!TIP]\n> 需要时可以手动加载图片，或者复制链接。"}
+  ],
+  "missing": [
+    {"kind": "user", "text": "重新打开之前的回放截图。"},
+    {"kind": "assistant", "text": "![旧版截图](missing.png)"}
+  ],
+  "toolpic": [
+    {"kind": "user", "text": "回放两组输入并画出请求曲线。"},
+    {"kind": "tool_call", "text": "{ \"samples\": 13 }", "meta": {"title": "metrics · render", "type": "mcpToolCall", "call_id": "2"}},
+    {"kind": "tool_result", "meta": {"call_id": "2"}, "blocks": [{"type": "image"}]}
+  ],
+  "over": [
+    {"kind": "user", "text": "导出一张高清对比图。"},
+    {"kind": "tool_call", "meta": {"title": "metrics · render", "type": "mcpToolCall", "call_id": "2"}},
+    {"kind": "tool_result", "text": "已生成 4096 × 2160 的回放图。", "meta": {"call_id": "2", "images_omitted": true}}
+  ],
+  "attachment": [
+    {"kind": "user", "text": "按这份回放数据检查搜索逻辑。", "blocks": [{"type": "image", "path": "scenes/Atlas/latency.png"}, {"type": "file", "path": "scenes/Atlas/src/search.rs"}]},
+    {"kind": "assistant", "text": "已收到回放图和 `search.rs`。我会重点对比连续输入和清空输入两条路径。"}
+  ],
+  "hover": [
+    {"kind": "user", "text": "梳理搜索入口", "turn": "t0"},
+    {"kind": "assistant", "text": "搜索由 `SearchBox` 处理。", "turn": "t0"},
+    {"kind": "user", "text": "列出触发条件", "turn": "t1"},
+    {"kind": "assistant", "text": "输入文字后等待，清空时立即重置。", "turn": "t1"},
+    {"kind": "user", "text": "对比两组回放", "turn": "t2"},
+    {"kind": "assistant", "text": "新配置减少了连续请求。", "turn": "t2"},
+    {"kind": "user", "text": "加入边界断言", "turn": "t3"},
+    {"kind": "assistant", "text": "已覆盖 239 ms 和 240 ms。", "turn": "t3"},
+    {"kind": "user", "text": "检查空查询行为", "turn": "t4"},
+    {"kind": "assistant", "text": "清空搜索框时应立即移除旧结果，无需等待。", "turn": "t4"},
+    {"kind": "user", "text": "验证粘贴操作", "turn": "t5"},
+    {"kind": "assistant", "text": "粘贴只会触发一次查询。", "turn": "t5"},
+    {"kind": "user", "text": "查看测试状态", "turn": "t6"},
+    {"kind": "assistant", "text": "三项测试已经全部通过。", "turn": "t6"},
+    {"kind": "user", "text": "整理变更记录", "turn": "t7"},
+    {"kind": "assistant", "text": "本轮调整了搜索延迟，保留清空行为。", "turn": "t7"},
+    {"kind": "user", "text": "最后总结一下", "turn": "t8"},
+    {"kind": "assistant", "text": "**搜索防抖已优化。** 逐字输入时请求更少，清空输入时立即复位。", "turn": "t8"}
+  ],
+  "largefont": [
+    {"kind": "user", "text": "总结本次测试。"},
+    {"kind": "assistant", "text": "## 验证结果\n\n输入结束后延迟 **240 ms** 再执行搜索，连续输入期间不会重复请求。\n\n- 239 ms 时不触发请求\n- 240 ms 时开始搜索\n- 清空输入框后立即移除旧结果"}
+  ]
+}

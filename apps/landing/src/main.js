@@ -1,3 +1,5 @@
+import "./demo.jsx";
+
 const menu = document.querySelector(".menu");
 const nav = document.querySelector("#nav");
 menu.hidden = false;
@@ -28,7 +30,7 @@ document.addEventListener("keydown", (event) => {
 const preview = document.querySelector("dialog");
 const image = preview.querySelector("img");
 if (preview.showModal) {
-  for (const link of document.querySelectorAll(".shot")) {
+  for (const link of document.querySelectorAll("a.shot")) {
     link.addEventListener("click", (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();

@@ -173,7 +173,7 @@ h1 span {
   box-shadow: 0 28px 56px -18px #0009, 0 0 0 5px #ffffff08;
   background: #101115;
 }
-.shot img { width: 100%; height: auto; }
+.shot > img { width: 100%; height: auto; }
 .hero .shot {
   position: relative;
   width: min(1000px, 100% - 80px);
@@ -183,6 +183,8 @@ h1 span {
 .hero .shot::before {
   content: "";
   position: absolute;
+  z-index: 1;
+  pointer-events: none;
   inset: 2.75% auto auto 1.5%;
   width: 5%;
   aspect-ratio: 4.2;

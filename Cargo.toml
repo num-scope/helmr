@@ -9,7 +9,11 @@ license = "MIT"
 name = "helmr-desktop"
 path = "src/main.rs"
 
+[features]
+scenes = ["dep:image-webp"]
+
 [dependencies]
+image-webp = { version = "0.2.5", optional = true }
 cpui = { version = "=0.4.3", features = ["jpeg", "webp"] }
 helmr-protocol = { path = "../helmr-core/crates/protocol" }
 helmr-client = { path = "../helmr-core/crates/client" }

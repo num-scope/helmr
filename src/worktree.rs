@@ -71,7 +71,7 @@ pub struct Panel {
     project: String,
     source: String,
     page: Page,
-    repo: Option<Repo>,
+    pub(crate) repo: Option<Repo>,
     error: String,
     branch_search: String,
     branch_open: bool,

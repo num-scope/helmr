@@ -532,15 +532,16 @@ pub fn setup(ui: &mut Ui, m: &mut Model) {
                         m.install_request = None;
                         let wake = ui.waker();
                         m.client =
-                            helmr_client::Client::start(m.prefs.host.clone(), move || wake.wake());
+                            crate::client::Client::start(m.prefs.host.clone(), move || wake.wake());
                     }
                     if ui.button("安装并连接").primary().clicked()
                         && let Some(request) = m.install_request.take()
                     {
                         m.installing = true;
                         let wake = ui.waker();
-                        m.client =
-                            helmr_client::Client::install_and_connect(request, move || wake.wake());
+                        m.client = crate::client::Client::install_and_connect(request, move || {
+                            wake.wake()
+                        });
                     }
                 });
         });
