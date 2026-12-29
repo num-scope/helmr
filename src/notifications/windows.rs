@@ -12,20 +12,20 @@ pub(super) fn deliver(title: &str, body: &str) -> Result<(), &'static str> {
     let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
     let key = windows_registry::CURRENT_USER
         .create(path)
-        .map_err(|_| "无法注册 Helmr 系统通知")?;
+        .map_err(|_| tr!("notification-register-failed"))?;
     if key.get_string("DisplayName").is_err() {
         key.set_string("DisplayName", "Helmr")
-            .map_err(|_| "无法注册 Helmr 系统通知")?;
+            .map_err(|_| tr!("notification-register-failed"))?;
     }
 
     // SAFETY: This dedicated worker pairs every successful initialization with one uninitialize.
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|_| "无法初始化 Windows 通知服务")?;
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|_| tr!("windows-notification-init"))?;
     let result = show(title, body);
     unsafe { RoUninitialize() };
     match result {
         Ok(true) => Ok(()),
-        Ok(false) => Err("系统已关闭通知，请检查 Windows 通知设置"),
-        Err(_) => Err("无法发送 Windows 系统通知"),
+        Ok(false) => Err(tr!("windows-notification-disabled")),
+        Err(_) => Err(tr!("windows-notification-failed")),
     }
 }
 

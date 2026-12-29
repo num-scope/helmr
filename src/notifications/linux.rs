@@ -5,7 +5,7 @@ pub(super) fn deliver(title: &str, body: &str) -> Result<(), &'static str> {
     const SERVICE: &str = "org.freedesktop.Notifications";
     let bus = Builder::session()
         .and_then(|b| b.method_timeout(Duration::from_secs(5)).build())
-        .map_err(|_| "无法连接桌面会话的 D-Bus")?;
+        .map_err(|_| tr!("dbus-unavailable"))?;
     let body = body
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -29,5 +29,5 @@ pub(super) fn deliver(title: &str, body: &str) -> Result<(), &'static str> {
         ),
     )
     .map(|_| ())
-    .map_err(|_| "无法发送系统通知，请检查桌面通知服务")
+    .map_err(|_| tr!("notification-send-failed"))
 }

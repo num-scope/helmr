@@ -42,7 +42,7 @@ impl Model {
 
     fn toggle_fast(&mut self, ui: &mut Ui) -> bool {
         let Some(fast) = self.fast_mode() else {
-            ui.toast("当前模型不支持切换快速模式");
+            ui.toast(tr!("fast-mode-unsupported"));
             return false;
         };
         let key = self.compose_key().to_owned();
@@ -54,7 +54,7 @@ impl Model {
                     .get("codex")
                     .is_some_and(|c| c.turn_options)
         }) {
-            ui.toast("请在空闲且允许更改模型设置的对话中切换速度");
+            ui.toast(tr!("speed-requires-idle-chat"));
             return false;
         }
         let Some(model) = self.composer_model() else {
@@ -76,9 +76,9 @@ impl Model {
             },
         );
         ui.toast(if fast {
-            "已切换至标准速度"
+            tr!("switched-to-standard-speed")
         } else {
-            "已开启快速模式"
+            tr!("fast-mode-enabled")
         });
         true
     }
@@ -101,9 +101,9 @@ impl Chat {
         if let Some(query) = argument(text, "/resume") {
             if query.contains('\n') || !m.can_browse_history() {
                 ui.toast(if query.contains('\n') {
-                    "请单独使用 /resume"
+                    tr!("use-resume-on-its-own")
                 } else {
-                    "当前主机未提供历史对话，请检查智能体和后台版本"
+                    tr!("chat-history-unavailable")
                 });
                 return true;
             }

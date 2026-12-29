@@ -74,16 +74,16 @@ impl Project {
 
     pub fn run(self, ui: &mut Ui, path: &str, prefs: &Prefs) {
         if path.is_empty() || !Path::new(path).is_absolute() {
-            ui.toast("请先选择项目目录");
+            ui.toast(tr!("project-folder-required"));
             return;
         }
         if matches!(self, Self::Copy) {
             ui.copy_text(path);
-            ui.toast("已复制绝对路径");
+            ui.toast(tr!("absolute-path-copied"));
             return;
         }
         if !prefs.host.is_empty() {
-            ui.toast("远程目录仅支持复制路径");
+            ui.toast(tr!("remote-copy-only"));
             return;
         }
         if matches!(self, Self::Editor) {
@@ -91,7 +91,7 @@ impl Project {
             return;
         }
         if !Path::new(path).exists() {
-            ui.toast("目录或文件已不存在");
+            ui.toast(tr!("missing-file-or-folder"));
             return;
         }
         let mut launch = Command::new(if cfg!(target_os = "macos") {
@@ -106,7 +106,7 @@ impl Project {
             .status()
             .is_ok_and(|s| cfg!(windows) || s.success())
         {
-            ui.toast("打开失败，请检查应用是否已安装");
+            ui.toast(tr!("launch-failed"));
         }
     }
 }
@@ -133,31 +133,34 @@ pub fn project_menu(ui: &mut Ui, path: &str, prefs: &Prefs) {
     }
 }
 
-pub const BINDINGS: [(&str, &str); 10] = [
-    ("新建对话", "N"),
-    ("搜索", "F"),
-    ("收起或展开侧栏", "B"),
-    ("切换侧栏视图", "⇧A"),
-    ("复制绝对路径", "⇧C"),
+type Binding = (fn() -> &'static str, &'static str);
+pub const BINDINGS: [Binding; 10] = [
+    (|| tr!("new-chat"), "N"),
+    (|| tr!("search"), "F"),
+    (|| tr!("toggle-sidebar"), "B"),
+    (|| tr!("switch-sidebar-view"), "⇧A"),
+    (|| tr!("copy-absolute-path"), "⇧C"),
     (
-        if cfg!(target_os = "macos") {
-            "在 Finder 中打开"
-        } else {
-            "在文件夹中打开"
+        || {
+            if cfg!(target_os = "macos") {
+                tr!("show-in-finder")
+            } else {
+                tr!("show-in-folder")
+            }
         },
         "⇧O",
     ),
-    ("在外部编辑器中打开", "⇧E"),
-    ("Git 工作树", "⇧G"),
-    ("管理机器人", "⇧J"),
-    ("搜索", "K"),
+    (|| tr!("open-in-external-editor"), "⇧E"),
+    (|| tr!("git-worktrees"), "⇧G"),
+    (|| tr!("manage-bots"), "⇧J"),
+    (|| tr!("search"), "K"),
 ];
 
 pub fn binding_label(s: &crate::workspace::Settings, index: usize) -> String {
     if index == 6 {
         s.editor.label()
     } else {
-        BINDINGS[index].0.to_owned()
+        (BINDINGS[index].0)().to_owned()
     }
 }
 

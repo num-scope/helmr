@@ -54,15 +54,15 @@ pub fn install() -> Option<Retained<HelmrNotificationDelegate>> {
 pub(super) fn deliver(title: &str, body: &str) -> Result<(), &'static str> {
     autoreleasepool(|_| {
         if !bundled() {
-            return Err("请从 Helmr.app 启动以使用系统通知");
+            return Err(tr!("notification-needs-app"));
         }
         let center = SystemCenter::currentNotificationCenter();
         let (tx, rx) = mpsc::channel();
         let permission = RcBlock::new(move |allowed: Bool, error: *mut NSError| {
             let _ = tx.send(if !error.is_null() {
-                Err("无法请求系统通知权限")
+                Err(tr!("notification-request-failed"))
             } else if !allowed.as_bool() {
-                Err("请在系统设置的「通知」中允许 Helmr 发送通知")
+                Err(tr!("notification-permission-hint"))
             } else {
                 Ok(())
             });
@@ -72,7 +72,7 @@ pub(super) fn deliver(title: &str, body: &str) -> Result<(), &'static str> {
             &permission,
         );
         rx.recv_timeout(Duration::from_secs(120))
-            .map_err(|_| "等待系统通知授权超时")??;
+            .map_err(|_| tr!("notification-request-timeout"))??;
 
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
@@ -88,7 +88,7 @@ pub(super) fn deliver(title: &str, body: &str) -> Result<(), &'static str> {
         center.addNotificationRequest_withCompletionHandler(&request, Some(&submitted));
         match rx.recv_timeout(Duration::from_secs(10)) {
             Ok(true) => Ok(()),
-            _ => Err("无法发送系统通知，请检查 Helmr 的通知权限"),
+            _ => Err(tr!("notification-denied")),
         }
     })
 }

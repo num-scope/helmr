@@ -46,9 +46,9 @@ pub enum View {
 impl View {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Spaces => "空间",
-            Self::Agents => "智能体",
-            Self::Bots => "机器人",
+            Self::Spaces => tr!("spaces"),
+            Self::Agents => tr!("agent-settings"),
+            Self::Bots => tr!("bots"),
         }
     }
 
@@ -102,6 +102,7 @@ pub struct AgentRow<'a> {
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 #[serde(default)]
 pub struct Settings {
+    pub language: crate::i18n::Language,
     pub editor: crate::editor::Editor,
     pub zoom: u16,
     pub show_idle: bool,
@@ -125,6 +126,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Default::default(),
             editor: Default::default(),
             zoom: 100,
             show_idle: true,
@@ -208,9 +210,9 @@ impl Workspace {
 
     pub fn empty_label(&self) -> &'static str {
         if self.all_spaces {
-            "还没有项目"
+            tr!("no-projects-yet")
         } else {
-            "此空间还没有项目"
+            tr!("no-projects-in-this-space")
         }
     }
 
@@ -291,7 +293,7 @@ impl Prefs {
 
     pub fn init_workspace(&mut self) {
         if self.workspace.spaces.is_empty() {
-            self.workspace.spaces.push("默认空间".into());
+            self.workspace.spaces.push(tr!("default-space").into());
         }
         if !self.workspace.spaces.contains(&self.workspace.active_space) {
             self.workspace.active_space = self.workspace.spaces[0].clone();

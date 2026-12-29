@@ -106,26 +106,26 @@ fn check(download: bool) -> Result<Option<Package>, &'static str> {
     let key = PUBLIC_KEY
         .and_then(|v| STANDARD.decode(v).ok())
         .and_then(|b| VerifyingKey::from_bytes(b.as_slice().try_into().ok()?).ok())
-        .ok_or("更新公钥无效")?;
+        .ok_or(tr!("invalid-update-public-key"))?;
     let source = SignedSource {
         base: ENDPOINT
             .filter(|v| v.starts_with("https://"))
-            .ok_or("更新地址无效")?
+            .ok_or(tr!("invalid-update-url"))?
             .trim_end_matches('/')
             .to_owned(),
         key,
     };
-    let manager = UpdateManager::new(source, None, None).map_err(|_| "请使用官方安装包启用更新")?;
+    let manager = UpdateManager::new(source, None, None).map_err(|_| tr!("enable-updates-hint"))?;
     let status = manager.check_for_updates().map_err(|e| match e {
-        Error::InvalidPackage(_) => "更新签名或清单无效，已拒绝安装",
-        _ => "检查更新失败，请稍后重试",
+        Error::InvalidPackage(_) => tr!("signature-invalid"),
+        _ => tr!("update-check-failed"),
     })?;
     match status {
         UpdateCheck::UpdateAvailable(info) => {
             if download {
                 manager
                     .download_updates(&info, None)
-                    .map_err(|_| "下载或校验失败，请重试")?;
+                    .map_err(|_| tr!("download-failed"))?;
             }
             Ok(Some(Package {
                 manager,
@@ -134,7 +134,7 @@ fn check(download: bool) -> Result<Option<Package>, &'static str> {
             }))
         }
         UpdateCheck::NoUpdateAvailable => Ok(None),
-        UpdateCheck::RemoteIsEmpty => Err("尚未发布适用于当前系统的版本"),
+        UpdateCheck::RemoteIsEmpty => Err(tr!("release-unavailable")),
     }
 }
 
@@ -145,17 +145,17 @@ fn install(Package { manager, info, .. }: &Package) -> Result<(), &'static str> 
     // Velopack may reuse an already cached file. Recheck it before stopping the daemon.
     let asset = &info.TargetFullRelease;
     let dir = auto_locate_app_manifest(LocationContext::FromCurrentExe)
-        .map_err(|_| "无法定位更新目录")?
+        .map_err(|_| tr!("update-folder-missing"))?
         .get_packages_dir();
-    let mut file =
-        std::fs::File::open(dir.join(&asset.FileName)).map_err(|_| "更新包不存在，请重新检查")?;
+    let mut file = std::fs::File::open(dir.join(&asset.FileName))
+        .map_err(|_| tr!("update-package-missing"))?;
     let mut hash = Sha256::new();
-    let size = std::io::copy(&mut file, &mut hash).map_err(|_| "无法读取更新包")?;
+    let size = std::io::copy(&mut file, &mut hash).map_err(|_| tr!("update-package-unreadable"))?;
     drop(file);
     if size != asset.Size || !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(&asset.SHA256) {
-        return Err("更新包校验失败，已取消安装");
+        return Err(tr!("verification-failed"));
     }
-    let exe = std::env::current_exe().map_err(|_| "找不到当前程序")?;
+    let exe = std::env::current_exe().map_err(|_| tr!("executable-missing"))?;
     let mut cmd = std::process::Command::new(
         exe.with_file_name(format!("helmr-core{}", std::env::consts::EXE_SUFFIX)),
     );
@@ -165,11 +165,11 @@ fn install(Package { manager, info, .. }: &Package) -> Result<(), &'static str> 
         cmd.creation_flags(0x08000000);
     }
     if !cmd.arg("stop-if-idle").status().is_ok_and(|s| s.success()) {
-        return Err("后台忙或未响应，请在本机任务和审批结束后重试");
+        return Err(tr!("core-busy"));
     }
     manager
         .apply_updates_and_restart(&**info)
-        .map_err(|_| "更新程序启动失败，请重试")
+        .map_err(|_| tr!("updater-launch-failed"))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -217,7 +217,7 @@ impl Updates {
         if let Some(worker) = &self.worker {
             let result = match worker.result.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Err("更新进程中断"),
+                Err(_) => Err(tr!("update-interrupted")),
                 Ok(r) => r,
             };
             let action = worker.action;
@@ -233,9 +233,9 @@ impl Updates {
                             .filter(|p| p.info.TargetFullRelease.Version == *version);
                         if previous.is_none_or(|p| !p.downloaded && new.downloaded) {
                             let state = if new.downloaded {
-                                "已下载，可在「设置 → 更新」中重启安装"
+                                tr!("app-downloaded")
                             } else {
-                                "可用，可在「设置 → 更新」中下载"
+                                tr!("app-available")
                             };
                             ui.toast(format!("Helmr {version} {state}"));
                         }

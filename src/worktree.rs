@@ -11,6 +11,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub fn tree_label(tree: &Tree) -> String {
+    if !tree.branch.is_empty() {
+        tree.branch.clone()
+    } else if tree.bare {
+        tr!("bare-repository").into()
+    } else {
+        tr!(
+            "detached-head",
+            commit = tree.head.chars().take(8).collect::<String>()
+        )
+    }
+}
+
 pub const DIALOG: &str = "git-worktrees";
 
 #[derive(Default)]
@@ -33,11 +46,15 @@ pub enum MenuAction {
 
 pub fn menu(ui: &mut Ui, tree: Option<&Tree>, child: bool) -> Option<MenuAction> {
     let mut action = None;
-    ui.submenu("工作树").icon(I::GitFork).children(|ui| {
-        if ui.menu_item("新建工作树").icon(I::Plus).clicked() {
+    ui.submenu(tr!("worktree")).icon(I::GitFork).children(|ui| {
+        if ui.menu_item(tr!("new-worktree")).icon(I::Plus).clicked() {
             action = Some(MenuAction::Create);
         }
-        if ui.menu_item("打开工作树").icon(I::FolderOpen).clicked() {
+        if ui
+            .menu_item(tr!("open-worktree"))
+            .icon(I::FolderOpen)
+            .clicked()
+        {
             action = Some(MenuAction::Open);
         }
         if let Some(tree) = tree.filter(|t| !t.bare && !t.missing) {
@@ -45,20 +62,32 @@ pub fn menu(ui: &mut Ui, tree: Option<&Tree>, child: bool) -> Option<MenuAction>
             if !tree.branch.is_empty() || has_commit {
                 ui.menu_separator();
             }
-            if !tree.branch.is_empty() && ui.menu_item("复制分支名").icon(I::GitBranch).clicked()
+            if !tree.branch.is_empty()
+                && ui
+                    .menu_item(tr!("copy-branch-name"))
+                    .icon(I::GitBranch)
+                    .clicked()
             {
                 ui.copy_text(&tree.branch);
-                ui.toast("已复制分支名");
+                ui.toast(tr!("branch-name-copied"));
             }
-            if has_commit && ui.menu_item("复制提交 ID").icon(I::GitCommit).clicked() {
+            if has_commit
+                && ui
+                    .menu_item(tr!("copy-commit-id"))
+                    .icon(I::GitCommit)
+                    .clicked()
+            {
                 ui.copy_text(&tree.head);
-                ui.toast("已复制提交 ID");
+                ui.toast(tr!("commit-id-copied"));
             }
         }
         if let Some(tree) = tree.filter(|t| child && !t.primary) {
             ui.menu_separator();
-            if d::delete_menu_item(ui, "删除工作树", tree.locked || tree.bare || tree.missing)
-            {
+            if d::delete_menu_item(
+                ui,
+                tr!("delete-worktree"),
+                tree.locked || tree.bare || tree.missing,
+            ) {
                 action = Some(MenuAction::Remove(tree.clone()));
             }
         }
@@ -101,7 +130,7 @@ impl Panel {
             self.pending = Some(ticket);
             self.error.clear();
         } else {
-            self.error = "后台繁忙，请稍后刷新".into();
+            self.error = tr!("core-is-busy-refresh-later").into();
         }
     }
 
@@ -144,7 +173,7 @@ impl Panel {
                             c.remove(&cwd);
                         });
                         if let Some(t) = self.checkout(&cwd) {
-                            ui.toast(format!("已切换到 {}", t.label()));
+                            ui.toast(tr!("switched-to-branch", branch = tree_label(t)));
                         }
                     }
                     if need_branches {
@@ -184,7 +213,7 @@ impl Panel {
             .iter()
             .flat_map(|r| &r.trees)
             .filter(|t| !t.bare && !t.missing)
-            .map(|t| (t.cwd.clone(), t.label()))
+            .map(|t| (t.cwd.clone(), tree_label(t)))
             .collect();
         let w = &mut m.prefs.workspace;
         let trees = self
@@ -231,7 +260,7 @@ impl Panel {
                     self.select(ui, m, tree);
                 }
             } else {
-                self.error = "工作树已创建，但项目目录不可用，请刷新".into();
+                self.error = tr!("created-worktree-unavailable").into();
             }
         }
     }
@@ -253,7 +282,7 @@ impl Panel {
         action: MenuAction,
     ) {
         if !m.online || m.pending.contains("") {
-            ui.toast("后台暂不可用，请稍后再试");
+            ui.toast(tr!("core-unavailable"));
             return;
         }
         if self.project != project {
@@ -290,9 +319,9 @@ impl Panel {
 
     pub fn dialog(&mut self, ui: &mut Ui, m: &mut Model) {
         let title = match self.page {
-            Page::List => "打开工作树",
-            Page::Create { .. } => "新建工作树",
-            Page::Remove(_) => "删除工作树？",
+            Page::List => tr!("open-worktree"),
+            Page::Create { .. } => tr!("new-worktree"),
+            Page::Remove(_) => tr!("bot-delete-worktree"),
         };
         let busy = self.pending.is_some();
         let mut task = None;
@@ -325,12 +354,14 @@ impl Panel {
                                 .muted()
                                 .type_style(d::LABEL);
                             if busy {
-                                ui.spinner().size(d::ICON).aria_label("正在读取工作树");
-                            } else if icon(ui, I::Refresh, "刷新工作树") {
+                                ui.spinner()
+                                    .size(d::ICON)
+                                    .aria_label(tr!("loading-worktrees"));
+                            } else if icon(ui, I::Refresh, tr!("refresh-worktrees")) {
                                 task = Some(Action::Scan);
                             }
                             if ui
-                                .button("新建工作树")
+                                .button(tr!("new-worktree"))
                                 .icon(I::Plus)
                                 .small()
                                 .outline()
@@ -367,21 +398,23 @@ impl Panel {
                             }
                         });
                     } else if !busy && self.error.is_empty() {
-                        ui.text("当前项目不在 Git 仓库中").muted();
+                        ui.text(tr!("not-git-repository")).muted();
                     }
                 }
                 Page::Create { new, branch, path } => {
                     let (Some(repo), Some(current)) = (&self.repo, current) else {
                         if busy {
-                            ui.spinner().size(d::ICON).aria_label("正在读取工作树");
+                            ui.spinner()
+                                .size(d::ICON)
+                                .aria_label(tr!("loading-worktrees"));
                         } else if self.error.is_empty() {
-                            ui.text("此目录没有可用的 Git 工作树").muted();
+                            ui.text(tr!("worktrees-empty")).muted();
                         }
                         return;
                     };
                     if ui.segmented(new).small().children(|s| {
-                        s.item(true, "新建分支");
-                        s.item(false, "已有分支");
+                        s.item(true, tr!("new-branch"));
+                        s.item(false, tr!("existing-branch"));
                     }) {
                         branch.clear();
                         path.clear();
@@ -390,36 +423,31 @@ impl Panel {
                     if *new {
                         ui.text_input(branch)
                             .w_fill()
-                            .placeholder("新分支名，例如 feature/chat")
-                            .aria_label("新分支名")
+                            .placeholder(tr!("branch-placeholder"))
+                            .aria_label(tr!("new-branch-name"))
                             .autofocus();
                         let hint = if unborn {
-                            "当前分支还没有提交，无法从这里创建工作树".into()
+                            tr!("branch-needs-commit").into()
                         } else {
-                            format!(
-                                "基于 {} 的当前提交，不含未提交的修改和未跟踪文件",
-                                current.label()
-                            )
+                            tr!("worktree-base-hint", branch = tree_label(current))
                         };
                         ui.text(hint).w_fill().type_style(d::LABEL).muted();
                     } else if repo.branches.is_empty() {
-                        ui.text("没有可用的本地分支，已检出的分支可在列表中直接打开")
-                            .w_fill()
-                            .muted();
+                        ui.text(tr!("no-unused-branches")).w_fill().muted();
                     } else {
                         ui.combobox(branch, &repo.branches)
-                            .placeholder("选择未占用的本地分支")
-                            .aria_label("已有分支")
+                            .placeholder(tr!("choose-unused-branch"))
+                            .aria_label(tr!("existing-branch"))
                             .w_fill();
                     }
                     let branch = branch.trim();
                     let suggested = destination(repo, branch);
                     ui.column().w_fill().gap(space::XS).children(|ui| {
-                        ui.text("工作树目录").type_style(d::LABEL);
+                        ui.text(tr!("worktree-folder")).type_style(d::LABEL);
                         ui.text_input(path)
                             .w_fill()
                             .placeholder(&suggested)
-                            .aria_label("工作树目录")
+                            .aria_label(tr!("worktree-folder"))
                             .clearable();
                     });
                     let path = if path.trim().is_empty() {
@@ -432,14 +460,14 @@ impl Panel {
                         .justify_end()
                         .gap(space::SM)
                         .children(|ui| {
-                            if ui.button("返回").ghost().disabled(busy).clicked() {
+                            if ui.button(tr!("back")).ghost().disabled(busy).clicked() {
                                 next = Some(Page::List);
                             }
                             if ui
                                 .button(if busy {
-                                    "创建中…"
+                                    tr!("creating")
                                 } else {
-                                    "创建并打开"
+                                    tr!("create-and-open")
                                 })
                                 .primary()
                                 .disabled(
@@ -467,20 +495,22 @@ impl Panel {
                         .muted()
                         .type_style(d::LABEL);
                     let reason = removal_block(m, tree);
-                    ui.text(reason.unwrap_or(
-                        "将删除这个工作树目录，保留分支和提交。目录内有改动或额外文件时会停止。",
-                    ))
-                    .w_fill()
-                    .type_style(d::LABEL);
+                    ui.text(reason.unwrap_or(tr!("remove-worktree-description")))
+                        .w_fill()
+                        .type_style(d::LABEL);
                     ui.row()
                         .w_fill()
                         .justify_end()
                         .gap(space::SM)
                         .children(|ui| {
-                            if ui.button("取消").ghost().disabled(busy).clicked() {
+                            if ui.button(tr!("cancel")).ghost().disabled(busy).clicked() {
                                 ui.close_dialog(DIALOG);
                             }
-                            if d::confirm_removal(ui, "删除工作树", busy || reason.is_some()) {
+                            if d::confirm_removal(
+                                ui,
+                                tr!("delete-worktree"),
+                                busy || reason.is_some(),
+                            ) {
                                 task = Some(Action::Remove(tree.clone()));
                             }
                         });
@@ -558,18 +588,22 @@ fn tree_row(
                                     .truncate()
                                     .type_style(d::LABEL)
                                     .font_medium();
-                                ui.text(format!("{} · {}", tree.label(), compact_path(&tree.cwd)))
-                                    .w_fill()
-                                    .truncate()
-                                    .type_style(d::CAPTION)
-                                    .muted();
+                                ui.text(format!(
+                                    "{} · {}",
+                                    tree_label(tree),
+                                    compact_path(&tree.cwd)
+                                ))
+                                .w_fill()
+                                .truncate()
+                                .type_style(d::CAPTION)
+                                .muted();
                             });
                             let note = if tree.missing {
-                                "目录不可用"
+                                tr!("folder-unavailable")
                             } else if tree.locked {
-                                "已锁定"
+                                tr!("locked")
                             } else if tree.primary {
-                                "主工作树"
+                                tr!("main-worktree")
                             } else {
                                 ""
                             };
@@ -583,12 +617,12 @@ fn tree_row(
                     open.clicked()
                 });
             let more = ui
-                .button("工作树操作")
+                .button(tr!("worktree-actions"))
                 .icon(I::More)
                 .icon_only()
                 .small()
                 .ghost()
-                .tooltip("工作树操作")
+                .tooltip(tr!("worktree-actions"))
                 .disabled(disabled)
                 .response();
             ui.dropdown_menu(&more).children(options);
@@ -601,7 +635,7 @@ fn destination(repo: &Repo, branch: &str) -> String {
     let main = Path::new(&repo.trees[0].path);
     let name = main.file_name().unwrap_or_default().to_string_lossy();
     let suffix = if branch.is_empty() {
-        "分支名".into()
+        tr!("branch-name").into()
     } else {
         branch.replace('/', "-")
     };
@@ -613,21 +647,21 @@ fn destination(repo: &Repo, branch: &str) -> String {
 fn removal_block(m: &Model, tree: &Tree) -> Option<&'static str> {
     let inside = |dir: &str| Path::new(dir).starts_with(&tree.path);
     if m.prefs.workspace.projects.iter().any(|s| inside(&s.folder)) {
-        Some("该目录包含已添加的项目，请先移除对应的项目入口。")
+        Some(tr!("remove-project-first"))
     } else if !m.online || m.listings_pending != 0 || m.pending.contains("") {
-        Some("暂时无法确认智能体状态，请稍后再试。")
+        Some(tr!("agent-status-unavailable"))
     } else if m
         .summaries
         .values()
         .any(|s| inside(&s.cwd) && s.status != Status::Closed)
     {
-        Some("此工作树中仍有未结束的会话，请先结束这些会话。")
+        Some(tr!("worktree-active-chats"))
     } else if m
         .bots
         .iter()
         .any(|bot| !bot.paused && !bot.folder.is_empty() && inside(&bot.folder))
     {
-        Some("此工作树已绑定机器人，请先暂停机器人或更改它的工作目录。")
+        Some(tr!("worktree-linked-bot"))
     } else if m
         .draft_tabs
         .iter()
@@ -636,7 +670,7 @@ fn removal_block(m: &Model, tree: &Tree) -> Option<&'static str> {
             .values()
             .any(|s| inside(&s.cwd) && m.has_content(&s.id))
     {
-        Some("此工作树有未发送的草稿，请先处理草稿。")
+        Some(tr!("worktree-drafts"))
     } else {
         None
     }

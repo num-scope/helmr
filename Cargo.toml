@@ -14,7 +14,7 @@ scenes = ["dep:image-webp"]
 
 [dependencies]
 image-webp = { version = "0.2.5", optional = true }
-cpui = { version = "=0.4.3", features = ["jpeg", "webp"] }
+cpui = { version = "=0.4.3", features = ["i18n", "jpeg", "webp"] }
 helmr-protocol = { path = "../helmr-core/crates/protocol" }
 helmr-client = { path = "../helmr-core/crates/client" }
 nucleo-matcher = { version = "0.3", default-features = false, features = ["unicode-casefold", "unicode-normalization"] }

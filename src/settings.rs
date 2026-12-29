@@ -27,12 +27,12 @@ impl Section {
 
     fn name(self) -> &'static str {
         match self {
-            Self::General => "通用",
-            Self::Appearance => "外观",
-            Self::Keys => "快捷键",
-            Self::Alerts => "通知",
-            Self::Updates => "更新",
-            Self::Machines => "主机",
+            Self::General => tr!("general"),
+            Self::Appearance => tr!("appearance"),
+            Self::Keys => tr!("shortcuts"),
+            Self::Alerts => tr!("notifications"),
+            Self::Updates => tr!("updates"),
+            Self::Machines => tr!("hosts"),
             Self::Bots => crate::workspace::View::Bots.name(),
         }
     }
@@ -43,22 +43,22 @@ impl Section {
         }
         let terms = match self {
             Self::General => {
-                "对话 发送消息 换行 enter 外部编辑器 工具 打开文件 行号 定位 自定义 winc vs code vscode cursor markdown 右键"
+                tr!("general-search-terms")
             }
             Self::Updates => {
-                "版本 桌面端 后台 helmr core 更新方式 自动更新 仅通知 检查更新 立即检查 升级 更新日志"
+                tr!("updates-search-terms")
             }
             Self::Appearance => {
-                "主题 配色 强调色 文字字号 跟随系统 浅色 深色 界面缩放 放大 缩小 显示项目颜色"
+                tr!("appearance-search-terms")
             }
             Self::Keys => {
-                "快捷键 恢复默认 搜索 新建对话 收起或展开侧栏 切换侧栏视图 复制绝对路径 工作树 管理机器人 winc finder 文件夹"
+                tr!("shortcuts-search-terms")
             }
             Self::Alerts => {
-                "系统通知 预览通知 需要审批或回答 任务完成 运行异常 等待处理 后台提醒 dock 任务栏"
+                tr!("notifications-search-terms")
             }
-            Self::Machines => "远程连接 ssh 主机 服务器 连接 此电脑 添加主机 管理主机",
-            Self::Bots => "机器人 bots 预设 记忆 定时",
+            Self::Machines => tr!("hosts-search-terms"),
+            Self::Bots => tr!("bots-search-terms"),
         };
         terms.contains(query)
     }
@@ -118,6 +118,28 @@ fn row(ui: &mut Ui, title: &str, control: impl FnOnce(&mut Ui)) {
         });
 }
 
+pub(crate) fn detail_row(ui: &mut Ui, title: &str, detail: &str, controls: impl FnOnce(&mut Ui)) {
+    let inset = if ui.window_size().1 < 500.0 {
+        space::XS
+    } else {
+        space::SM
+    };
+    ui.row()
+        .w_fill()
+        .py(inset)
+        .gap(space::MD)
+        .items_center()
+        .children(|ui| {
+            ui.column().w_fill().gap(space::XS).children(|ui| {
+                ui.text(title).type_style(d::CONTROL);
+                if !detail.is_empty() {
+                    ui.text(detail).w_fill().type_style(d::LABEL).muted();
+                }
+            });
+            controls(ui);
+        });
+}
+
 fn switch(ui: &mut Ui, on: &mut bool, label: &str) {
     let mut t = ui.theme();
     if t.is_dark() {
@@ -141,14 +163,14 @@ pub(crate) fn heading(ui: &mut Ui, title: &str) {
 
 impl Panel {
     pub fn sidebar_button(&mut self, ui: &mut Ui) {
-        if !icon(ui, I::Gear, "设置") {
+        if !icon(ui, I::Gear, tr!("settings")) {
             return;
         }
         self.recording = None;
         self.conflict.clear();
         self.query.clear();
         self.dismiss = false;
-        let options = Options::new("设置")
+        let options = Options::new(tr!("settings"))
             .size(858, 580)
             .min_size(680, 448)
             .parent(Window::MAIN)
@@ -217,6 +239,12 @@ impl Panel {
             });
             nav.machines.dialogs(ui, m, peers);
         });
+        if before.language != m.prefs.settings.language {
+            m.prefs.settings.language.apply(ui);
+            self.query.clear();
+            ui.set_title(tr!("settings"));
+            ui.waker().wake();
+        }
         if before != m.prefs.settings || previous_dark != m.prefs.dark {
             m.prefs.save();
         }
@@ -258,8 +286,8 @@ impl Panel {
                 let search = ui.with_theme(field, |ui| {
                     ui.text_input(&mut self.query)
                         .icon(I::Search)
-                        .placeholder("搜索设置")
-                        .aria_label("搜索设置")
+                        .placeholder(tr!("search-settings"))
+                        .aria_label(tr!("search-settings"))
                         .clearable()
                         .w_fill()
                         .response()
@@ -344,14 +372,14 @@ impl Panel {
                 .px(space::XL)
                 .gap(space::XS)
                 .children(|ui| {
-                    ui.text("设置").type_style(d::CONTROL).muted();
+                    ui.text(tr!("settings")).type_style(d::CONTROL).muted();
                     ui.icon(I::ChevronRight)
                         .size(d::STATUS_ICON)
                         .text_color(t.muted_foreground);
                     ui.text(if found {
                         self.section.name()
                     } else {
-                        "搜索结果"
+                        tr!("search-results")
                     })
                     .type_style(d::CONTROL);
                 });
@@ -361,7 +389,9 @@ impl Panel {
                     .items_center()
                     .justify_center()
                     .children(|ui| {
-                        ui.text("没有匹配的设置").type_style(d::CONTROL).muted();
+                        ui.text(tr!("no-matching-settings"))
+                            .type_style(d::CONTROL)
+                            .muted();
                     });
                 return;
             }
@@ -379,13 +409,13 @@ impl Panel {
                         .gap(0)
                         .children(|ui| {
                             let title = match self.section {
-                                Section::General => Some("对话"),
+                                Section::General => Some(tr!("interface-language")),
                                 Section::Keys | Section::Machines => None,
-                                Section::Appearance => Some("主题与配色"),
-                                Section::Alerts => Some("系统通知"),
-                                Section::Updates => Some("更新方式"),
+                                Section::Appearance => Some(tr!("theme-and-colors")),
+                                Section::Alerts => Some(tr!("system-notifications")),
+                                Section::Updates => Some(tr!("update-mode")),
                                 Section::Bots => Some(if m.prefs.host.is_empty() {
-                                    "此电脑"
+                                    tr!("this-computer")
                                 } else {
                                     &m.prefs.host
                                 }),
@@ -417,35 +447,36 @@ impl Panel {
     }
 
     fn bots(&mut self, ui: &mut Ui, m: &mut Model, nav: &mut Navigation) {
-        row(ui, "在此主机启用机器人", |ui| {
-            let mut enabled = m.bots_enabled;
-            if m.online && !m.saving_bot {
-                switch(ui, &mut enabled, "启用机器人");
-                if enabled != m.bots_enabled {
-                    m.bot_error.clear();
-                    m.saving_bot = m.submit(helmr_protocol::Command::BotEnable { enabled });
-                }
-            } else {
-                ui.text(if m.online {
-                    "保存中…"
-                } else {
-                    "未连接"
-                })
-                .muted();
-            }
-        });
-        hint(
+        detail_row(
             ui,
-            "停用后，运行中的任务会继续。重新启用时，定时任务从当前时间开始计时。",
+            tr!("enable-host-bots"),
+            tr!("disable-bots-hint"),
+            |ui| {
+                let mut enabled = m.bots_enabled;
+                if m.online && !m.saving_bot {
+                    switch(ui, &mut enabled, tr!("enable-bots"));
+                    if enabled != m.bots_enabled {
+                        m.bot_error.clear();
+                        m.saving_bot = m.submit(helmr_protocol::Command::BotEnable { enabled });
+                    }
+                } else {
+                    ui.text(if m.online {
+                        tr!("bot-saving")
+                    } else {
+                        tr!("disconnected")
+                    })
+                    .muted();
+                }
+            },
         );
         if !m.bot_error.is_empty() {
             hint(ui, &m.bot_error);
         }
         if m.bots_enabled {
-            row(ui, "在侧栏和输入框显示机器人", |ui| {
-                switch(ui, &mut m.prefs.settings.show_bots, "显示机器人");
+            row(ui, tr!("show-bots-hint"), |ui| {
+                switch(ui, &mut m.prefs.settings.show_bots, tr!("show-bots"));
             });
-            if ui.button("管理机器人").outline().small().clicked() {
+            if ui.button(tr!("manage-bots")).outline().small().clicked() {
                 nav.open_bots = true;
                 self.dismiss = true;
                 ui.waker().wake();
@@ -454,17 +485,37 @@ impl Panel {
     }
 }
 
+pub(crate) fn language_picker(ui: &mut Ui, language: &mut crate::i18n::Language) {
+    use crate::i18n::Language;
+    ui.select(
+        language,
+        &[
+            (Language::System, tr!("system-default")),
+            (Language::Chinese, "简体中文"),
+            (Language::English, "English"),
+        ],
+    )
+    .w(170)
+    .aria_label(tr!("language"));
+}
+
 fn general(ui: &mut Ui, m: &mut Model) {
     block(ui, |ui| {
-        row(ui, "发送消息", |ui| {
-            let mut t = ui.theme();
-            if t.is_dark() {
-                t.muted = t.background;
-                t.surface = t.border_strong;
-            } else {
-                t.muted = t.border;
-            }
-            ui.with_theme(t, |ui| {
+        row(ui, tr!("language"), |ui| {
+            language_picker(ui, &mut m.prefs.settings.language);
+        });
+    });
+    heading(ui, tr!("chat"));
+    block(ui, |ui| {
+        let mut t = ui.theme();
+        if t.is_dark() {
+            t.muted = t.background;
+            t.surface = t.border_strong;
+        } else {
+            t.muted = t.border;
+        }
+        ui.with_theme(t, |ui| {
+            row(ui, tr!("send-message"), |ui| {
                 ui.segmented(&mut m.prefs.settings.command_enter)
                     .small()
                     .children(|g| {
@@ -481,25 +532,32 @@ fn general(ui: &mut Ui, m: &mut Model) {
             });
         });
     });
-    heading(ui, "外部编辑器");
+    heading(ui, tr!("external-editor"));
     let editor = &mut m.prefs.settings.editor;
     use crate::editor::{Format, Kind};
     if let Some([path]) = ui.file_dialog_result("editor-path") {
         editor.program = path.to_string_lossy().into_owned();
     }
     block(ui, |ui| {
-        row(ui, "打开方式", |ui| {
+        let detail = if editor.supports_position() {
+            tr!("editor-hint")
+        } else if editor.app_bundle() {
+            tr!("app-editor-hint")
+        } else {
+            tr!("custom-editor-hint")
+        };
+        detail_row(ui, tr!("open-with"), detail, |ui| {
             ui.select(
                 &mut editor.kind,
                 &[
                     (Kind::Winc, "WinC"),
                     (Kind::Code, "VS Code"),
                     (Kind::Cursor, "Cursor"),
-                    (Kind::Custom, "自定义"),
+                    (Kind::Custom, tr!("custom")),
                 ],
             )
             .w(170)
-            .aria_label("外部编辑器");
+            .aria_label(tr!("external-editor"));
         });
         if editor.kind == Kind::Custom {
             ui.separator();
@@ -511,52 +569,42 @@ fn general(ui: &mut Ui, m: &mut Model) {
                 .children(|ui| {
                     ui.text_input(&mut editor.program)
                         .w_fill()
-                        .aria_label("编辑器路径")
+                        .aria_label(tr!("editor-path"))
                         .placeholder(if cfg!(target_os = "macos") {
-                            "应用或可执行文件的绝对路径"
+                            tr!("app-path-placeholder")
                         } else {
-                            "可执行文件的绝对路径"
+                            tr!("executable-path-placeholder")
                         });
-                    if ui.button("选择…").outline().clicked() {
+                    if ui.button(tr!("browse")).outline().clicked() {
                         ui.show_file_dialog("editor-path", cpui::FileDialog::open_file());
                     }
                 });
             if !editor.app_bundle() {
                 ui.separator();
-                row(ui, "行号参数", |ui| {
+                row(ui, tr!("line-arguments"), |ui| {
                     ui.select(
                         &mut editor.format,
                         &[
-                            (Format::File, "仅打开文件"),
-                            (Format::Position, "文件:行:列"),
-                            (Format::Goto, "--goto 文件:行:列"),
-                            (Format::PlusLine, "+行 文件"),
+                            (Format::File, tr!("open-file-only")),
+                            (Format::Position, tr!("file-line-column")),
+                            (Format::Goto, tr!("goto-file-line-column")),
+                            (Format::PlusLine, tr!("line-file")),
                         ],
                     )
                     .w(170)
-                    .aria_label("行号参数");
+                    .aria_label(tr!("line-arguments"));
                 });
             }
         }
     });
-    hint(
-        ui,
-        if editor.supports_position() {
-            "用于项目右键菜单和对话中的文件链接。无法定位时直接打开文件"
-        } else if editor.app_bundle() {
-            "应用直接打开项目和文件。如需定位到行，请选择编辑器的命令行程序"
-        } else {
-            "用于项目右键菜单和对话中的文件链接。支持行号的编辑器可选择对应的参数格式"
-        },
-    );
 }
 
 fn accent_pair(t: Theme) -> (Color, Color) {
-    let (_, light, dark) = crate::ACCENTS
+    let (_, light, dark) = crate::accents()
         .iter()
         .copied()
         .find(|&(_, l, d)| Color::hex(if t.is_dark() { d } else { l }) == t.accent)
-        .unwrap_or(crate::ACCENTS[0]);
+        .unwrap_or(crate::accents()[0]);
     (Color::hex(light), Color::hex(dark))
 }
 
@@ -715,9 +763,9 @@ fn appearance(ui: &mut Ui, m: &mut Model) {
         .gap(space::MD)
         .children(|ui| {
             for (mode, label) in [
-                (None, "跟随系统"),
-                (Some(false), "浅色"),
-                (Some(true), "深色"),
+                (None, tr!("system-default")),
+                (Some(false), tr!("light")),
+                (Some(true), tr!("dark")),
             ] {
                 if theme_preview(ui, label, m.prefs.dark == mode, mode, height) {
                     m.prefs.dark = mode;
@@ -731,8 +779,8 @@ fn appearance(ui: &mut Ui, m: &mut Model) {
         });
     let s = &mut m.prefs.settings;
     block(ui, |ui| {
-        row(ui, "强调色", |ui| {
-            for (i, &(name, light, dark)) in crate::ACCENTS.iter().enumerate() {
+        row(ui, tr!("accent-color"), |ui| {
+            for (i, &(name, light, dark)) in crate::accents().iter().enumerate() {
                 let t = ui.theme();
                 let (_, r) = ui
                     .column()
@@ -763,39 +811,39 @@ fn appearance(ui: &mut Ui, m: &mut Model) {
             }
         });
         ui.separator();
-        row(ui, "显示项目颜色", |ui| {
-            switch(ui, &mut s.colors, "显示项目颜色");
+        row(ui, tr!("show-project-colors"), |ui| {
+            switch(ui, &mut s.colors, tr!("show-project-colors"));
         });
     });
-    heading(ui, "文字与缩放");
+    heading(ui, tr!("text-and-zoom"));
     block(ui, |ui| {
-        row(ui, "对话字号", |ui| {
-            if icon(ui, I::Minus, "减小字号") {
+        row(ui, tr!("chat-font-size"), |ui| {
+            if icon(ui, I::Minus, tr!("decrease-font-size")) {
                 s.body_size = (s.body_size - 1).max(13);
             }
             if ui
                 .button(format!("{} px", s.body_size))
-                .tooltip(format!("恢复默认字号（{} px）", d::BODY.size))
+                .tooltip(tr!("reset-font-size-size-px", size = d::BODY.size))
                 .small()
                 .ghost()
                 .clicked()
             {
                 s.body_size = d::BODY.size;
             }
-            if icon(ui, I::Plus, "增大字号") {
+            if icon(ui, I::Plus, tr!("increase-font-size")) {
                 s.body_size = (s.body_size + 1).min(21);
             }
         });
         ui.separator();
-        row(ui, "界面缩放", |ui| {
+        row(ui, tr!("interface-zoom"), |ui| {
             let start = s.zoom;
-            if icon(ui, I::Minus, "缩小") {
+            if icon(ui, I::Minus, tr!("zoom-out")) {
                 s.zoom = s.zoom.saturating_sub(5).max(85);
             }
             if ui.button(format!("{}%", s.zoom)).ghost().small().clicked() {
                 s.zoom = 100;
             }
-            if icon(ui, I::Plus, "放大") {
+            if icon(ui, I::Plus, tr!("zoom-in")) {
                 s.zoom = (s.zoom + 5).min(125);
             }
             if start != s.zoom {
@@ -832,14 +880,15 @@ impl Panel {
                 } else if sc == shortcut && "NFBK".contains(name) {
                     name.to_string()
                 } else {
-                    self.conflict = "请使用 ⌘⇧ 加字母或数字，避开系统和编辑快捷键".into();
+                    self.conflict = tr!("shortcut-hint").into();
                     continue;
                 };
                 if let Some(other) = (0..BINDINGS.len()).find(|&i| i != index && key(s, i) == value)
                 {
-                    self.conflict = format!(
-                        "⌘{value} 已用于「{}」",
-                        crate::actions::binding_label(s, other)
+                    self.conflict = tr!(
+                        "shortcut-conflict",
+                        value = value,
+                        action = crate::actions::binding_label(s, other)
                     );
                 } else {
                     self.recording = None;
@@ -854,9 +903,9 @@ impl Panel {
             }
         }
         for (group_index, (title, indices)) in [
-            ("导航与窗口", &[1usize, 2, 3][..]),
-            ("对话与机器人", &[0, 8][..]),
-            ("项目", &[4, 5, 6, 7][..]),
+            (tr!("navigation-and-windows"), &[1usize, 2, 3][..]),
+            (tr!("chats-and-bots"), &[0, 8][..]),
+            (tr!("project"), &[4, 5, 6, 7][..]),
         ]
         .into_iter()
         .enumerate()
@@ -879,16 +928,17 @@ impl Panel {
                     row(ui, &crate::actions::binding_label(s, i), |ui| {
                         for &i in keys {
                             if self.recording == Some(i) {
-                                if ui.button("按下新组合…").small().primary().clicked() {
+                                if ui.button(tr!("press-new-keys")).small().primary().clicked() {
                                     self.recording = None;
                                 }
                             } else {
-                                if s.keys.contains_key(&i) && icon(ui, I::Refresh, "恢复此项默认值")
+                                if s.keys.contains_key(&i)
+                                    && icon(ui, I::Refresh, tr!("reset-this-shortcut"))
                                 {
                                     if (0..BINDINGS.len())
                                         .any(|j| j != i && key(s, j) == BINDINGS[i].1)
                                     {
-                                        ui.toast("此组合已被其他操作使用");
+                                        ui.toast(tr!("shortcut-in-use"));
                                     } else {
                                         s.keys.remove(&i);
                                     }
@@ -920,7 +970,7 @@ impl Panel {
         }
         ui.row().w_fill().pt(space::LG).children(|ui| {
             if ui
-                .button("恢复默认")
+                .button(tr!("restore-defaults"))
                 .small()
                 .outline()
                 .disabled(s.keys.is_empty() && self.recording.is_none())
@@ -937,17 +987,17 @@ impl Panel {
 fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::Center) {
     let s = &mut m.prefs.settings;
     let attention = if cfg!(target_os = "macos") {
-        "窗口在后台时提醒 Dock"
+        tr!("dock-attention")
     } else if cfg!(windows) {
-        "窗口在后台时闪烁任务栏"
+        tr!("taskbar-attention")
     } else {
-        "窗口在后台时请求关注"
+        tr!("request-attention")
     };
     block(ui, |ui| {
         for (title, value) in [
-            ("需要审批或回答", &mut s.notify_blocked),
-            ("任务完成", &mut s.notify_done),
-            ("运行异常", &mut s.notify_failed),
+            (tr!("approval-or-answer-needed"), &mut s.notify_blocked),
+            (tr!("task-completed"), &mut s.notify_done),
+            (tr!("bot-task-failed"), &mut s.notify_failed),
             (attention, &mut s.attention),
         ] {
             row(ui, title, |ui| {
@@ -963,7 +1013,7 @@ fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::
         .gap(space::SM)
         .children(|ui| {
             if ui
-                .button("预览通知")
+                .button(tr!("preview-notification"))
                 .small()
                 .outline()
                 .icon(I::Bell)
@@ -973,7 +1023,7 @@ fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::
                 notifications.preview(ui);
             }
             if status.pending {
-                ui.spinner().aria_label("正在发送系统通知");
+                ui.spinner().aria_label(tr!("sending-notification"));
             } else if let Some(error) = status.error {
                 ui.text(error).type_style(d::CAPTION).muted().w_fill();
             }

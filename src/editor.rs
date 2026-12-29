@@ -88,12 +88,12 @@ impl Editor {
                 .file_stem()
                 .and_then(|name| name.to_str())
                 .filter(|s| !s.is_empty())
-                .unwrap_or("外部编辑器"),
+                .unwrap_or(tr!("external-editor")),
         }
     }
 
     pub fn label(&self) -> String {
-        format!("在 {} 中打开", self.name())
+        tr!("open-in-editor", editor = self.name())
     }
 
     pub fn app_bundle(&self) -> bool {
@@ -118,24 +118,24 @@ impl Editor {
 
     pub fn open(&self, ui: &mut Ui, path: &Path, pos: Option<Position>) {
         if !path.is_absolute() {
-            ui.toast("无法确定文件的完整路径");
+            ui.toast(tr!("path-resolution-failed"));
             return;
         }
         let Ok(meta) = path.metadata() else {
-            ui.toast("文件或目录不存在");
+            ui.toast(tr!("file-or-directory-missing"));
             return;
         };
         if !(meta.is_file() || meta.is_dir()) {
-            ui.toast("仅支持打开文件或目录");
+            ui.toast(tr!("unsupported-file-type"));
             return;
         }
         if self.kind == Kind::Custom && !Path::new(self.program.trim()).is_absolute() {
-            ui.toast("请在「设置 → 通用」中选择编辑器");
+            ui.toast(tr!("choose-editor-hint"));
             return;
         }
         let pos = pos.filter(|p| p.line > 0 && self.supports_position() && meta.is_file());
         if !self.launch(path, pos) && (pos.is_none() || !self.launch(path, None)) {
-            ui.toast(format!("无法打开 {}，请检查编辑器设置", self.name()));
+            ui.toast(tr!("editor-open-failed", editor = self.name()));
         }
     }
 

@@ -85,6 +85,9 @@ impl Prefs {
                 .unwrap_or_default();
             prefs.folder = cwd.to_string_lossy().into_owned();
         }
+        if host.is_empty() {
+            prefs.settings.language.install();
+        }
         prefs.init_workspace();
         prefs
     }
@@ -112,6 +115,7 @@ pub struct Model {
     pub next_host: Option<String>,
     pub git_results: HashMap<String, Result<crate::git::Loaded, String>>,
     pub notices: Vec<crate::notifications::Notice>,
+    pub(crate) toast: Option<String>,
     pub available_trees: HashMap<String, String>,
     pub listings_pending: usize,
     pub draft_tabs: HashMap<String, crate::drafts::DraftTabs>,
@@ -156,6 +160,7 @@ impl Model {
             next_host: None,
             git_results: HashMap::new(),
             notices: Vec::new(),
+            toast: None,
             available_trees: HashMap::new(),
             listings_pending: 0,
             draft_tabs: HashMap::new(),
@@ -205,7 +210,7 @@ impl Model {
         {
             true
         } else {
-            self.error = "暂时无法提交，请检查后台连接".into();
+            self.error = tr!("submit-failed").into();
             false
         }
     }
@@ -320,19 +325,19 @@ impl Model {
                 || !attachments.is_empty())
         {
             self.error = if !self.completions.codex_commands {
-                "请更新执行主机上的 Helmr 后台以压缩上下文"
+                tr!("compact-needs-core")
             } else {
-                "请在已有的空闲对话中单独发送 /compact"
+                tr!("compact-idle-only")
             }
             .into();
             return;
         }
         if !attachments.is_empty() && !self.can_attach() {
-            self.error = "当前智能体不支持附件".into();
+            self.error = tr!("attachments-unsupported").into();
             return;
         }
         if text.len() > MAX_TEXT {
-            self.error = "输入超过 64 KiB，请分段发送".into();
+            self.error = tr!("message-too-long").into();
             return;
         }
         if key.is_empty() {
@@ -343,15 +348,15 @@ impl Model {
                 .contains_key(&self.prefs.folder)
                 && !self.available_trees.contains_key(&self.prefs.folder)
             {
-                self.error = "工作树尚未就绪，请在侧栏刷新并确认目录".into();
+                self.error = tr!("worktree-not-ready").into();
                 return;
             }
             if self.prefs.host.is_empty() && !std::path::Path::new(&self.prefs.folder).is_dir() {
-                self.error = "请先选择有效的项目目录".into();
+                self.error = tr!("invalid-project-folder").into();
                 return;
             }
             let Some(choice) = self.choice().cloned() else {
-                self.error = "请先选择模型".into();
+                self.error = tr!("select-a-model-first").into();
                 return;
             };
             if let Err(reason) = crate::bot::check(&choice, self) {
@@ -591,7 +596,7 @@ impl Model {
                     self.native = Default::default();
                     if self.saving_bot {
                         self.saving_bot = false;
-                        self.bot_error = "连接中断，请核对保存结果".into();
+                        self.bot_error = tr!("connection-lost-saving").into();
                     }
                     self.error = message;
                     self.pending.clear();
@@ -653,7 +658,7 @@ impl Model {
                                 catalog
                                     .models
                                     .is_empty()
-                                    .then(|| "智能体配置中没有可用模型".into())
+                                    .then(|| tr!("agent-no-models").into())
                             });
                         }
                         continue;
@@ -802,7 +807,7 @@ impl Model {
                                         self.bind_draft(&session);
                                         self.summary(info.summary);
                                         self.select(session);
-                                        self.error = "会话已恢复，请确认草稿后发送".into();
+                                        self.error = tr!("chat-restored").into();
                                     }
                                 } else if r.ok && v["status"] != "not_found" {
                                     if !(text.trim() == "/compact"
@@ -848,20 +853,22 @@ impl Model {
                             {
                                 let reason = match s.status {
                                     Status::Blocked if settings.notify_blocked => {
-                                        Some("需要审批或回答")
+                                        Some(tr!("approval-or-answer-needed"))
                                     }
-                                    Status::Failed if settings.notify_failed => Some("运行异常"),
+                                    Status::Failed if settings.notify_failed => {
+                                        Some(tr!("bot-task-failed"))
+                                    }
                                     Status::Idle
                                         if settings.notify_done
                                             && s.last_completed_seq != old.last_completed_seq =>
                                     {
-                                        Some("任务完成")
+                                        Some(tr!("task-completed"))
                                     }
                                     _ => None,
                                 };
                                 if let Some(reason) = reason {
                                     let machine = if self.prefs.host.is_empty() {
-                                        "此电脑"
+                                        tr!("this-computer")
                                     } else {
                                         &self.prefs.host
                                     };

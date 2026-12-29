@@ -50,7 +50,8 @@ impl Cache {
         {
             req.result = Some(match error {
                 Some(e) => Err(e.message),
-                None => serde_json::from_value(data).map_err(|_| "无法读取候选项".to_owned()),
+                None => serde_json::from_value(data)
+                    .map_err(|_| tr!("read-suggestions-failed").to_owned()),
             });
         }
     }
@@ -172,7 +173,7 @@ impl Model {
             cwd,
             source: source.clone(),
             at: Instant::now(),
-            result: (!sent).then(|| Err("无法加载候选项".into())),
+            result: (!sent).then(|| Err(tr!("load-suggestions-failed").into())),
         };
         if matches!(&source, CompletionSource::Files { query, .. } if query.is_empty()) {
             self.completions.search = None;
@@ -189,13 +190,13 @@ impl Model {
         elapsed: Duration,
     ) -> Result<(&Request, bool), &str> {
         if self.prefs.folder.is_empty() {
-            return Err("请先选择项目");
+            return Err(tr!("select-a-project-first"));
         }
         if !self.completions.enabled {
-            return Err("请更新此主机上的 Helmr 后台以使用补全");
+            return Err(tr!("completions-need-core"));
         }
         if !token.files {
-            let source = agent_source(self).ok_or("请先选择模型")?;
+            let source = agent_source(self).ok_or(tr!("select-a-model-first"))?;
             self.fetch_candidates(source, opened);
             return Ok((self.completions.commands.as_ref().unwrap(), false));
         }
@@ -280,15 +281,15 @@ fn command_rows(
         })
     };
     if resume {
-        add("/resume", "查看并继续当前智能体的历史对话");
+        add("/resume", tr!("resume-description"));
     }
     if let Some(on) = fast {
         add(
             "/fast",
             if on {
-                "切换到标准速度"
+                tr!("use-standard-speed")
             } else {
-                "开启快速模式"
+                tr!("enable-fast-mode")
             },
         );
     }
@@ -576,9 +577,9 @@ impl Menu {
                 return;
             }
             hint = if active.files {
-                "正在查找项目文件…"
+                tr!("finding-project-files")
             } else {
-                "正在加载命令和技能…"
+                tr!("loading-commands-and-skills")
             };
         }
         let (panel, clicked) = popup(ui, card, &self.rows, self.selected, self.scroll, hint);
@@ -686,8 +687,8 @@ fn popup(
                     let (icon, tag) = match row.kind {
                         Kind::File => (I::File, ""),
                         Kind::Folder => (I::Folder, ""),
-                        Kind::Command | Kind::Local => (I::Terminal, "命令"),
-                        Kind::Skill => (I::Zap, "技能"),
+                        Kind::Command | Kind::Local => (I::Terminal, tr!("command")),
+                        Kind::Skill => (I::Zap, tr!("skill")),
                     };
                     ui.stack().w_fill().h(d::ROW).children(|ui| {
                         let mut theme = t;

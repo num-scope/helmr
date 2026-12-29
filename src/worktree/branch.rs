@@ -14,9 +14,9 @@ impl Panel {
         let branch = tree.as_ref().map_or_else(
             || {
                 if self.pending.is_some() {
-                    "读取中".into()
+                    tr!("loading").into()
                 } else {
-                    "无分支".into()
+                    tr!("no-branch").into()
                 }
             },
             Tree::label,
@@ -35,7 +35,7 @@ impl Panel {
                     (I::Folder, name),
                     (
                         if remote { I::Server } else { I::Monitor },
-                        if remote { "远程" } else { "本机" },
+                        if remote { tr!("remote") } else { tr!("local") },
                     ),
                 ] {
                     ui.row()
@@ -57,7 +57,7 @@ impl Panel {
                 };
                 let trigger = d::composer_button(ui, text, I::GitBranch, |btn| {
                     btn.disabled(disabled)
-                        .aria_label(format!("切换分支，当前为 {branch}"))
+                        .aria_label(tr!("switch-branch", branch = &branch))
                         .response()
                 });
                 let Some(tree) = tree else { return };
@@ -79,14 +79,16 @@ impl Panel {
                             .text_input(&mut self.branch_search)
                             .icon(I::Search)
                             .clearable()
-                            .placeholder("搜索或输入新分支名")
+                            .placeholder(tr!("branch-picker-placeholder"))
                             .w_fill()
                             .response();
                         if trigger.clicked() {
                             ui.focus(&input);
                         }
                         if self.pending.is_some() {
-                            ui.spinner().size(d::ICON).aria_label("正在读取分支");
+                            ui.spinner()
+                                .size(d::ICON)
+                                .aria_label(tr!("loading-branches"));
                             return;
                         }
                         let Some(repo) = &self.repo else { return };
@@ -107,9 +109,7 @@ impl Panel {
                         let create =
                             !name.is_empty() && !branches.iter().any(|(v, _, _)| *v == name);
                         if busy {
-                            ui.text("智能体运行中，结束后可切换分支")
-                                .type_style(d::CAPTION)
-                                .muted();
+                            ui.text(tr!("branch-in-use")).type_style(d::CAPTION).muted();
                         }
                         let height = (ui.window_size().1 * 0.5 - 124.)
                             .clamp((d::ROW * 2) as f32, (d::ROW * 7) as f32);
@@ -120,7 +120,7 @@ impl Panel {
                                     continue;
                                 }
                                 let title = if occupied {
-                                    format!("{value}  ·  工作树占用")
+                                    tr!("value-in-use", value = value)
                                 } else {
                                     value.to_owned()
                                 };
@@ -144,7 +144,7 @@ impl Panel {
                         });
                         if create
                             && ui
-                                .menu_item(format!("创建并切换到「{name}」"))
+                                .menu_item(tr!("create-and-switch-to-name", name = name))
                                 .icon(I::Plus)
                                 .disabled(busy)
                                 .clicked()

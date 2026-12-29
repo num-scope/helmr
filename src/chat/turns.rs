@@ -19,7 +19,7 @@ fn turns<'a>(rows: &[Row<'a>], active: Option<&str>) -> Vec<Turn<'a>> {
                 if let Some(turn) = result.last_mut()
                     && turn.question.turn_id == item.turn_id
                 {
-                    turn.fallback = "已停止";
+                    turn.fallback = tr!("stopped");
                 }
                 continue;
             }
@@ -32,9 +32,9 @@ fn turns<'a>(rows: &[Row<'a>], active: Option<&str>) -> Vec<Turn<'a>> {
                 question: item,
                 answer: None,
                 fallback: if running {
-                    "正在回复…"
+                    tr!("replying")
                 } else {
-                    "暂无回复"
+                    tr!("no-reply-yet")
                 },
             });
         } else if let Some(turn) = result.last_mut()
@@ -44,8 +44,8 @@ fn turns<'a>(rows: &[Row<'a>], active: Option<&str>) -> Vec<Turn<'a>> {
                 Kind::Assistant if !item.text.is_empty() && turn.answer.is_none() => {
                     turn.answer = Some(item)
                 }
-                Kind::Error => turn.fallback = "回复失败",
-                _ if item.state == State::Cancelled => turn.fallback = "已停止",
+                Kind::Error => turn.fallback = tr!("reply-failed"),
+                _ if item.state == State::Cancelled => turn.fallback = tr!("stopped"),
                 _ => {}
             }
         }
@@ -84,10 +84,10 @@ fn excerpt(item: &Item) -> String {
         }) {
             plain.push_str(name);
             if item.blocks.len() > 1 {
-                plain.push_str(&format!(" 等 {} 个附件", item.blocks.len()));
+                plain.push_str(&tr!("attachment-count", count = item.blocks.len()));
             }
         } else if !item.blocks.is_empty() {
-            plain.push_str("附件");
+            plain.push_str(tr!("attachment"));
         } else {
             plain = data.trim().to_owned();
         }
@@ -145,11 +145,11 @@ fn tick(ui: &mut Ui, index: usize, selected: bool, edge: usize) -> Response {
                 .ghost()
                 .small()
                 .w_fill()
-                .aria_label(format!("跳转到第 {} 轮提问", index + 1))
+                .aria_label(tr!("jump-to-question-number", number = index + 1))
                 .aria_description(if selected {
-                    "当前阅读位置"
+                    tr!("current-reading-position")
                 } else {
-                    "查看提问和回复"
+                    tr!("view-question-and-reply")
                 })
                 .response()
         });

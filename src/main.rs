@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+mod i18n;
 mod actions;
 mod agent;
 mod bot;
@@ -35,17 +37,19 @@ use design::{self as d, Typography, radius, space};
 use helmr_protocol::{Status, Summary};
 use state::{Model, Prefs};
 
-const ACCENTS: [(&str, u32, u32); 6] = [
-    ("鸢尾", 0x6252c2, 0xbab1ff),
-    ("海蓝", 0x1663b8, 0x86bbff),
-    ("松绿", 0x00785d, 0x73d7b4),
-    ("琥珀", 0x995508, 0xf8bd71),
-    ("莓红", 0xb03d62, 0xff9fbc),
-    ("石墨", 0x465065, 0xc6ccd8),
-];
+fn accents() -> [(&'static str, u32, u32); 6] {
+    [
+        (tr!("iris"), 0x6252c2, 0xbab1ff),
+        (tr!("ocean"), 0x1663b8, 0x86bbff),
+        (tr!("pine"), 0x00785d, 0x73d7b4),
+        (tr!("amber"), 0x995508, 0xf8bd71),
+        (tr!("berry"), 0xb03d62, 0xff9fbc),
+        (tr!("graphite"), 0x465065, 0xc6ccd8),
+    ]
+}
 fn theme(dark: bool, accent: usize) -> Theme {
     let base = if dark { Theme::dark() } else { Theme::light() };
-    let (_, light, night) = ACCENTS[accent % ACCENTS.len()];
+    let (_, light, night) = accents()[accent % accents().len()];
     let mut t = base.with_accent(Color::hex(if dark { night } else { light }));
     t.background = Color::hex(if dark { 0x191a1e } else { 0xffffff });
     t.foreground = Color::hex(if dark { 0xf2f2f2 } else { 0x222426 });
@@ -79,7 +83,7 @@ fn main() -> Result<(), cpui::Error> {
             theme(true, prefs.settings.accent),
         )
         .appearance(appearance)
-        .locale(cpui::Locale::zh_cn());
+        .locale(prefs.settings.language.locale());
     cpui::run(
         options,
         Desktop {
@@ -149,7 +153,7 @@ fn provider_name(id: &str) -> &str {
         "pi" => "Pi",
         "grok" => "Grok",
         "fake" => "Fake",
-        "" => "选择智能体",
+        "" => tr!("choose-agent"),
         other => other,
     }
 }
@@ -161,7 +165,11 @@ fn session_title(s: &Summary) -> &str {
         .trim()
         .trim_start_matches('#')
         .trim();
-    if title.is_empty() { "新对话" } else { title }
+    if title.is_empty() {
+        tr!("untitled-chat")
+    } else {
+        title
+    }
 }
 
 fn folder(path: &str) -> &str {
@@ -200,9 +208,9 @@ fn brand(ui: &mut Ui, size: i32) {
                     p.theme().foreground
                 } else {
                     Color::hex(if p.theme().is_dark() {
-                        ACCENTS[0].2
+                        accents()[0].2
                     } else {
-                        ACCENTS[0].1
+                        accents()[0].1
                     })
                 },
             );
@@ -243,30 +251,30 @@ fn chat_panel(
                                 let remote = !m.prefs.host.is_empty();
                                 if remote && !m.online {
                                     ui.text(if m.connection_error.is_none() {
-                                        "正在连接远程主机"
+                                        tr!("remote-connecting")
                                     } else {
-                                        "无法连接远程主机"
+                                        tr!("remote-connect-failed")
                                     })
                                     .type_style(d::DISPLAY)
                                     .font_semibold();
                                     if let Some(error) = &m.connection_error {
                                         ui.text(error).type_style(d::CAPTION).muted();
-                                        if ui.button("重新连接").outline().clicked() {
+                                        if ui.button(tr!("reconnect")).outline().clicked() {
                                             m.next_host = Some(m.prefs.host.clone());
                                         }
                                     }
-                                    if ui.button("返回此电脑").ghost().clicked() {
+                                    if ui.button(tr!("back-to-this-computer")).ghost().clicked() {
                                         m.next_host = Some(String::new());
                                     }
                                 } else {
-                                    ui.text("添加一个项目")
+                                    ui.text(tr!("add-a-project"))
                                         .type_style(d::DISPLAY)
                                         .font_semibold();
                                     if ui
                                         .button(if remote {
-                                            "输入远程绝对路径"
+                                            tr!("remote-path-prompt")
                                         } else {
-                                            "选择项目目录"
+                                            tr!("select-project-folder")
                                         })
                                         .icon(I::FolderPlus)
                                         .primary()
@@ -492,17 +500,17 @@ impl Desktop {
         self.chat.bots.dialog(ui, m);
         self.chat.media.viewer(ui);
         ui.dialog("discard-draft")
-            .title("丢弃未发送的草稿？")
+            .title(tr!("discard-unsent-draft"))
             .children(|ui| {
                 ui.row()
                     .w_fill()
                     .justify_end()
                     .gap(space::SM)
                     .children(|ui| {
-                        if ui.button("保留").ghost().clicked() {
+                        if ui.button(tr!("keep")).ghost().clicked() {
                             ui.close_dialog("discard-draft");
                         }
-                        if d::confirm_removal(ui, "丢弃草稿", false) {
+                        if d::confirm_removal(ui, tr!("discard-draft"), false) {
                             m.discard_draft();
                             ui.close_dialog("discard-draft");
                         }

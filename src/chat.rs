@@ -51,11 +51,11 @@ impl Chat {
                         .selectable();
                     if !m.online
                         && !m.prefs.host.is_empty()
-                        && ui.button("重新连接").small().outline().clicked()
+                        && ui.button(tr!("reconnect")).small().outline().clicked()
                     {
                         m.next_host = Some(m.prefs.host.clone());
                     }
-                    if icon(ui, I::Close, "关闭提示") {
+                    if icon(ui, I::Close, tr!("dismiss")) {
                         m.error.clear();
                     }
                 });
@@ -82,7 +82,7 @@ impl Chat {
                                     } else {
                                         brand(ui, d::WELCOME_MARK);
                                         // Balance the half-em of trailing space in the full-width question mark.
-                                        ui.text("今天想做什么？")
+                                        ui.text(tr!("what-would-you-like-to-do"))
                                             .ml(d::DISPLAY.size / 2)
                                             .font_semibold()
                                             .type_style(d::DISPLAY)
@@ -120,16 +120,16 @@ impl Chat {
                                 {
                                     ui.row().gap(space::SM).items_center().children(|ui| {
                                         ui.spinner();
-                                        ui.text("正在处理…").type_style(d::CAPTION).muted();
+                                        ui.text(tr!("working")).type_style(d::CAPTION).muted();
                                     });
                                 }
                                 if matches!(status, Status::Failed | Status::Closed) {
                                     ui.row().w_fill().gap(space::SM).items_center().children(
                                         |ui| {
                                             ui.text(if status == Status::Closed {
-                                                "会话已结束"
+                                                tr!("chat-closed")
                                             } else {
-                                                "会话已断开"
+                                                tr!("chat-disconnected")
                                             })
                                             .muted();
                                             ui.spacer();
@@ -154,7 +154,7 @@ impl Chat {
                                                     );
                                                 }
                                                 if ui
-                                                    .button("恢复会话")
+                                                    .button(tr!("bot-resume-chat"))
                                                     .icon(I::Refresh)
                                                     .outline()
                                                     .disabled(!ready)
@@ -163,7 +163,7 @@ impl Chat {
                                                     m.resume();
                                                 }
                                             }
-                                            if ui.button("新建对话").primary().clicked() {
+                                            if ui.button(tr!("new-chat")).primary().clicked() {
                                                 m.new_chat();
                                             }
                                         },
@@ -564,10 +564,14 @@ impl Chat {
                 .gap(space::SM)
                 .children(|ui| {
                     if m.online {
-                        ui.spinner().size(d::ICON).aria_label("正在同步对话");
-                        ui.text("正在同步对话…").muted().type_style(d::CAPTION);
+                        ui.spinner().size(d::ICON).aria_label(tr!("syncing-chat"));
+                        ui.text(tr!("bot-syncing-chat"))
+                            .muted()
+                            .type_style(d::CAPTION);
                     } else {
-                        ui.text("连接后可继续查看对话").muted().type_style(d::LABEL);
+                        ui.text(tr!("reconnect-to-read"))
+                            .muted()
+                            .type_style(d::LABEL);
                     }
                 });
             return;
@@ -576,7 +580,7 @@ impl Chat {
         if view.before.is_some() {
             ui.row().w_fill().justify_center().children(|ui| {
                 history = ui
-                    .button("加载更早的消息")
+                    .button(tr!("load-older-messages"))
                     .ghost()
                     .small()
                     .disabled(view.loading || !m.online)
@@ -625,7 +629,9 @@ impl Chat {
                                                 self.message(ui, item, size, *stopped)
                                             }
                                             steps::Row::Stopped(_) => {
-                                                ui.text("已停止").muted().type_style(d::CAPTION);
+                                                ui.text(tr!("stopped"))
+                                                    .muted()
+                                                    .type_style(d::CAPTION);
                                             }
                                             steps::Row::Review(items) => {
                                                 review::card(
@@ -663,11 +669,11 @@ impl Chat {
                     .justify_center()
                     .children(|ui| {
                         let clicked = ui.with_theme(theme, |ui| {
-                            ui.button("回到最新消息")
+                            ui.button(tr!("jump-to-latest-message"))
                                 .outline()
                                 .icon(I::ArrowDown)
                                 .icon_only()
-                                .tooltip("回到最新消息")
+                                .tooltip(tr!("jump-to-latest-message"))
                                 .clicked()
                         });
                         if clicked {
@@ -724,7 +730,7 @@ impl Chat {
                 }
                 let copy = |ui: &mut Ui| {
                     ui.copy_text(&item.text);
-                    ui.toast("已复制 Markdown");
+                    ui.toast(tr!("markdown-copied"));
                 };
                 if user {
                     let max = ui.available_width() * 0.84;
@@ -740,7 +746,7 @@ impl Chat {
                                 self.document(ui, item, body_size);
                             });
                         ui.context_menu(&bubble).children(|ui| {
-                            if ui.menu_item("复制 Markdown").icon(I::Copy).clicked() {
+                            if ui.menu_item(tr!("copy-markdown")).icon(I::Copy).clicked() {
                                 copy(ui);
                             }
                         });
@@ -752,11 +758,11 @@ impl Chat {
                     let row = ui.row().w_fill().items_center().gap(space::SM);
                     let row = if user { row.justify_end() } else { row };
                     row.children(|ui| {
-                        if icon(ui, I::Copy, "复制 Markdown") {
+                        if icon(ui, I::Copy, tr!("copy-markdown")) {
                             copy(ui);
                         }
                         if stopped {
-                            ui.text("已停止").muted().type_style(d::CAPTION);
+                            ui.text(tr!("stopped")).muted().type_style(d::CAPTION);
                         }
                     });
                 }
@@ -775,9 +781,9 @@ impl Chat {
                             .w_fill()
                             .truncate()
                             .selectable();
-                        if icon(ui, I::Copy, "复制未发送的消息") {
+                        if icon(ui, I::Copy, tr!("copy-unsent-message")) {
                             ui.copy_text(&item.text);
-                            ui.toast("已复制未发送的消息");
+                            ui.toast(tr!("unsent-message-copied"));
                         }
                     });
             }
@@ -815,23 +821,23 @@ fn action(ui: &mut Ui, m: &mut Model, item: &Item) {
                 .children(|ui| {
                     ui.icon(I::Alert).size(d::ICON).text_color(t.warning);
                     let title = if item.kind == Kind::Question {
-                        "等待你的回答"
+                        tr!("waiting-for-your-answer")
                     } else if item.meta["method"] == "session/request_permission" {
-                        "允许此次工具调用？"
+                        tr!("allow-this-tool-call")
                     } else if item.meta["method"] == "item/fileChange/requestApproval" {
-                        "允许修改文件？"
+                        tr!("allow-file-edits")
                     } else {
-                        "允许执行命令？"
+                        tr!("allow-this-command")
                     };
                     ui.text(title).type_style(d::CONTROL).font_semibold();
                     if count > 1 {
-                        ui.text(format!("还有 {} 项", count - 1))
+                        ui.text(tr!("more-items", count = count - 1))
                             .muted()
                             .type_style(d::CAPTION);
                     }
                     ui.spacer();
                     if ui
-                        .button("停止任务")
+                        .button(tr!("stop-task"))
                         .small()
                         .ghost()
                         .disabled(disabled)
@@ -849,10 +855,10 @@ fn action(ui: &mut Ui, m: &mut Model, item: &Item) {
                         fields.remove(key);
                     }
                     for (key, label) in [
-                        ("command", "命令"),
-                        ("cwd", "目录"),
-                        ("reason", "原因"),
-                        ("grantRoot", "授权目录"),
+                        ("command", tr!("command")),
+                        ("cwd", tr!("folder")),
+                        ("reason", tr!("reason")),
+                        ("grantRoot", tr!("allowed-folder")),
                     ] {
                         if let Some(value) = fields.get(key).and_then(|v| v.as_str()) {
                             lines.push(format!("{label}  {value}"));
@@ -866,7 +872,7 @@ fn action(ui: &mut Ui, m: &mut Model, item: &Item) {
                 }
                 if lines.is_empty() {
                     lines.push(if item.text.is_empty() {
-                        "未提供操作详情".to_owned()
+                        tr!("no-details-provided").to_owned()
                     } else {
                         item.text.clone()
                     });
@@ -883,10 +889,20 @@ fn action(ui: &mut Ui, m: &mut Model, item: &Item) {
                     .justify_end()
                     .gap(space::SM)
                     .children(|ui| {
-                        if ui.button("拒绝").outline().disabled(disabled).clicked() {
+                        if ui
+                            .button(tr!("deny"))
+                            .outline()
+                            .disabled(disabled)
+                            .clicked()
+                        {
                             m.answer(item, "decline");
                         }
-                        if ui.button("允许一次").primary().disabled(disabled).clicked() {
+                        if ui
+                            .button(tr!("allow-once"))
+                            .primary()
+                            .disabled(disabled)
+                            .clicked()
+                        {
                             m.answer(item, "accept");
                         }
                     });
@@ -902,7 +918,7 @@ fn action(ui: &mut Ui, m: &mut Model, item: &Item) {
                             .gap(space::SM)
                             .pb(space::XS)
                             .children(|ui| {
-                                ui.text(q["question"].as_str().unwrap_or("请输入回答"))
+                                ui.text(q["question"].as_str().unwrap_or(tr!("enter-an-answer")))
                                     .font_medium()
                                     .w_fill();
                                 let answer =
@@ -911,7 +927,9 @@ fn action(ui: &mut Ui, m: &mut Model, item: &Item) {
                                     q["options"].as_array().filter(|o| !o.is_empty())
                                 {
                                     ui.radio_group(answer)
-                                        .aria_label(q["question"].as_str().unwrap_or("可选答案"))
+                                        .aria_label(
+                                            q["question"].as_str().unwrap_or(tr!("options")),
+                                        )
                                         .children(|group| {
                                             for label in
                                                 options.iter().filter_map(|o| o["label"].as_str())
@@ -921,14 +939,19 @@ fn action(ui: &mut Ui, m: &mut Model, item: &Item) {
                                         });
                                 }
                                 ui.text_input(answer)
-                                    .aria_label(q["question"].as_str().unwrap_or("回答"))
+                                    .aria_label(q["question"].as_str().unwrap_or(tr!("answer")))
                                     .w_fill()
-                                    .placeholder("输入回答");
+                                    .placeholder(tr!("type-an-answer"));
                                 ready &= !answer.trim().is_empty();
                             });
                     }
                 });
-                if ui.button("提交回答").primary().disabled(!ready).clicked() {
+                if ui
+                    .button(tr!("submit-answer"))
+                    .primary()
+                    .disabled(!ready)
+                    .clicked()
+                {
                     m.answer(item, "");
                 }
             }

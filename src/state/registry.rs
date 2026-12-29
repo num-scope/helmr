@@ -59,7 +59,7 @@ impl Model {
 
     pub(super) fn receive_workspace(&mut self, data: serde_json::Value, ack: bool) {
         let Ok(snapshot) = serde_json::from_value::<Registry>(data) else {
-            self.error = "后台空间数据无效，已暂停同步".into();
+            self.error = tr!("workspace-sync-invalid").into();
             self.registry.ready = false;
             return;
         };
@@ -84,7 +84,7 @@ impl Model {
                     && self.prefs.cache_revision.is_none()
                     && !self.prefs.workspace.projects.is_empty())
             {
-                self.error = "已载入后台的空间配置，未覆盖其他客户端的更改".into();
+                self.error = tr!("workspace-sync-reloaded").into();
             }
             self.prefs.restore(&snapshot);
         }
@@ -102,7 +102,7 @@ impl Model {
                 self.watch_workspace();
             }
             self.error = if error.code == "invalid_request" {
-                "当前后台版本不支持空间同步，暂用本机配置".into()
+                tr!("workspace-sync-unsupported").into()
             } else {
                 error.message
             };

@@ -36,6 +36,9 @@ pub struct Center {
 
 impl Center {
     pub fn dispatch(&mut self, ui: &mut Ui, m: &mut Model, current: bool) {
+        if let Some(message) = m.toast.take() {
+            ui.toast(message);
+        }
         if m.notices.is_empty() {
             return;
         }
@@ -71,8 +74,8 @@ impl Center {
             ui,
             Notice {
                 session: None,
-                title: "通知预览",
-                body: "此电脑 · 示例项目 · 任务完成".into(),
+                title: tr!("notification-preview"),
+                body: tr!("notification-example").into(),
             },
         );
     }
@@ -107,7 +110,7 @@ impl Center {
             if preview {
                 state.pending = false;
             }
-            state.error = Some("系统通知服务繁忙，请稍后重试");
+            state.error = Some(tr!("notification-busy"));
         }
     }
 }

@@ -14,7 +14,7 @@ pub(super) enum Action {
 }
 
 fn run(action: Action) -> Result<CoreStatus, String> {
-    let mut cmd = Command::new(helmr_client::core_path().ok_or("找不到本机后台")?);
+    let mut cmd = Command::new(helmr_client::core_path().ok_or(tr!("local-core-not-found"))?);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -30,7 +30,7 @@ fn run(action: Action) -> Result<CoreStatus, String> {
         }
         Action::Install => {}
     }
-    let output = cmd.output().map_err(|_| "无法启动 Core 更新程序")?;
+    let output = cmd.output().map_err(|_| tr!("core-update-launch-failed"))?;
     if !output.status.success() {
         let msg = String::from_utf8_lossy(&output.stderr);
         return Err(msg
@@ -40,7 +40,7 @@ fn run(action: Action) -> Result<CoreStatus, String> {
             .take(160)
             .collect());
     }
-    serde_json::from_slice(&output.stdout).map_err(|_| "无法读取 Core 版本".to_owned())
+    serde_json::from_slice(&output.stdout).map_err(|_| tr!("core-version-failed").to_owned())
 }
 
 #[derive(Default)]
@@ -102,7 +102,7 @@ impl Core {
         if let Some((action, worker)) = &self.worker {
             let result = match worker.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Err("Core 更新进程中断".into()),
+                Err(_) => Err(tr!("core-update-interrupted").into()),
                 Ok(result) => result,
             };
             let action = *action;
@@ -114,7 +114,7 @@ impl Core {
                         && self.mode != Mode::Off
                         && self.available() != Some(v)
                     {
-                        ui.toast(format!("Core {v} 可用，可在「设置 → 更新」中安装"));
+                        ui.toast(tr!("core-update-available", v = v));
                     }
                     if action != Action::Status || self.status.is_none() {
                         self.error = None;
