@@ -400,11 +400,14 @@ impl Model {
             }
             let op_id = Uuid::new_v4().to_string();
             let permission_mode = self
-                .native
-                .rows
-                .iter()
-                .find(|row| row.handle == handle)
-                .and_then(|row| self.preferred_permission(&row.cwd, &self.native.provider));
+                .capabilities
+                .get(&self.native.provider)
+                .and_then(|caps| {
+                    self.prefs
+                        .settings
+                        .chat
+                        .permission(&self.native.provider, &caps.permission_modes)
+                });
             let model = self.composer_model();
             let cmd = Command::OpenThread {
                 op_id: op_id.clone(),

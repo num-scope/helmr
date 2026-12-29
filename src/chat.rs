@@ -594,13 +594,20 @@ impl Chat {
                         .items_center()
                         .gap(space::SM)
                         .children(|ui| {
-                            let width = ui.available_width();
                             ui.row()
                                 .w_fill()
                                 .items_center()
                                 .gap(space::XXS)
                                 .children(|ui| {
-                                    self.controls.show(ui, m, &mut self.bots, working, width);
+                                    let busy = working || m.pending.contains(&key);
+                                    let mut theme = ui.theme();
+                                    if busy && m.online {
+                                        // Keep the active turn's read-only settings legible.
+                                        theme.disabled_opacity = 1.;
+                                    }
+                                    ui.with_theme(theme, |ui| {
+                                        self.controls.show(ui, m, &mut self.bots, busy);
+                                    });
                                 });
                             if connecting {
                                 ui.spinner();

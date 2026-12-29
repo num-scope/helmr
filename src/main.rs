@@ -388,6 +388,11 @@ impl App for Desktop {
                 }
             }
             idle.poll();
+            // A permission change can be acknowledged after switching hosts.
+            if idle.prefs.settings.chat != m.prefs.settings.chat {
+                m.prefs.settings.chat.clone_from(&idle.prefs.settings.chat);
+                m.prefs.save();
+            }
             if idle.prefs.host.is_empty() {
                 m.prefs
                     .settings
@@ -402,13 +407,9 @@ impl App for Desktop {
         let m = self.model.as_mut().unwrap();
         m.flush_workspace();
         if let Some(local) = self.inactive.get_mut("")
-            && local.prefs.settings.hosts != m.prefs.settings.hosts
+            && local.prefs.settings != m.prefs.settings
         {
-            local
-                .prefs
-                .settings
-                .hosts
-                .clone_from(&m.prefs.settings.hosts);
+            local.prefs.settings.clone_from(&m.prefs.settings);
             local.prefs.save();
             local.flush_workspace();
         }

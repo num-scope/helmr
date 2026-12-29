@@ -105,6 +105,7 @@ pub struct AgentRow<'a> {
 #[serde(default)]
 pub struct Settings {
     pub language: crate::i18n::Language,
+    pub chat: crate::models::ChatDefaults,
     pub proxy: crate::proxy::Settings,
     pub editor: crate::editor::Editor,
     pub zoom: u16,
@@ -134,6 +135,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             language: Default::default(),
+            chat: Default::default(),
             proxy: Default::default(),
             editor: Default::default(),
             zoom: 100,

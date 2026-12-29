@@ -1,5 +1,5 @@
 use super::*;
-use helmr_protocol::TurnOptions;
+use helmr_protocol::RunSettings;
 
 pub(super) fn argument<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let rest = text.strip_prefix(name)?;
@@ -19,22 +19,17 @@ impl Model {
         if !self.is_codex() {
             return None;
         }
-        let controls = &self.composer_model()?.controls;
+        let model = self.composer_model()?;
+        let controls = &model.controls;
         if !["standard", "fast"]
             .iter()
             .all(|id| controls.service_tiers.iter().any(|t| t == id))
         {
             return None;
         }
-        let tier = self
-            .options
-            .get(self.compose_key())
-            .map(|o| &o.settings)
-            .or_else(|| {
-                self.summaries
-                    .get(&self.prefs.selected)
-                    .map(|s| &s.settings)
-            })
+        let settings = self.composer_settings(Some(model));
+        let tier = settings
+            .as_ref()
             .and_then(|s| s.service_tier.as_deref())
             .or(controls.default_service_tier.as_deref());
         Some(tier == Some("fast"))
@@ -57,22 +52,15 @@ impl Model {
             ui.toast(tr!("speed-requires-idle-chat"));
             return false;
         }
-        let Some(model) = self.composer_model() else {
+        let Some(model) = self.composer_model().cloned() else {
             return false;
         };
-        let mut settings = self
-            .options
-            .get(&key)
-            .map(|o| o.settings.clone())
-            .or_else(|| session.map(|s| s.settings.clone()))
-            .unwrap_or_default();
-        settings.service_tier = Some(if fast { "standard" } else { "fast" }.into());
-        self.options.insert(
-            key,
-            TurnOptions {
-                model: model.id.clone(),
-                source: model.source.clone(),
-                settings,
+        self.change_settings(
+            "codex",
+            &model,
+            RunSettings {
+                service_tier: Some(if fast { "standard" } else { "fast" }.into()),
+                ..Default::default()
             },
         );
         ui.toast(if fast {

@@ -1,5 +1,10 @@
 use super::*;
-use crate::{agent, bot::Preset, models::supplier, provider_name};
+use crate::{
+    agent,
+    bot::Preset,
+    models::{logo, supplier},
+    provider_name,
+};
 use helmr_protocol::{ModelOption, ModelSource, RunSettings, TurnOptions};
 
 #[derive(Default)]
@@ -30,30 +35,6 @@ impl ModelScope<'_> {
         }
     }
 }
-
-fn logo(model: &str, dark: bool) -> cpui::IconSource {
-    let id = model
-        .rsplit('/')
-        .next()
-        .unwrap_or(model)
-        .to_ascii_lowercase();
-    let family = if id.starts_with("gpt")
-        || id.starts_with("o1")
-        || id.starts_with("o3")
-        || id.starts_with("o4")
-        || id.starts_with("codex")
-    {
-        "openai"
-    } else {
-        ["claude", "deepseek", "minimax", "grok", "qwen"]
-            .into_iter()
-            .find(|name| id.starts_with(name))
-            .unwrap_or("")
-    };
-    agent::icon(family, dark)
-}
-
-const EFFORT: &str = "Reasoning effort";
 
 // Effort names stay in English across locales. The agent receives the original ID.
 fn effort_label(value: &str) -> &str {
@@ -169,9 +150,9 @@ impl Controls {
         ui: &mut Ui,
         m: &mut Model,
         bots: &mut crate::bot::Panel,
-        working: bool,
-        w: f32,
+        busy: bool,
     ) {
+        let w = ui.available_width();
         if m.can_attach()
             && !m.pending.contains(&m.prefs.selected)
             && d::composer_button(ui, tr!("attach-files"), I::Paperclip, |btn| {
@@ -190,22 +171,14 @@ impl Controls {
             .or_else(|| choice.map(|b| b.provider.clone()))
             .unwrap_or_default();
         let bound = session.is_some_and(|s| s.bot_id.is_some());
-        let bot = bound || choice.is_some_and(|c| !c.id.is_empty());
-        let ready = m.online && !m.pending.contains(&m.prefs.selected) && !working;
+        let ready = m.online && !busy;
         let can_change = ready
             && (fresh
                 || m.capabilities
                     .get(&provider)
                     .is_some_and(|c| c.turn_options));
-        let staged = m.options.get(&key);
-        let mut settings = staged
-            .map(|o| o.settings.clone())
-            .or_else(|| session.map(|s| s.settings.clone()))
-            .unwrap_or_default();
-        if fresh && !bot && settings.permission_mode.is_none() {
-            settings.permission_mode = m.preferred_permission(&m.prefs.folder, &provider);
-        }
         let current = m.composer_model().cloned();
+        let settings = m.composer_settings(current.as_ref()).unwrap_or_default();
         let fallback = session
             .and_then(|s| s.model.as_deref())
             .or_else(|| choice.map(|b| b.model.as_str()))
@@ -221,10 +194,10 @@ impl Controls {
             });
         let source = session.and_then(|s| s.model_source.clone());
         let dark = ui.theme().is_dark();
-        let compact = w < 350. || working;
-        let limit = if w < 365. || working {
+        let compact = w < 300.;
+        let limit = if w < 325. {
             11
-        } else if w < 500. {
+        } else if w < 460. {
             16
         } else {
             24
@@ -319,6 +292,7 @@ impl Controls {
             bots.picker(ui);
         }
         if let Some(choice) = selected {
+            m.prefs.remember_model(&choice);
             if fresh {
                 m.home_drafts.remove(&key);
                 if provider != choice.provider
@@ -362,9 +336,10 @@ impl Controls {
             }
             return;
         };
-        let previous = settings.clone();
+        let mut changes = RunSettings::default();
         let controls = &model.controls;
         if !controls.effort_levels.is_empty() || !controls.service_tiers.is_empty() {
+            let effort_title = tr!("reasoning-effort");
             let effort = settings
                 .effort
                 .as_deref()
@@ -376,22 +351,22 @@ impl Controls {
             let short = effort
                 .map(effort_label)
                 .or_else(|| tier.map(label))
-                .unwrap_or(EFFORT);
+                .unwrap_or(effort_title);
             let mut speed = short.to_owned();
             if effort.is_some() && tier == Some("fast") {
                 speed.push_str(tr!("fast-suffix"));
             }
-            let text = if w < 460. { short } else { &speed };
+            let text = if w < 420. { short } else { &speed };
             let trigger = d::composer_button(ui, text, I::Zap, |btn| {
                 let title = if controls.effort_levels.is_empty() {
                     tr!("service-tier")
                 } else if controls.service_tiers.is_empty() {
-                    EFFORT
+                    effort_title
                 } else {
                     tr!("effort-and-tier")
                 };
                 let btn = btn.aria_label(title).disabled(!can_change);
-                if compact || (matches!(effort, Some("persistent" | "xhigh")) && w < 460.) {
+                if compact || (matches!(effort, Some("persistent" | "xhigh")) && w < 420.) {
                     btn.icon_only().tooltip(&speed)
                 } else {
                     btn
@@ -426,7 +401,10 @@ impl Controls {
                         let mut e = None;
                         if levels.len() as f32 * row_height + d::SMALL_CONTROL as f32 > height {
                             ui.row().px(space::SM).children(|ui| {
-                                ui.text(EFFORT).type_style(d::CAPTION).font_medium().muted();
+                                ui.text(effort_title)
+                                    .type_style(d::CAPTION)
+                                    .font_medium()
+                                    .muted();
                             });
                             let columns = if levels.len() > 6 && !long_label {
                                 3
@@ -455,7 +433,7 @@ impl Controls {
                                 }
                             });
                         } else {
-                            e = picker(ui, EFFORT, levels, effort, effort_label);
+                            e = picker(ui, effort_title, levels, effort, effort_label);
                         }
                         if !levels.is_empty() && !tiers.is_empty() {
                             ui.separator();
@@ -468,38 +446,21 @@ impl Controls {
                     })
                 });
             if let Some((e, t)) = selected {
-                if let Some(e) = e {
-                    settings.effort = Some(e);
-                }
-                if let Some(t) = t {
-                    settings.service_tier = Some(t);
-                }
+                changes.effort = e;
+                changes.service_tier = t;
             }
         }
 
-        if let Some(value) = self.permission(
+        changes.permission_mode = self.permission(
             ui,
             m,
             &provider,
             settings.permission_mode.as_deref(),
             compact,
             can_change,
-        ) {
-            if !bot {
-                m.prefs
-                    .remember_permission(&m.prefs.folder.clone(), &provider, &value);
-            }
-            settings.permission_mode = Some(value);
-        }
-        if settings != previous {
-            m.options.insert(
-                key,
-                TurnOptions {
-                    model: model.id,
-                    source: model.source,
-                    settings,
-                },
-            );
+        );
+        if changes != RunSettings::default() {
+            m.change_settings(&provider, &model, changes);
             m.focus = true;
         }
     }
@@ -515,6 +476,7 @@ impl Controls {
     ) -> Option<String> {
         let key = m.compose_key().to_owned();
         let fresh = m.prefs.selected.is_empty();
+        let bot = m.is_bot_chat();
         if let Some(caps) = m
             .capabilities
             .get(provider)
@@ -566,6 +528,11 @@ impl Controls {
                         })
                         .w_fill()
                         .type_style(d::LABEL);
+                        if !bot {
+                            ui.text(tr!("remember-permission-hint"))
+                                .w_fill()
+                                .type_style(d::LABEL);
+                        }
                         ui.row()
                             .w_fill()
                             .justify_end()
@@ -580,19 +547,30 @@ impl Controls {
                                 }
                             });
                     } else if let Some(next) = permission_picker(ui, provider, modes, mode) {
-                        if matches!(
-                            next.as_str(),
-                            "danger-full-access" | "always-approve" | "auto" | "pi-native"
-                        ) && mode != next
+                        let changed = next != mode
+                            || (!bot
+                                && m.prefs.settings.chat.permission(provider, modes).as_ref()
+                                    != Some(&next));
+                        if changed
+                            && matches!(
+                                next.as_str(),
+                                "danger-full-access" | "always-approve" | "auto" | "pi-native"
+                            )
                         {
                             self.confirm = Some((key.clone(), next));
                         } else {
-                            updated = (next != mode).then_some(next);
+                            updated = changed.then_some(next);
                             ui.close_popover();
                         }
                     }
                 });
             if let Some(value) = updated {
+                if value == mode {
+                    if !bot {
+                        m.prefs.remember_permission(provider, value);
+                    }
+                    return None;
+                }
                 if !fresh && caps.permission_change {
                     if m.submit(helmr_protocol::Command::Permission {
                         session: key.clone(),

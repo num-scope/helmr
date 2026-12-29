@@ -1,11 +1,66 @@
-//! Configured choices belong to one host, agent and working directory.
+//! The desktop shares chat defaults. Each project's catalog determines what it can use.
 use crate::{
-    I, Model,
+    I, Model, Prefs, agent,
     bot::Preset,
     design::{self as d, Typography, space},
 };
 use cpui::Ui;
-use helmr_protocol::{Command, ModelOption};
+use helmr_protocol::{Command, ModelOption, ModelSource, RunSettings, TurnOptions};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatDefaults {
+    model: Option<(String, String, ModelSource)>,
+    effort: Option<String>,
+    service_tier: Option<String>,
+    // Permission names and their meaning belong to the agent.
+    permissions: HashMap<String, String>,
+}
+
+impl Prefs {
+    pub fn remember_model(&mut self, choice: &Preset) {
+        self.settings.chat.model = choice
+            .model_source
+            .clone()
+            .map(|source| (choice.provider.clone(), choice.model.clone(), source));
+        self.save();
+    }
+
+    pub fn remember_permission(&mut self, provider: &str, mode: String) {
+        self.settings.chat.permissions.insert(provider.into(), mode);
+        self.save();
+    }
+}
+
+impl ChatDefaults {
+    fn apply(&mut self, provider: &str, changes: &RunSettings) {
+        if changes.effort.is_some() {
+            self.effort.clone_from(&changes.effort);
+        }
+        if changes.service_tier.is_some() {
+            self.service_tier.clone_from(&changes.service_tier);
+        }
+        if let Some(mode) = &changes.permission_mode {
+            self.permissions.insert(provider.into(), mode.clone());
+        }
+    }
+
+    pub fn permission(&self, provider: &str, modes: &[String]) -> Option<String> {
+        // Pi's native tools can write and run commands without asking.
+        let default = if provider == "pi" {
+            "on-request"
+        } else {
+            "native"
+        };
+        self.permissions
+            .get(provider)
+            .filter(|mode| modes.contains(mode))
+            .or_else(|| modes.iter().find(|mode| *mode == default))
+            .cloned()
+    }
+}
 
 #[derive(Default)]
 pub struct Catalog {
@@ -15,6 +70,72 @@ pub struct Catalog {
 }
 
 impl Model {
+    pub fn is_bot_chat(&self) -> bool {
+        self.choice().is_some_and(|c| !c.id.is_empty())
+            || self
+                .summaries
+                .get(&self.prefs.selected)
+                .is_some_and(|s| s.bot_id.is_some())
+    }
+
+    // Only explicit picks become defaults. A session's other settings may come from a bot
+    // or a host configuration, including permissions the user never selected here.
+    pub fn change_settings(&mut self, provider: &str, model: &ModelOption, changes: RunSettings) {
+        if !self.is_bot_chat() {
+            self.prefs.settings.chat.apply(provider, &changes);
+            self.prefs.save();
+            if let Some(draft) = self.current_draft_mut() {
+                draft.defaults.apply(provider, &changes);
+                return;
+            }
+        }
+        let previous = self.composer_settings(Some(model)).unwrap_or_default();
+        self.options.insert(
+            self.compose_key().to_owned(),
+            TurnOptions {
+                model: model.id.clone(),
+                source: model.source.clone(),
+                settings: RunSettings {
+                    effort: changes.effort.or(previous.effort),
+                    service_tier: changes.service_tier.or(previous.service_tier),
+                    permission_mode: changes.permission_mode.or(previous.permission_mode),
+                },
+            },
+        );
+    }
+
+    pub fn composer_settings(&self, model: Option<&ModelOption>) -> Option<RunSettings> {
+        let staged = self.options.get(self.compose_key());
+        if !self.prefs.selected.is_empty() {
+            return staged.map(|o| o.settings.clone()).or_else(|| {
+                self.summaries
+                    .get(&self.prefs.selected)
+                    .map(|s| s.settings.clone())
+            });
+        }
+        let model = model?;
+        let draft = self.current_draft()?;
+        let choice = draft.choice(self)?;
+        if !choice.id.is_empty() {
+            return staged
+                .filter(|o| o.model == model.id && o.source == model.source)
+                .map(|o| o.settings.clone());
+        }
+        let defaults = &draft.defaults;
+        let modes = &self.capabilities.get(&choice.provider)?.permission_modes;
+        Some(RunSettings {
+            effort: defaults
+                .effort
+                .clone()
+                .filter(|v| model.controls.effort_levels.contains(v)),
+            service_tier: defaults
+                .service_tier
+                .clone()
+                .filter(|v| model.controls.service_tiers.contains(v)),
+            permission_mode: defaults.permission(&choice.provider, modes),
+        })
+    }
+
     pub fn composer_model(&self) -> Option<&ModelOption> {
         if self.prefs.selected.is_empty() {
             return self.draft_model(self.choice()?).ok().flatten();
@@ -42,25 +163,38 @@ impl Model {
             .any(|(owner, id, source)| owner == agent && *id == model.id && *source == model.source)
     }
 
+    // None means the catalog is still pending. Don't pin a fallback just because it loaded first.
+    fn available_models(&self, agent: &str) -> Option<&[ModelOption]> {
+        if self.prefs.hidden_agents.contains(agent)
+            || !self.capabilities.get(agent).is_some_and(|c| c.model_pick)
+            || !self.catalogs.contains_key(agent)
+        {
+            return Some(&[]);
+        }
+        let catalog = self.catalog(agent, &self.prefs.folder)?;
+        if catalog.loading {
+            None
+        } else if catalog.error.is_some() {
+            Some(&[])
+        } else {
+            Some(&catalog.models)
+        }
+    }
+
     pub fn first_model(&self) -> Option<Preset> {
+        if let Some((agent, id, source)) = &self.current_draft()?.defaults.model
+            && self.providers.contains(agent)
+            && let Some(model) = self
+                .available_models(agent)?
+                .iter()
+                .find(|m| m.id == *id && m.source == *source)
+        {
+            return Some(model_preset(agent, model));
+        }
         for agent in &self.providers {
-            if self.prefs.hidden_agents.contains(agent)
-                || !self.capabilities.get(agent).is_some_and(|c| c.model_pick)
-                || !self.catalogs.contains_key(agent)
-            {
-                continue;
-            }
-            // Wait for earlier providers even if a later one answered first.
-            let catalog = self.catalog(agent, &self.prefs.folder)?;
-            if catalog.loading {
-                return None;
-            }
-            if catalog.error.is_some() {
-                continue;
-            }
             // Match the first row when this agent is selected in the picker.
-            if let Some(model) = catalog
-                .models
+            if let Some(model) = self
+                .available_models(agent)?
                 .iter()
                 .min_by_key(|m| !self.is_favorite(agent, m))
             {
@@ -94,11 +228,19 @@ impl Model {
     }
 
     pub fn draft_model(&self, choice: &Preset) -> Result<Option<&ModelOption>, &'static str> {
+        self.draft_model_in(choice, &self.prefs.folder)
+    }
+
+    pub(crate) fn draft_model_in(
+        &self,
+        choice: &Preset,
+        cwd: &str,
+    ) -> Result<Option<&ModelOption>, &'static str> {
         if !choice.id.is_empty() {
             if !self.bots_enabled {
                 return Err(tr!("host-bots-disabled"));
             }
-            if !choice.folder.is_empty() && choice.folder != self.prefs.folder {
+            if !choice.folder.is_empty() && choice.folder != cwd {
                 return Err(tr!("bot-folder-changed"));
             }
             let current = self.bots.iter().find(|b| b.id == choice.id);
@@ -119,10 +261,7 @@ impl Model {
         if !self.catalogs.contains_key(&choice.provider) {
             return Err(tr!("agent-config-unsupported"));
         }
-        let Some(catalog) = self
-            .catalog(&choice.provider, &self.prefs.folder)
-            .filter(|c| !c.loading)
-        else {
+        let Some(catalog) = self.catalog(&choice.provider, cwd).filter(|c| !c.loading) else {
             return Err(tr!("agent-config-loading"));
         };
         if catalog.error.is_some() {
@@ -162,6 +301,28 @@ fn matches_choice(choice: &Preset, model: &ModelOption) -> bool {
                     source == &model.source
                 })
     }
+}
+
+pub fn logo(model: &str, dark: bool) -> cpui::IconSource {
+    let id = model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase();
+    let family = if id.starts_with("gpt")
+        || id.starts_with("o1")
+        || id.starts_with("o3")
+        || id.starts_with("o4")
+        || id.starts_with("codex")
+    {
+        "openai"
+    } else {
+        ["claude", "deepseek", "minimax", "grok", "qwen"]
+            .into_iter()
+            .find(|name| id.starts_with(name))
+            .unwrap_or("")
+    };
+    agent::icon(family, dark)
 }
 
 pub fn model_label(
@@ -278,4 +439,87 @@ pub fn list(
             .muted();
     }
     picked
+}
+
+#[cfg(all(test, feature = "scenes"))]
+#[test]
+fn new_drafts_restore_compatible_choices_across_projects() {
+    use helmr_protocol::{Capabilities, ModelControls};
+
+    let preferred = ModelOption {
+        id: "shared".into(),
+        name: "Shared".into(),
+        provider_name: "OpenAI".into(),
+        source: ModelSource {
+            model_provider: "openai".into(),
+            profile: Some("work".into()),
+        },
+        current: false,
+        controls: ModelControls {
+            effort_levels: vec!["high".into()],
+            service_tiers: vec!["fast".into()],
+            ..Default::default()
+        },
+    };
+    let mut fallback = preferred.clone();
+    fallback.source.profile = None;
+    fallback.controls = Default::default();
+    let saved = RunSettings {
+        effort: Some("high".into()),
+        service_tier: Some("fast".into()),
+        permission_mode: Some("danger-full-access".into()),
+    };
+    let mut prefs = Prefs::default();
+    prefs.settings.chat.model = Some((
+        "codex".into(),
+        preferred.id.clone(),
+        preferred.source.clone(),
+    ));
+    prefs.settings.chat.apply("codex", &saved);
+    let restored = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+    let mut m = Model::new(crate::client::Client::start(String::new(), || {}), restored);
+    m.online = true;
+    m.providers = vec!["pi".into(), "codex".into()];
+    for agent in &m.providers {
+        m.capabilities.insert(
+            agent.clone(),
+            Capabilities {
+                model_pick: true,
+                permission_modes: vec!["on-request".into(), "danger-full-access".into()],
+                ..Default::default()
+            },
+        );
+        m.catalogs.entry(agent.clone()).or_default().insert(
+            "one".into(),
+            Catalog {
+                models: vec![fallback.clone()],
+                ..Default::default()
+            },
+        );
+    }
+
+    m.prefs.folder = "one".into();
+    m.ensure_draft();
+    assert_eq!(m.choice().unwrap().provider, "pi");
+    assert_eq!(
+        m.composer_settings(m.composer_model()).unwrap(),
+        RunSettings {
+            permission_mode: Some("on-request".into()),
+            ..Default::default()
+        }
+    );
+
+    m.prefs.folder = "two".into();
+    m.ensure_draft();
+    assert!(m.choice().is_none());
+    m.catalogs.get_mut("codex").unwrap().insert(
+        "two".into(),
+        Catalog {
+            models: vec![fallback, preferred.clone()],
+            ..Default::default()
+        },
+    );
+    m.ensure_draft();
+    assert_eq!(m.composer_model().unwrap().source, preferred.source);
+    assert_eq!(m.composer_settings(m.composer_model()), Some(saved));
 }

@@ -29,7 +29,7 @@ pub struct Prefs {
     pub onboarding: Option<crate::welcome::Step>,
     pub workspace: crate::workspace::Workspace,
     pub settings: crate::workspace::Settings,
-    // Each host has its own desktop file. Shared appearance and shortcuts live in Settings.
+    // Each host has its own desktop file. Settings are shared across hosts.
     #[serde(skip_serializing_if = "HashSet::is_empty")]
     pub hidden_agents: HashSet<String>,
     pub dark: Option<bool>,
@@ -37,33 +37,11 @@ pub struct Prefs {
     pub folder: String,
     pub bots: Vec<crate::bot::Preset>,
     pub favorites: Vec<(String, String, helmr_protocol::ModelSource)>,
-    pub(crate) permission_modes: HashMap<String, HashMap<String, String>>,
     pub bot_names: HashMap<String, String>,
     pub read: HashMap<String, u64>,
     pub selected: String,
 }
 impl Prefs {
-    pub fn remember_permission(&mut self, cwd: &str, provider: &str, mode: &str) {
-        match mode {
-            "native" => {
-                if let Some(modes) = self.permission_modes.get_mut(cwd) {
-                    modes.remove(provider);
-                    if modes.is_empty() {
-                        self.permission_modes.remove(cwd);
-                    }
-                }
-            }
-            "read-only" | "workspace-write" | "auto-review" | "on-request" | "auto" => {
-                self.permission_modes
-                    .entry(cwd.to_owned())
-                    .or_default()
-                    .insert(provider.to_owned(), mode.to_owned());
-            }
-            _ => return,
-        }
-        self.save();
-    }
-
     fn config(host: &str) -> String {
         if host.is_empty() {
             "desktop.json".into()
@@ -306,31 +284,6 @@ impl Model {
         }
     }
 
-    pub fn preferred_permission(&self, cwd: &str, provider: &str) -> Option<String> {
-        let modes = &self.capabilities.get(provider)?.permission_modes;
-        // Pi's native tools can write and run commands without asking.
-        let default_mode = if provider == "pi" {
-            "on-request"
-        } else {
-            "native"
-        };
-        let saved = self
-            .prefs
-            .permission_modes
-            .get(cwd)
-            .and_then(|m| m.get(provider));
-        saved
-            .filter(|mode| {
-                modes.contains(mode)
-                    && !matches!(
-                        mode.as_str(),
-                        "danger-full-access" | "always-approve" | "pi-native"
-                    )
-            })
-            .or_else(|| modes.iter().find(|mode| *mode == default_mode))
-            .cloned()
-    }
-
     pub fn send(&mut self, mode: SendMode) {
         let follow_up = mode != SendMode::Start;
         let key = self.prefs.selected.clone();
@@ -401,21 +354,7 @@ impl Model {
                     return;
                 }
             };
-            let mut settings = self
-                .options
-                .get(self.compose_key())
-                .filter(|opt| {
-                    configured.is_some_and(|m| m.id == opt.model && m.source == opt.source)
-                })
-                .map(|opt| opt.settings.clone());
-            if choice.id.is_empty()
-                && let Some(mode) = self.preferred_permission(&self.prefs.folder, &choice.provider)
-            {
-                settings
-                    .get_or_insert_default()
-                    .permission_mode
-                    .get_or_insert(mode);
-            }
+            let settings = self.composer_settings(configured);
             let configured = configured.filter(|_| choice.id.is_empty());
             let op_id = id();
             if self.submit(Cmd::Create {
@@ -886,7 +825,7 @@ impl Model {
                             if let Ok(info) = serde_json::from_value::<Session>(v) {
                                 let s = info.summary;
                                 if s.bot_id.is_none() {
-                                    self.prefs.remember_permission(&s.cwd, &s.provider, &mode);
+                                    self.prefs.remember_permission(&s.provider, mode);
                                 }
                                 self.summary(s);
                             }

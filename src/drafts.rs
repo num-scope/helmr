@@ -1,5 +1,5 @@
 //! Blank tabs live in the desktop until the first message creates a session.
-use crate::{Model, bot::Preset};
+use crate::{Model, bot::Preset, models::ChatDefaults};
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,6 +12,7 @@ pub struct DraftTab {
     pub id: String,
     pub number: u64,
     pub order: TabOrder,
+    pub defaults: ChatDefaults,
     initial_model: Option<Preset>,
 }
 
@@ -29,13 +30,15 @@ pub struct DraftTabs {
 }
 
 impl DraftTabs {
-    fn add(&mut self) {
+    fn add(&mut self, defaults: &ChatDefaults) {
         self.next += 1;
         self.current = self.entries.len();
         self.entries.push(DraftTab {
             id: uuid::Uuid::new_v4().to_string(),
             number: self.next,
             order: TabOrder::Opened(Instant::now()),
+            // Keep open drafts stable even when a different tab changes the defaults.
+            defaults: defaults.clone(),
             initial_model: None,
         });
     }
@@ -126,34 +129,43 @@ impl Model {
                 .entry(self.prefs.folder.clone())
                 .or_default();
             if tabs.entries.is_empty() {
-                tabs.add();
+                tabs.add(&self.prefs.settings.chat);
             }
             if self.online
                 && self.choice().is_none()
                 && let Some(model) = self.first_model()
-                && let Some(tabs) = self.draft_tabs.get_mut(&self.prefs.folder)
+                && let Some(tab) = self.current_draft_mut()
             {
-                tabs.entries[tabs.current].initial_model = Some(model);
+                tab.initial_model = Some(model);
             }
         }
     }
 
-    pub fn choice(&self) -> Option<&Preset> {
+    pub fn current_draft(&self) -> Option<&DraftTab> {
         if !self.prefs.selected.is_empty() {
             return None;
         }
         let tabs = self.draft_tabs.get(&self.prefs.folder)?;
-        tabs.entries.get(tabs.current)?.choice(self)
+        tabs.entries.get(tabs.current)
+    }
+
+    pub fn current_draft_mut(&mut self) -> Option<&mut DraftTab> {
+        if !self.prefs.selected.is_empty() {
+            return None;
+        }
+        let tabs = self.draft_tabs.get_mut(&self.prefs.folder)?;
+        tabs.entries.get_mut(tabs.current)
+    }
+
+    pub fn choice(&self) -> Option<&Preset> {
+        self.current_draft()?.choice(self)
     }
 
     pub fn compose_key(&self) -> &str {
         if !self.prefs.selected.is_empty() {
             return &self.prefs.selected;
         }
-        self.draft_tabs
-            .get(&self.prefs.folder)
-            .and_then(|tabs| tabs.entries.get(tabs.current))
-            .map_or("", |tab| &tab.id)
+        self.current_draft().map_or("", |tab| &tab.id)
     }
 
     pub fn new_chat(&mut self) {
@@ -163,7 +175,7 @@ impl Model {
         self.draft_tabs
             .entry(self.prefs.folder.clone())
             .or_default()
-            .add();
+            .add(&self.prefs.settings.chat);
         self.select(String::new());
     }
 
