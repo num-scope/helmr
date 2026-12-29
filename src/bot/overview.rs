@@ -49,26 +49,13 @@ pub(crate) fn avatar(ui: &mut Ui, bot: &Preset, size: i32) {
         .rounded(d::radius::ROW)
         .bg(t.accent.alpha(0.09))
         .overflow_hidden()
-        .children(|ui| {
-            if bot.avatar.is_empty() {
-                match crate::agent::icon(&bot.provider, t.is_dark()) {
-                    cpui::IconSource::Bitmap(b) => {
-                        let side = size - space::MD;
-                        ui.image(&b).size(side, side);
-                    }
-                    _ => {
-                        ui.icon(I::Cpu).size(d::ICON).text_color(t.accent);
-                    }
-                }
-            } else {
-                ui.text(&bot.avatar)
-                    .type_style(if bot.avatar.chars().count() == 1 {
-                        d::SECTION
-                    } else {
-                        d::CAPTION
-                    })
-                    .font_medium()
-                    .text_color(t.accent);
+        .children(|ui| match crate::agent::icon(&bot.provider, t.is_dark()) {
+            cpui::IconSource::Bitmap(b) => {
+                let side = size - space::MD;
+                ui.image(&b).size(side, side);
+            }
+            _ => {
+                ui.icon(I::Cpu).size(d::ICON).text_color(t.accent);
             }
         });
 }

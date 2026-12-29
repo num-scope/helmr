@@ -1,4 +1,4 @@
-use super::{I, Preset, Typography, Ui, d, space};
+use super::{Preset, Typography, Ui, d, space};
 use cpui::{Bitmap, Response};
 use std::sync::LazyLock;
 
@@ -81,21 +81,12 @@ pub(super) fn picker(ui: &mut Ui, bot: &mut Preset) {
     let dark = ui.theme().is_dark();
     let trigger = if let Some(portrait) = current {
         portrait.button(ui, d::ROW, tr!("choose-avatar"), false)
-    } else if bot.avatar.is_empty() {
+    } else {
         ui.button(tr!("choose-avatar"))
             .aria_label(tr!("choose-avatar"))
-            .icon(if bot.provider.is_empty() {
-                I::Smile.into()
-            } else {
-                crate::agent::icon(&bot.provider, dark)
-            })
+            .icon(crate::agent::icon(&bot.provider, dark))
             .icon_only()
             .tooltip(tr!("choose-avatar"))
-            .outline()
-            .response()
-    } else {
-        ui.button(format!("{:.2}", bot.avatar))
-            .aria_label(tr!("choose-avatar"))
             .outline()
             .response()
     };
@@ -127,33 +118,10 @@ pub(super) fn picker(ui: &mut Ui, bot: &mut Preset) {
                 });
             }
             ui.separator();
-            let mut custom = if current.is_some() {
-                String::new()
-            } else {
-                bot.avatar.clone()
-            };
-            if ui
-                .text_input(&mut custom)
-                .placeholder(tr!("enter-up-to-two-characters"))
-                .aria_label(tr!("custom-avatar"))
-                .clearable()
-                .w_fill()
-                .changed()
-            {
-                bot.avatar = custom;
-            }
-            ui.row().w_fill().gap(space::XS).children(|ui| {
-                for a in ["🔍", "🧭", "🛠", "📝", "💡", "🚀"] {
-                    if ui.button(a).small().ghost().w_fill().clicked() {
-                        bot.avatar = a.into();
-                        ui.close_popover();
-                    }
-                }
-            });
             if ui
                 .menu_item(tr!("use-agent-icon"))
                 .icon(crate::agent::icon(&bot.provider, dark))
-                .checked(bot.avatar.is_empty())
+                .checked(current.is_none())
                 .clicked()
             {
                 bot.avatar.clear();

@@ -68,9 +68,6 @@ pub(super) fn issue(m: &Model, b: &Preset) -> Option<&'static str> {
     if m.bots.iter().any(|p| p.id != b.id && p.name == name) {
         return Some(tr!("a-bot-on-this-host-already"));
     }
-    if b.avatar.trim().chars().count() > 2 && super::crew::find(&b.avatar).is_none() {
-        return Some(tr!("avatar-limit"));
-    }
     if b.group.trim().len() > 128 {
         return Some(tr!("group-name-is-too-long"));
     }
