@@ -1,5 +1,8 @@
 //! The only automatically decoded paths are attachments selected by the local user.
 mod html;
+mod kind;
+mod picture;
+mod player;
 mod remote;
 mod viewer;
 use crate::editor::{Editor, Position, location};
@@ -8,8 +11,10 @@ use crate::{
     design::{self as d, Typography, radius, space},
     icon,
 };
-use cpui::{Bitmap, Ui};
-use helmr_protocol::{MAX_ATTACHMENTS, image_path};
+use cpui::Ui;
+use helmr_protocol::MAX_ATTACHMENTS;
+use kind::Kind;
+use picture::{Picture, decode};
 use std::{
     collections::{HashMap, HashSet},
     io::{Read, Write},
@@ -18,16 +23,33 @@ use std::{
 };
 pub(crate) use viewer::VIEWER;
 
+fn inline_image(value: &str) -> Option<&str> {
+    let (format, data) = value.strip_prefix("data:image/")?.split_once(',')?;
+    format.ends_with(";base64").then_some(data)
+}
+
 pub fn code_location(value: &str) -> bool {
+    if inline_image(value).is_some() {
+        return true;
+    }
+    if http(value) {
+        return !value.contains(char::is_whitespace) && Kind::of(value).is_some();
+    }
     let raw = value.strip_prefix("file://").unwrap_or(value);
     if raw.contains("://")
-        || raw.contains(char::is_whitespace)
+        || raw.contains(char::is_control)
         || raw.starts_with("//")
         || raw.starts_with(r"\\")
     {
         return false;
     }
     let (file, position) = location(raw);
+    if Kind::of(&percent_encoding::percent_decode_str(file).decode_utf8_lossy()).is_some() {
+        return true;
+    }
+    if raw.contains(char::is_whitespace) {
+        return false;
+    }
     let path = Path::new(file);
     let nested = file.contains(['/', '\\']);
     let ext = path
@@ -90,7 +112,10 @@ fn clipboard_file(image: cpui::ClipboardImage) -> Option<PathBuf> {
     Some(path)
 }
 
-fn load(path: &str, proxy: &crate::proxy::Settings) -> Option<Bitmap> {
+fn load(path: &str, proxy: &crate::proxy::Settings) -> Option<Picture> {
+    if let Some(data) = inline_image(path) {
+        return picture::decode_base64(data);
+    }
     if http(path) {
         return remote::load(path, proxy);
     }
@@ -108,42 +133,13 @@ fn load(path: &str, proxy: &crate::proxy::Settings) -> Option<Bitmap> {
     if bytes.len() as u64 > MAX_BYTES {
         return None;
     }
-    if path.extension()?.eq_ignore_ascii_case("svg") {
-        return crate::markdown::visual::svg_file(&bytes);
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        return crate::markdown::visual::svg_file(&bytes).map(Into::into);
     }
     decode(&bytes)
-}
-
-fn decode(bytes: &[u8]) -> Option<Bitmap> {
-    let size = imagesize::blob_size(bytes).ok()?;
-    if size.width.checked_mul(size.height)? > 24_000_000 {
-        return None;
-    }
-    let map = match imagesize::image_type(bytes).ok()? {
-        imagesize::ImageType::Png => Bitmap::from_png(bytes),
-        imagesize::ImageType::Jpeg => Bitmap::from_jpeg(bytes),
-        imagesize::ImageType::Webp => Bitmap::from_webp(bytes),
-        _ => return None,
-    }
-    .ok()?;
-    let (width, height) = map.size();
-    if width == 0 || height == 0 {
-        return None;
-    }
-    if width.max(height) <= 1440 {
-        return Some(map);
-    }
-    let scale = 1440.0 / width.max(height) as f32;
-    let w = (width as f32 * scale).round().max(1.) as usize;
-    let h = (height as f32 * scale).round().max(1.) as usize;
-    let mut out = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        for x in 0..w {
-            let offset = 4 * ((y * height as usize / h) * width as usize + x * width as usize / w);
-            out.extend_from_slice(&map.rgba()[offset..offset + 4]);
-        }
-    }
-    Bitmap::from_rgba(w as u32, h as u32, out)
 }
 
 #[derive(Default)]
@@ -152,27 +148,27 @@ pub struct Media {
     pub(crate) can_delegate: bool,
     pub(crate) task_quote: Option<String>,
     viewer: Option<viewer::Viewer>,
+    player: Option<player::Player>,
     editor: Editor,
     proxy: crate::proxy::Settings,
     remote: bool,
     cwd: PathBuf,
-    cache: HashMap<String, Option<Bitmap>>,
-    loading: Option<(String, mpsc::Receiver<Option<Bitmap>>)>,
+    cache: HashMap<String, Option<Picture>>,
+    loading: Option<(String, mpsc::Receiver<Option<Picture>>)>,
     html_files: HashMap<[u8; 32], tempfile::TempPath>,
     opened: HashSet<String>,
 }
 impl Media {
     pub fn tool_image(&mut self, ui: &mut Ui, data: &str) {
-        use base64::Engine;
+        self.encoded_image(ui, data, tr!("image-from-tool"), tr!("preview-tool-image"));
+    }
+
+    fn encoded_image(&mut self, ui: &mut Ui, data: &str, name: &str, label: &str) {
         use std::sync::{Arc, OnceLock};
         let key = ("tool-image", data);
         let mut open = ui.local(key, || false);
         if ui
-            .button(if open {
-                tr!("collapse-image")
-            } else {
-                tr!("preview-tool-image")
-            })
+            .button(if open { tr!("collapse-image") } else { label })
             .icon(I::Image)
             .ghost()
             .small()
@@ -184,33 +180,26 @@ impl Media {
         if !open {
             return;
         }
+        if data.len() as u64 > MAX_BYTES.div_ceil(3) * 4 {
+            ui.text(tr!("image-limit")).muted().type_style(d::CAPTION);
+            return;
+        }
         let wake = ui.waker();
         let result = ui.local(("tool-bitmap", data), || {
             let slot = Arc::new(OnceLock::new());
             let output = slot.clone();
             let encoded = data.to_owned();
             std::thread::spawn(move || {
-                let map = base64::engine::general_purpose::STANDARD
-                    .decode(encoded)
-                    .ok()
-                    .and_then(|bytes| decode(&bytes));
+                let map = picture::decode_base64(&encoded);
                 let _ = output.set(map);
                 wake.wake();
             });
             slot
         });
         match result.get() {
-            Some(Some(map)) => {
-                let (w, h) = map.size();
-                let scale = (ui.available_width().max(1.) / w as f32)
-                    .min(296. / h as f32)
-                    .min(1.);
-                ui.image(map)
-                    .size(w as f32 * scale, h as f32 * scale)
-                    .alt(tr!("image-from-tool"));
-                if icon(ui, I::Expand, tr!("enlarge-preview")) {
-                    self.enlarge(ui, tr!("image-from-tool"), map);
-                }
+            Some(Some(picture)) => {
+                let width = ui.available_width();
+                self.thumbnail(ui, picture, name, width, 296.);
             }
             Some(None) => {
                 ui.text(tr!("tool-image-decode-failed"))
@@ -239,10 +228,13 @@ impl Media {
             .get(&m.prefs.selected)
             .map_or(&m.prefs.folder, |s| &s.cwd)
             .into();
+    }
+
+    fn picture(&mut self, ui: &mut Ui, path_to_show: &str) -> Option<Option<Picture>> {
         if let Some((path, rx)) = &self.loading {
             let value = match rx.try_recv() {
                 Ok(v) => v,
-                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Empty) => return self.cache.get(path_to_show).cloned(),
                 Err(_) => None,
             };
             if self.cache.len() >= 12
@@ -254,43 +246,53 @@ impl Media {
             self.cache.insert(path.clone(), value);
             self.loading = None;
         }
+        if let Some(entry) = self.cache.get(path_to_show) {
+            return Some(entry.clone());
+        }
+        let file = path_to_show.to_owned();
+        let proxy = self.proxy.clone();
+        let (tx, rx) = mpsc::channel();
+        let wake = ui.waker();
+        self.loading = Some((file.clone(), rx));
+        std::thread::spawn(move || {
+            let _ = tx.send(load(&file, &proxy));
+            wake.wake();
+        });
+        None
     }
+
     fn preview(&mut self, ui: &mut Ui, path: &str, alt: &str, small: bool) {
-        let max = if small {
-            d::WELCOME_MARK as f32
-        } else {
-            ui.available_width()
-        };
-        if let Some(entry) = self.cache.get(path) {
-            if let Some(map) = entry {
-                let (w, h) = map.size();
-                let height = if small { max } else { 360. };
-                let scale = (max / w as f32).min(height / h as f32).min(1.);
-                ui.image(map)
-                    .size((w as f32 * scale).max(1.), (h as f32 * scale).max(1.))
-                    .alt(alt);
-            } else if small {
+        match self.picture(ui, path) {
+            Some(Some(picture)) => {
+                let size = d::WELCOME_MARK as f32;
+                let (w, h) = if small {
+                    (size, size)
+                } else {
+                    (ui.available_width(), 360.)
+                };
+                self.thumbnail(ui, &picture, alt, w, h);
+            }
+            Some(None) if small => {
                 ui.icon(I::Image).size(d::ICON);
-            } else {
+            }
+            Some(None) => {
                 ui.text(tr!("image-preview-failed"))
                     .type_style(d::CAPTION)
                     .muted();
             }
-            return;
+            None => d::spinner(ui, d::ICON, tr!("reading-image")),
         }
-        if self.loading.is_none() {
-            let file = path.to_owned();
-            let proxy = self.proxy.clone();
-            let (tx, rx) = mpsc::channel();
-            let wake = ui.waker();
-            self.loading = Some((file.clone(), rx));
-            std::thread::spawn(move || {
-                let _ = tx.send(load(&file, &proxy));
-                wake.wake();
-            });
-        }
-        d::spinner(ui, d::ICON, tr!("reading-image"));
     }
+
+    fn thumbnail(&mut self, ui: &mut Ui, picture: &Picture, name: &str, width: f32, height: f32) {
+        let (w, h) = picture.poster.size();
+        let scale = (width / w as f32).min(height / h as f32).min(1.);
+        let map = picture.frame(ui, !ui.is_dialog_open(VIEWER));
+        if viewer::clicked(ui, &map, name, w as f32 * scale, h as f32 * scale) {
+            self.enlarge(ui, name, picture.clone());
+        }
+    }
+
     pub fn paste(&mut self, ui: &mut Ui, m: &mut Model) {
         if !m.can_attach() || m.pending.contains(&m.prefs.selected) {
             return;
@@ -371,8 +373,12 @@ impl Media {
                             .px(space::SM)
                             .children(|ui| {
                                 let name = file_name(path);
-                                if image_path(path) {
+                                if Kind::of(path) == Some(Kind::Image) {
                                     self.preview(ui, path, name, true);
+                                } else if let Some(kind) = Kind::of(path) {
+                                    if !disabled && icon(ui, I::Play, kind.label()) {
+                                        self.play(ui, path, kind);
+                                    }
                                 } else {
                                     ui.icon(I::FileText)
                                         .size(d::ICON)
@@ -398,21 +404,27 @@ impl Media {
         }
     }
 
-    pub fn follow(&self, ui: &mut Ui, target: &str) {
-        self.follow_markdown(ui, target, false);
+    pub fn follow(&mut self, ui: &mut Ui, target: &str) {
+        self.follow_markdown(ui, target, false, false);
     }
 
-    pub fn follow_markdown(&self, ui: &mut Ui, target: &str, code: bool) {
+    pub fn follow_markdown(&mut self, ui: &mut Ui, target: &str, code: bool, image: bool) {
         if target.contains(char::is_control) {
             return;
         }
-        if http(target) {
-            if webbrowser::open(target).is_err() {
+        if inline_image(target).is_some() {
+            self.open_picture(ui, target);
+        } else if http(target) {
+            if let Some(kind) = Kind::of(target).or(image.then_some(Kind::Image)) {
+                self.open_media(ui, target, kind);
+            } else if webbrowser::open(target).is_err() {
                 ui.toast(tr!("open-link-failed"));
             }
         } else if let Some(path) = self.local(target) {
             let pos = location(target).1;
-            if !code && pos.is_none() && !self.remote && html::is_html(&path) {
+            if image && !self.remote {
+                self.open_picture(ui, &path.to_string_lossy());
+            } else if !code && pos.is_none() && !self.remote && html::is_html(&path) {
                 html::open(ui, &path, target.split_once('#').map(|(_, id)| id));
             } else {
                 self.open_file(ui, &path, pos);
@@ -422,7 +434,14 @@ impl Media {
         }
     }
 
-    fn open_file(&self, ui: &mut Ui, path: &Path, pos: Option<Position>) {
+    fn open_media(&mut self, ui: &mut Ui, src: &str, kind: Kind) {
+        match kind {
+            Kind::Image => self.open_picture(ui, src),
+            _ => self.play(ui, src, kind),
+        }
+    }
+
+    fn open_file(&mut self, ui: &mut Ui, path: &Path, pos: Option<Position>) {
         if self.remote {
             if let Some(pos) = pos {
                 ui.copy_text(format!("{}:{pos}", path.display()));
@@ -430,12 +449,16 @@ impl Media {
                 ui.copy_text(path.to_string_lossy());
             }
             ui.toast(tr!("remote-path-copied"));
+        } else if let Some(src) = path.to_str()
+            && let Some(kind) = Kind::of(src)
+        {
+            self.open_media(ui, src, kind);
         } else {
             self.editor.open(ui, path, pos);
         }
     }
 
-    pub fn editor_button(&self, ui: &mut Ui, path: &Path, pos: Option<Position>) {
+    pub fn file_button(&mut self, ui: &mut Ui, path: &Path, pos: Option<Position>) {
         let raw = path.to_string_lossy();
         if raw.is_empty()
             || raw == tr!("file-changes")
@@ -444,6 +467,15 @@ impl Media {
             || raw.starts_with(r"\\")
             || raw.contains(char::is_control)
         {
+            return;
+        }
+        if !self.remote
+            && let Some(kind) = Kind::of(&raw)
+        {
+            let glyph = if kind == Kind::Image { I::Eye } else { I::Play };
+            if icon(ui, glyph, kind.label()) {
+                self.open_file(ui, &self.cwd.join(path), None);
+            }
             return;
         }
         let pos = pos.filter(|p| p.line > 0);
@@ -536,6 +568,15 @@ impl Media {
         Some(self.cwd.join(path).components().collect())
     }
     pub fn card(&mut self, ui: &mut Ui, target: &str, caption: &str, image: bool, from_user: bool) {
+        if let Some(data) = inline_image(target) {
+            let name = if caption.is_empty() {
+                tr!("image")
+            } else {
+                caption
+            };
+            self.encoded_image(ui, data, name, tr!("preview-image"));
+            return;
+        }
         let path = if from_user {
             Some(PathBuf::from(target))
         } else {
@@ -547,13 +588,15 @@ impl Media {
         } else {
             caption
         };
-        let local_image = image_path(src) || src.to_ascii_lowercase().ends_with(".svg");
-        let image = image || local_image;
         let online = http(target);
-        let preview = image && (online || (!self.remote && path.is_some() && local_image));
+        let kind = Kind::of(src).or(image.then_some(Kind::Image));
+        let image = kind == Some(Kind::Image);
+        let preview = image && (online || (!self.remote && path.is_some()));
         let open = preview && ((from_user && !online) || self.opened.contains(src));
-        let html = path.as_deref().filter(|p| !self.remote && html::is_html(p));
-        if from_user && !image && html.is_none() {
+        let html = path
+            .as_deref()
+            .filter(|p| kind.is_none() && !self.remote && html::is_html(p));
+        if from_user && kind.is_none() && html.is_none() {
             let max = (ui.available_width() * 0.84).max(100.);
             let count = ((max - 45.) / d::LABEL.size as f32).max(4.) as usize;
             let label = if name.chars().count() > count {
@@ -622,7 +665,7 @@ impl Media {
                     .items_center()
                     .gap(space::SM)
                     .children(|ui| {
-                        ui.icon(if image { I::Image } else { I::FileText })
+                        ui.icon(kind.map_or(I::FileText, Kind::icon))
                             .size(d::ICON)
                             .text_color(t.muted_foreground);
                         ui.column().w_fill().gap(space::XXS).children(|ui| {
@@ -656,17 +699,14 @@ impl Media {
                             };
                             html::open(ui, path, fragment);
                         }
-                        if !image
-                            && !self.remote
-                            && let Some(path) = path.as_deref()
-                        {
-                            self.editor_button(ui, path, location(target).1);
-                        }
-                        if open
-                            && let Some(Some(map)) = self.cache.get(src).cloned()
-                            && icon(ui, I::Expand, tr!("enlarge-preview"))
-                        {
-                            self.enlarge(ui, name, &map);
+                        if !image && (online || !self.remote) {
+                            if let Some(kind) = kind {
+                                if icon(ui, I::Play, kind.label()) {
+                                    self.play(ui, src, kind);
+                                }
+                            } else if let Some(path) = path.as_deref() {
+                                self.file_button(ui, path, location(target).1);
+                            }
                         }
                         if preview
                             && (!from_user || online)
@@ -703,8 +743,8 @@ impl Media {
                             ui.copy_text(src);
                             ui.toast(tr!("copied"));
                         }
-                        if http(target) {
-                            if icon(ui, I::ExternalLink, tr!("open-link")) {
+                        if online {
+                            if kind.is_none() && icon(ui, I::ExternalLink, tr!("open-link")) {
                                 self.follow(ui, target);
                             }
                         } else if !self.remote
@@ -718,6 +758,14 @@ impl Media {
     }
 }
 fn file_name(path: &str) -> &str {
+    if inline_image(path).is_some() {
+        return tr!("image");
+    }
+    let path = if http(path) {
+        path.split(['?', '#']).next().unwrap_or(path)
+    } else {
+        path
+    };
     Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())

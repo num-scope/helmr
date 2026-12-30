@@ -344,7 +344,19 @@ fn connect(ui: &mut Ui, prefs: Prefs) -> Model {
 }
 
 impl App for Desktop {
+    #[cfg(not(target_os = "linux"))]
+    fn close_requested(&mut self, window: cpui::Window) -> bool {
+        self.chat.media.close_player(window);
+        true
+    }
+
     fn ui(&mut self, ui: &mut Ui) {
+        #[cfg(not(target_os = "linux"))]
+        if self.chat.media.player_window(ui) {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        self.chat.media.poll_player(ui);
         // All windows share the font cache. Repaint even text whose bounds stayed the same.
         let revision = ui.font_system().revision();
         let (width, height) = ui.window_size();

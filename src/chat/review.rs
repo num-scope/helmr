@@ -350,7 +350,7 @@ pub(super) fn card(
                             if available {
                                 counts(ui, file.added, file.removed);
                             } else if file.kind != "delete" {
-                                media.editor_button(ui, std::path::Path::new(&file.path), None);
+                                media.file_button(ui, std::path::Path::new(&file.path), None);
                             }
                         });
                     let shown = crate::motion::state(ui, "changes", open && available);

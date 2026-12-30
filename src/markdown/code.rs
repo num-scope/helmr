@@ -111,11 +111,6 @@ pub(super) fn code(
                                 .icon_only()
                                 .tooltip(tr!("wrap-lines"));
                         }
-                        if let Preview::Ready(graphic) = &graphic
-                            && icon(ui, Icon::Expand, tr!("enlarge-preview"))
-                        {
-                            media.enlarge(ui, name, &graphic.bitmap);
-                        }
                         if html
                             && complete
                             && ui
@@ -171,9 +166,13 @@ pub(super) fn code(
                             .justify_center()
                             .py(space::SM)
                             .children(|ui| {
-                                ui.image(&graphic.bitmap)
-                                    .size(graphic.width * scale, graphic.height * scale)
-                                    .alt(label);
+                                media.graphic(
+                                    ui,
+                                    label,
+                                    &graphic.bitmap,
+                                    graphic.width * scale,
+                                    graphic.height * scale,
+                                );
                             });
                         return;
                     }

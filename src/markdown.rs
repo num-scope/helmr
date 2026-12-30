@@ -872,8 +872,10 @@ fn rich(
             align,
             fill,
         };
-        if let Some((target, code)) = label.show(ui, spans, "", &mut media.selection) {
-            media.follow_markdown(ui, target, code);
+        if let Some(span) = label.show(ui, spans, "", &mut media.selection)
+            && let Some(target) = &span.link
+        {
+            media.follow_markdown(ui, target, span.code, span.image);
         }
     };
     if runs.iter().any(|s| s.formula) {
@@ -921,7 +923,7 @@ fn styled<'a>(
     mono: bool,
     align: Align,
     fill: bool,
-) -> (Option<(&'a str, bool)>, cpui::Response) {
+) -> (Option<&'a Span>, cpui::Response) {
     let theme = ui.theme();
     let now = ui.elapsed();
     let mut fading = false;
@@ -933,11 +935,8 @@ fn styled<'a>(
                 } else {
                     String::new()
                 };
-                let mut r = if let Some(link) = &run.link {
-                    t.link(
-                        if run.image { &display } else { &run.text },
-                        (link.as_str(), run.code),
-                    )
+                let mut r = if run.link.is_some() {
+                    t.link(if run.image { &display } else { &run.text }, run)
                 } else if run.code {
                     t.code(&run.text)
                 } else {

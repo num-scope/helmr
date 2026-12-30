@@ -59,7 +59,7 @@ impl Label {
         ui: &mut Ui,
         runs: &'a [Span],
         plain: &str,
-    ) -> (Option<(&'a str, bool)>, cpui::Response) {
+    ) -> (Option<&'a Span>, cpui::Response) {
         if self.mono && runs.is_empty() {
             let text = if plain.is_empty() { " " } else { plain };
             return (
@@ -89,7 +89,7 @@ impl Label {
         runs: &'a [Span],
         plain: &str,
         selection: &mut Selection,
-    ) -> Option<(&'a str, bool)> {
+    ) -> Option<&'a Span> {
         let (link, response) = self.draw(ui, runs, plain);
         if !selection.enabled {
             return link;

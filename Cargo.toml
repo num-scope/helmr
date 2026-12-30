@@ -34,6 +34,9 @@ mathra = { version = "1.12", default-features = false }
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts"] }
 imagesize = { version = "0.14", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "bmp", "ico"] }
+wry = { version = "0.55", default-features = false, features = ["os-webview", "protocol"] }
+http-range = "0.1"
 tempfile = "3"
 url = "2"
 webbrowser = "1.2.9"
@@ -64,6 +67,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
 zbus = "5"
 
 [target.'cfg(windows)'.dependencies]

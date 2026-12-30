@@ -106,7 +106,7 @@ jobs:
           cache-bin: false
           save-if: ${{ github.event_name != 'pull_request' }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libfontconfig1-dev
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libfontconfig1-dev libwebkit2gtk-4.1-dev
       - name: Verify desktop
         working-directory: helmr
         shell: bash
@@ -207,7 +207,7 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet tool install --global vpk --version 1.2.161
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libfontconfig1-dev squashfs-tools
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxkbcommon-dev libfontconfig1-dev libwebkit2gtk-4.1-dev squashfs-tools
       - name: Build native installer
         working-directory: helmr
         shell: bash

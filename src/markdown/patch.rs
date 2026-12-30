@@ -155,7 +155,7 @@ pub(crate) fn show(ui: &mut Ui, path: &str, kind: &str, text: &str, media: &mut 
                 .truncate()
                 .tooltip(path);
             if kind != "delete" {
-                media.editor_button(
+                media.file_button(
                     ui,
                     std::path::Path::new(path),
                     target.map(|line| crate::editor::Position { line, column: None }),

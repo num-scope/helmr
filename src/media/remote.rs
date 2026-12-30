@@ -1,5 +1,4 @@
-use super::{MAX_BYTES, decode};
-use cpui::Bitmap;
+use super::{MAX_BYTES, Picture, decode};
 use std::{net::IpAddr, time::Duration};
 use ureq::{
     config::Config,
@@ -49,17 +48,27 @@ impl Resolver for PublicResolver {
     }
 }
 
-pub(super) fn load(url: &str, proxy: &crate::proxy::Settings) -> Option<Bitmap> {
+pub(super) fn agent(url: &str, proxy: &crate::proxy::Settings) -> Option<ureq::Agent> {
     let config = Config::builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .https_only(url.starts_with("https://"))
         .max_redirects(3)
         .proxy(proxy.resolve(url, true).ok()?)
         .build();
-    let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), PublicResolver);
-    let mut response = agent
+    Some(ureq::Agent::with_parts(
+        config,
+        DefaultConnector::default(),
+        PublicResolver,
+    ))
+}
+
+pub(super) fn load(url: &str, proxy: &crate::proxy::Settings) -> Option<Picture> {
+    let mut response = agent(url, proxy)?
         .get(url)
-        .header("Accept", "image/png,image/jpeg,image/webp,image/svg+xml")
+        .header(
+            "Accept",
+            "image/png,image/jpeg,image/webp,image/svg+xml,image/gif,image/bmp,image/x-icon",
+        )
         .call()
         .ok()?;
     let svg = response.body().mime_type() == Some("image/svg+xml");
@@ -70,7 +79,7 @@ pub(super) fn load(url: &str, proxy: &crate::proxy::Settings) -> Option<Bitmap> 
         .read_to_vec()
         .ok()?;
     if svg {
-        crate::markdown::visual::svg_file(&bytes)
+        crate::markdown::visual::svg_file(&bytes).map(Into::into)
     } else {
         decode(&bytes)
     }
