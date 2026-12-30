@@ -7,6 +7,47 @@ use uuid::Uuid;
 
 pub const DIALOG: &str = "native-history";
 
+pub(super) fn open_elsewhere(ui: &mut Ui, m: &mut Model, status: helmr_protocol::Status) {
+    let disabled = !m.online
+        || m.pending.contains(&m.prefs.selected)
+        || status != helmr_protocol::Status::Failed;
+    let border = ui.theme().border;
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(space::MD)
+        .pl(space::XL)
+        .pr(space::MD)
+        .py(space::LG)
+        .rounded(space::XL)
+        .border(1, border)
+        .children(|ui| {
+            ui.icon(I::LockKeyhole).size(d::SEND_ICON);
+            ui.column().w_fill().gap(space::XS).children(|ui| {
+                ui.text(tr!("chat-open-elsewhere"))
+                    .type_style(d::LABEL)
+                    .font_semibold();
+                ui.text(tr!("chat-retry-after-close"))
+                    .type_style(d::LABEL)
+                    .muted();
+            });
+            ui.column().w(1).h(space::XXL).bg(border).children(|_| {});
+            ui.row().gap(space::XS).items_center().children(|ui| {
+                if ui.button(tr!("retry")).ghost().disabled(disabled).clicked() {
+                    m.resume();
+                }
+                if ui
+                    .button(tr!("fork-chat"))
+                    .ghost()
+                    .disabled(disabled)
+                    .clicked()
+                {
+                    m.fork_thread();
+                }
+            });
+        });
+}
+
 #[derive(Deserialize)]
 struct Thread {
     handle: String,

@@ -522,10 +522,23 @@ impl Model {
         }
     }
     pub fn resume(&mut self) {
-        self.submit(Cmd::Resume {
-            session: self.prefs.selected.clone(),
+        let session = self.prefs.selected.clone();
+        if self.submit(Cmd::Resume {
+            session: session.clone(),
             op_id: id(),
-        });
+        }) {
+            self.pending.insert(session);
+        }
+    }
+
+    pub fn fork_thread(&mut self) {
+        let source = self.prefs.selected.clone();
+        if self.submit(Cmd::ForkThread {
+            source: source.clone(),
+            op_id: id(),
+        }) {
+            self.pending.insert(source);
+        }
     }
 
     pub fn answer(&mut self, item: &Item, decision: &str) {
@@ -829,6 +842,7 @@ impl Model {
                             if let Ok(info) = serde_json::from_value::<Session>(v) {
                                 let key = info.summary.id.clone();
                                 let resume = info.summary.status == Status::Failed
+                                    && !info.summary.open_elsewhere
                                     && info.capabilities.resume;
                                 self.summary(info.summary);
                                 self.select(key);
@@ -981,6 +995,19 @@ impl Model {
                                 self.listings_pending = self.listings_pending.saturating_sub(1);
                             }
                         }
+                        Cmd::Resume { session, .. } => {
+                            self.pending.remove(&session);
+                        }
+                        Cmd::ForkThread { source, .. } => {
+                            self.pending.remove(&source);
+                            if let Ok(info) = serde_json::from_value::<Session>(v) {
+                                let key = info.summary.id.clone();
+                                self.summary(info.summary);
+                                if self.prefs.selected == source {
+                                    self.select(key);
+                                }
+                            }
+                        }
                         Cmd::Permission { session, mode, .. } => {
                             self.pending.remove(&session);
                             if let Ok(info) = serde_json::from_value::<Session>(v) {
@@ -1110,7 +1137,9 @@ impl Model {
                                     {
                                         Some(tr!("agent-question"))
                                     }
-                                    Status::Failed if settings.notify_failed => {
+                                    Status::Failed
+                                        if settings.notify_failed && !s.open_elsewhere =>
+                                    {
                                         Some(tr!("bot-task-failed"))
                                     }
                                     Status::Idle

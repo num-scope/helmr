@@ -285,7 +285,15 @@ impl Chat {
                 if m.prefs.selected != key {
                     return;
                 }
-                let pending = m.timelines.get(&key).and_then(|t| t.pending());
+                let view = m.timelines.get(&key);
+                let pending = view.and_then(|t| t.pending());
+                let session = m.summaries.get(&key);
+                let open_elsewhere = session.is_some_and(|s| s.open_elsewhere);
+                let opening = status == Status::Working
+                    && view.is_none_or(|t| t.items.is_empty())
+                    && session.is_some_and(|s| {
+                        s.provider == "codex" && s.title.is_some() && s.active_turn_id.is_none()
+                    });
                 let ended = matches!(status, Status::Failed | Status::Closed);
                 let bottom = if pending.is_some() || ended {
                     space::SM
@@ -302,6 +310,19 @@ impl Chat {
                         page_column(ui, m.prefs.settings.full_width)
                             .gap(space::SM)
                             .children(|ui| {
+                                if open_elsewhere {
+                                    resume::open_elsewhere(ui, m, status);
+                                    return;
+                                }
+                                if opening {
+                                    ui.row().items_center().gap(space::SM).children(|ui| {
+                                        d::spinner(ui, d::ICON, tr!("loading-chat-history"));
+                                        ui.text(tr!("loading-chat-history"))
+                                            .type_style(d::CAPTION)
+                                            .muted();
+                                    });
+                                    return;
+                                }
                                 self.queue(ui, m, &key);
                                 if let Some(item) = m.timelines.get(&key).and_then(|t| t.pending())
                                 {
@@ -955,7 +976,9 @@ impl Chat {
         }
         let session = m.summaries.get(key);
         let active = session.and_then(|s| s.active_turn_id.as_ref());
+        let open_elsewhere = session.is_some_and(|s| s.open_elsewhere);
         let retry = session
+            .filter(|_| !open_elsewhere)
             .filter(|s| m.online && crate::state::failed_request(s, view).is_some())
             .and_then(|s| tasks::latest(view).map(|last| (s, last.id.as_str())));
         let mut rows = steps::rows(&view.items, active.map(String::as_str), view.interrupted);
@@ -975,11 +998,12 @@ impl Chat {
         let mut event = None;
         let mut share = None;
         let mut quote = None;
-        let can_quote = !modal && !m.pending.contains(key);
+        let can_quote = !open_elsewhere && !modal && !m.pending.contains(key);
         self.media
             .selection
             .begin(ui, key, &m.prefs.settings.ui_font, can_quote);
         self.media.can_delegate = m.online
+            && !open_elsewhere
             && m.bots_enabled
             && m.prefs.settings.show_bots
             && !m.pending.contains(key)

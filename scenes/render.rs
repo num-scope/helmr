@@ -238,6 +238,7 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
     }
     let status: Status =
         serde_json::from_value(s.get("status").cloned().unwrap_or(json!("idle"))).unwrap();
+    let open_elsewhere = s["open_elsewhere"] == true;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -250,13 +251,14 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         model_source: Some(source),
         title: Some(s["title"].as_str().unwrap_or("优化搜索响应").into()),
         status,
+        open_elsewhere,
         updated_at: now,
         seq: 1000,
         bot_id: None,
         bot_name: None,
         bot_home: false,
         settings: Default::default(),
-        active_turn_id: matches!(status, Status::Working | Status::Blocked)
+        active_turn_id: (!open_elsewhere && matches!(status, Status::Working | Status::Blocked))
             .then(|| "T".to_string()),
         pending_count: usize::from(status == Status::Blocked),
         last_completed_seq: (status == Status::Idle).then_some(1000),
@@ -305,6 +307,7 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
             id.clone(),
             Summary {
                 id: id.clone(),
+                open_elsewhere: false,
                 provider: pr.to_string(),
                 cwd: name.to_string(),
                 title: Some(if english { en } else { zh }.into()),

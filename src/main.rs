@@ -119,6 +119,7 @@ struct Desktop {
 fn group(s: &Summary, p: &Prefs) -> usize {
     match s.status {
         Status::Closed => 5,
+        Status::Failed if s.open_elsewhere => 0,
         Status::Failed => 2,
         Status::Blocked => 0,
         Status::Working => 1,
