@@ -338,6 +338,11 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
     }
     if s.get("bots").is_some() || s.get("bot").is_some() {
         m.bots_enabled = true;
+        if let Some(board) = s.get("work") {
+            m.work.available = true;
+            m.work
+                .receive(helmr_protocol::work::Action::List, board.clone(), None);
+        }
         m.prefs.settings.view = workspace::View::Bots;
     }
     if let Some(bots) = s.get("bots") {

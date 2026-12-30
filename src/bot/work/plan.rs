@@ -297,3 +297,28 @@ pub(super) fn read(m: &Model, result: &str) -> Option<Rule> {
         ..Default::default()
     })
 }
+
+#[test]
+fn local_previews() {
+    let mut r = Rule {
+        steps: vec![Step::default()],
+        ..Default::default()
+    };
+    describe(&mut r, "每周五下午四点巡检文档");
+    assert_eq!(r.schedule, "0 16 * * 5");
+    assert_eq!(r.trigger, Trigger::Patrol);
+    describe(&mut r, "every weekday at 08:30 inspect changes");
+    assert_eq!(r.schedule, "30 8 * * 1-5");
+    assert_eq!(r.steps[0].prompt, "inspect changes");
+    assert!(!describe(&mut r, "每周一、三、五下午四点半巡检文档"));
+    assert_eq!(r.schedule, "30 16 * * 1,3,5");
+    assert_eq!(r.steps[0].prompt, "巡检文档");
+    assert!(!describe(
+        &mut r,
+        "每个工作日上午九点巡检文档与代码是否一致"
+    ));
+    assert_eq!(r.name, "文档一致性巡检");
+    assert!(describe(&mut r, "抽空巡检文档"));
+    describe(&mut r, "每天早上九点有新提交才巡检");
+    assert!(r.changed_only && r.trigger == Trigger::Patrol);
+}
