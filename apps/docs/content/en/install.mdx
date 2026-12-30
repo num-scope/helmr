@@ -15,6 +15,8 @@ Open [Helmr releases](https://github.com/num-scope/helmr/releases). Find the fil
 | macOS Apple silicon | `osx-arm64-Setup.pkg` | Follow the installer prompts |
 | macOS Intel | `osx-x64-Setup.pkg` | Follow the installer prompts |
 
+Linux requires WebKitGTK 4.1 and uses the system’s GStreamer codecs for media playback. Install the WebKitGTK development package (`libwebkit2gtk-4.1-dev` on Ubuntu) when building from source. On Windows, playback requires the WebView2 runtime.
+
 The package includes the local service and CLI. On first launch, Helmr starts or connects to the service. Install Git and your agents on the host where tasks run. Remote projects also require a local SSH client.
 
 ## Automatic updates

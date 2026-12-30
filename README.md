@@ -25,6 +25,8 @@ cargo build --locked --manifest-path ../helmr-core/Cargo.toml
 cargo run --locked
 ```
 
+Linux builds require WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Ubuntu). Playback uses the system’s GStreamer codecs on Linux and WebView2 on Windows.
+
 On macOS, `./scripts/dev-macos.sh` enables automatic reloading.
 
 ## Local previews
