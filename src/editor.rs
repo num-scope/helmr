@@ -7,28 +7,16 @@ use std::{path::Path, process::Command};
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     #[default]
+    #[serde(alias = "cursor", alias = "custom")]
     Winc,
     Code,
-    Cursor,
-    Custom,
-}
-
-#[derive(Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Format {
-    #[default]
-    File,
-    Position,
-    Goto,
-    PlusLine,
+    Zed,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Editor {
     pub kind: Kind,
-    pub program: String,
-    pub format: Format,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -83,12 +71,7 @@ impl Editor {
         match self.kind {
             Kind::Winc => "WinC",
             Kind::Code => "VS Code",
-            Kind::Cursor => "Cursor",
-            Kind::Custom => Path::new(self.program.trim())
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(tr!("external-editor")),
+            Kind::Zed => "Zed",
         }
     }
 
@@ -96,23 +79,12 @@ impl Editor {
         tr!("open-in-editor", editor = self.name())
     }
 
-    pub fn app_bundle(&self) -> bool {
-        cfg!(target_os = "macos")
-            && self.kind == Kind::Custom
-            && self.program.trim().trim_end_matches('/').ends_with(".app")
-    }
-
-    pub fn supports_position(&self) -> bool {
-        self.kind != Kind::Custom || (!self.app_bundle() && self.format != Format::File)
-    }
-
     #[cfg(target_os = "macos")]
-    pub fn bundle(&self) -> Option<&'static str> {
+    pub fn bundle(&self) -> &'static str {
         match self.kind {
-            Kind::Winc => Some("com.deeix.winc"),
-            Kind::Code => Some("com.microsoft.VSCode"),
-            Kind::Cursor => Some("com.todesktop.230313mzl4w4u92"),
-            Kind::Custom => None,
+            Kind::Winc => "com.deeix.winc",
+            Kind::Code => "com.microsoft.VSCode",
+            Kind::Zed => "dev.zed.Zed",
         }
     }
 
@@ -129,58 +101,44 @@ impl Editor {
             ui.toast(tr!("unsupported-file-type"));
             return;
         }
-        if self.kind == Kind::Custom && !Path::new(self.program.trim()).is_absolute() {
-            ui.toast(tr!("choose-editor-hint"));
-            return;
-        }
-        let pos = pos.filter(|p| p.line > 0 && self.supports_position() && meta.is_file());
+        let pos = pos.filter(|p| p.line > 0 && meta.is_file());
         if !self.launch(path, pos) && (pos.is_none() || !self.launch(path, None)) {
             ui.toast(tr!("editor-open-failed", editor = self.name()));
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn launch(&self, path: &Path, pos: Option<Position>) -> bool {
-        #[cfg(target_os = "macos")]
-        if self.kind != Kind::Custom || self.app_bundle() {
-            let mut cmd = Command::new("/usr/bin/open");
-            if let Some(id) = self.bundle() {
-                cmd.args(["-b", id]);
-            } else {
-                cmd.args(["-a", self.program.trim()]);
-            }
-            if let Some(pos) = pos {
-                let scheme = match self.kind {
-                    Kind::Winc => "winc",
-                    Kind::Code => "vscode",
-                    Kind::Cursor => "cursor",
-                    Kind::Custom => return false,
-                };
-                cmd.arg(file_url(scheme, path, pos));
-            } else {
-                cmd.arg(path);
-            }
-            return cmd.status().is_ok_and(|s| s.success());
+        let mut cmd = Command::new("/usr/bin/open");
+        cmd.args(["-b", self.bundle()]);
+        if let Some(pos) = pos {
+            let scheme = match self.kind {
+                Kind::Winc => "winc",
+                Kind::Code => "vscode",
+                Kind::Zed => "zed",
+            };
+            cmd.arg(file_url(scheme, path, pos));
+        } else {
+            cmd.arg(path);
         }
-        let (program, format) = match self.kind {
-            Kind::Winc => ("winc", Format::Goto),
-            Kind::Code => ("code", Format::Goto),
-            Kind::Cursor => ("cursor", Format::Goto),
-            Kind::Custom => (self.program.trim(), self.format),
+        cmd.status().is_ok_and(|s| s.success())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn launch(&self, path: &Path, pos: Option<Position>) -> bool {
+        let program = match self.kind {
+            Kind::Winc => "winc",
+            Kind::Code => "code",
+            Kind::Zed => "zed",
         };
         let mut cmd = Command::new(program);
-        match (format, pos) {
-            (Format::Goto | Format::Position, Some(position)) => {
-                if format == Format::Goto {
-                    cmd.arg("--goto");
-                }
-                cmd.arg(format!("{}:{position}", path.display()));
+        if let Some(position) = pos {
+            if self.kind != Kind::Zed {
+                cmd.arg("--goto");
             }
-            (Format::PlusLine, Some(position)) => {
-                cmd.arg(format!("+{}", position.line)).arg(path);
-            }
-            _ => {
-                cmd.arg(path);
-            }
+            cmd.arg(format!("{}:{position}", path.display()));
+        } else {
+            cmd.arg(path);
         }
         match cmd.spawn() {
             Ok(mut child) => {
@@ -236,4 +194,17 @@ fn file_positions_accept_markdown_anchors_and_cli_suffixes() {
         file_url("winc", Path::new("/源/a b#1%.rs"), pos),
         "winc://file/%E6%BA%90/a%20b%231%25.rs:18:4"
     );
+}
+
+#[test]
+fn removed_editors_load_as_default_while_zed_round_trips() {
+    for kind in ["cursor", "custom", "zed"] {
+        let value = serde_json::json!({"kind": kind, "program": "/old/editor", "format": "goto"});
+        let editor: Editor = serde_json::from_value(value).unwrap();
+        let expected = if kind == "zed" { "zed" } else { "winc" };
+        assert_eq!(
+            serde_json::to_value(editor).unwrap(),
+            serde_json::json!({"kind": expected})
+        );
+    }
 }

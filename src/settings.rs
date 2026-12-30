@@ -674,68 +674,20 @@ fn general(ui: &mut Ui, m: &mut Model) {
     });
     heading(ui, tr!("external-editor"));
     let editor = &mut m.prefs.settings.editor;
-    use crate::editor::{Format, Kind};
-    if let Some([path]) = ui.file_dialog_result("editor-path") {
-        editor.program = path.to_string_lossy().into_owned();
-    }
+    use crate::editor::Kind;
     block(ui, |ui| {
-        let detail = if editor.supports_position() {
-            tr!("editor-hint")
-        } else if editor.app_bundle() {
-            tr!("app-editor-hint")
-        } else {
-            tr!("custom-editor-hint")
-        };
-        detail_row(ui, tr!("open-with"), detail, |ui| {
+        detail_row(ui, tr!("open-with"), tr!("editor-hint"), |ui| {
             ui.select(
                 &mut editor.kind,
                 &[
                     (Kind::Winc, "WinC"),
                     (Kind::Code, "VS Code"),
-                    (Kind::Cursor, "Cursor"),
-                    (Kind::Custom, tr!("custom")),
+                    (Kind::Zed, "Zed"),
                 ],
             )
             .w(170)
             .aria_label(tr!("external-editor"));
         });
-        if editor.kind == Kind::Custom {
-            ui.separator();
-            ui.row()
-                .w_fill()
-                .items_center()
-                .gap(space::SM)
-                .py(space::SM)
-                .children(|ui| {
-                    ui.text_input(&mut editor.program)
-                        .w_fill()
-                        .aria_label(tr!("editor-path"))
-                        .placeholder(if cfg!(target_os = "macos") {
-                            tr!("app-path-placeholder")
-                        } else {
-                            tr!("executable-path-placeholder")
-                        });
-                    if ui.button(tr!("browse")).outline().clicked() {
-                        ui.show_file_dialog("editor-path", cpui::FileDialog::open_file());
-                    }
-                });
-            if !editor.app_bundle() {
-                ui.separator();
-                row(ui, tr!("line-arguments"), |ui| {
-                    ui.select(
-                        &mut editor.format,
-                        &[
-                            (Format::File, tr!("open-file-only")),
-                            (Format::Position, tr!("file-line-column")),
-                            (Format::Goto, tr!("goto-file-line-column")),
-                            (Format::PlusLine, tr!("line-file")),
-                        ],
-                    )
-                    .w(170)
-                    .aria_label(tr!("line-arguments"));
-                });
-            }
-        }
     });
 }
 

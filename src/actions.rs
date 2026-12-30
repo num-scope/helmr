@@ -49,11 +49,9 @@ impl Project {
             let bitmap = match self {
                 Self::Editor => {
                     let editor = &prefs.settings.editor;
-                    editor.bundle().and_then(|bundle| {
-                        EDITORS[editor.kind as usize]
-                            .get_or_init(|| app_icon(bundle))
-                            .as_ref()
-                    })
+                    EDITORS[editor.kind as usize]
+                        .get_or_init(|| app_icon(editor.bundle()))
+                        .as_ref()
                 }
                 Self::Folder => FINDER.as_ref(),
                 Self::Copy => None,

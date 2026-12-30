@@ -446,7 +446,7 @@ impl Media {
         {
             return;
         }
-        let pos = pos.filter(|p| p.line > 0 && (self.remote || self.editor.supports_position()));
+        let pos = pos.filter(|p| p.line > 0);
         let label = if self.remote {
             tr!("copy-remote-location").to_owned()
         } else {

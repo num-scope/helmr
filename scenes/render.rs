@@ -124,22 +124,11 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
     };
     prefs.workspace.spaces.push(space.into());
     prefs.init_workspace();
-    if s["editor"] == "custom" {
-        prefs.settings.editor.kind = crate::editor::Kind::Custom;
-        prefs.settings.editor.program = "/usr/local/bin/editor".into();
-        prefs.settings.editor.format = match s["arg"].as_str() {
-            Some("file") => crate::editor::Format::File,
-            Some("goto") => crate::editor::Format::Goto,
-            Some("plus") => crate::editor::Format::PlusLine,
-            _ => crate::editor::Format::Position,
-        };
-    }
-    if s["editor"] == "code" {
-        prefs.settings.editor.kind = crate::editor::Kind::Code;
-    }
-    if s["editor"] == "cursor" {
-        prefs.settings.editor.kind = crate::editor::Kind::Cursor;
-    }
+    prefs.settings.editor.kind = match s["editor"].as_str() {
+        Some("zed") => crate::editor::Kind::Zed,
+        Some("code") => crate::editor::Kind::Code,
+        _ => crate::editor::Kind::Winc,
+    };
     prefs.settings.body_size = s["size"].as_i64().unwrap_or(14) as i32;
     prefs.settings.steer_followups = s["steer"] == true;
     let mut m = Model::new(client::Client::start("".into(), || {}), prefs);
