@@ -37,6 +37,10 @@ pub struct Prefs {
     pub dark: Option<bool>,
     pub collapsed: bool,
     pub folder: String,
+    pub in_chat: bool,
+    pub chat_root: String,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub chat_titles: HashMap<String, String>,
     pub bots: Vec<crate::bot::Preset>,
     pub favorites: Vec<(String, String, helmr_protocol::ModelSource)>,
     pub bot_names: HashMap<String, String>,
@@ -88,17 +92,14 @@ impl Prefs {
             .map(|home| Self::read_desktop(&home, host))
             .unwrap_or_default();
         prefs.host = host.to_owned();
-        if host.is_empty()
-            && prefs.onboarding.is_none()
-            && prefs.workspace.spaces.is_empty()
-            && !std::path::Path::new(&prefs.folder).is_dir()
+        if prefs.onboarding.is_none()
+            && prefs.folder.is_empty()
+            && prefs.selected.is_empty()
+            && prefs.workspace.projects.is_empty()
+            && prefs.settings.view == crate::workspace::View::Spaces
         {
-            let cwd = std::env::current_dir()
-                .ok()
-                .filter(|p| p.parent().is_some())
-                .or_else(std::env::home_dir)
-                .unwrap_or_default();
-            prefs.folder = cwd.to_string_lossy().into_owned();
+            prefs.in_chat = true;
+            prefs.settings.view = crate::workspace::View::Chats;
         }
         if host.is_empty() {
             prefs.settings.language.install();
@@ -106,8 +107,23 @@ impl Prefs {
         prefs.init_workspace();
         prefs
     }
+    // Navigation stays with its host, including the selected chat or project.
+    pub fn sync_settings(&mut self, source: &Prefs) -> bool {
+        let view = std::mem::replace(&mut self.settings.view, source.settings.view);
+        let changed = self.settings != source.settings || self.dark != source.dark;
+        if changed {
+            self.settings.clone_from(&source.settings);
+            self.dark = source.dark;
+        }
+        self.settings.view = view;
+        changed
+    }
+
     pub fn save(&self) {
         self.changed.set(true);
+        if cfg!(test) && std::env::var_os("HELMR_HOME").is_none() {
+            return;
+        }
         use std::io::Write;
         if let Some(home) = helmr_protocol::home() {
             let tmp = home.join(format!(".desktop-{}", id()));
@@ -137,6 +153,7 @@ pub struct Model {
     pub client: Client,
     pub prefs: Prefs,
     pub online: bool,
+    pub projectless_chats: bool,
     pub install_request: Option<helmr_client::InstallRequest>,
     pub installing: bool,
     pub connection_error: Option<String>,
@@ -189,6 +206,7 @@ impl Model {
             client,
             prefs,
             online: false,
+            projectless_chats: false,
             install_request: None,
             installing: false,
             connection_error: None,
@@ -269,14 +287,24 @@ impl Model {
             });
         }
         if let Some(s) = self.summaries.get(&key) {
-            let folder = s.cwd.clone();
-            self.remember_folder(folder);
+            if s.chat {
+                self.prefs.in_chat = true;
+                self.prefs.folder.clone_from(&s.cwd);
+            } else {
+                self.remember_folder(s.cwd.clone());
+            }
+        } else if self.prefs.in_chat && key.is_empty() {
+            self.prefs.folder.clear();
         }
-        if !self.prefs.folder.is_empty() {
-            self.prefs
-                .workspace
-                .last
-                .insert(self.prefs.folder.clone(), key.clone());
+        if self.prefs.can_compose() {
+            let group = self.prefs.tab_group().to_owned();
+            self.prefs.workspace.last.insert(group, key.clone());
+            use crate::workspace::View;
+            match (self.prefs.settings.view, self.prefs.in_chat) {
+                (View::Spaces, true) => self.prefs.settings.view = View::Chats,
+                (View::Chats, false) => self.prefs.settings.view = View::Spaces,
+                _ => {}
+            }
         }
         self.prefs.selected = key;
         self.ensure_draft();
@@ -373,6 +401,10 @@ impl Model {
             return;
         }
         if key.is_empty() {
+            if self.prefs.in_chat && !self.projectless_chats {
+                self.error = tr!("chat-update-core").into();
+                return;
+            }
             if self
                 .prefs
                 .workspace
@@ -383,7 +415,10 @@ impl Model {
                 self.error = tr!("worktree-not-ready").into();
                 return;
             }
-            if self.prefs.host.is_empty() && !std::path::Path::new(&self.prefs.folder).is_dir() {
+            if !self.prefs.in_chat
+                && self.prefs.host.is_empty()
+                && !std::path::Path::new(&self.prefs.folder).is_dir()
+            {
                 self.error = tr!("invalid-project-folder").into();
                 return;
             }
@@ -407,10 +442,16 @@ impl Model {
             let configured = configured.filter(|_| choice.id.is_empty());
             let op_id = id();
             if self.submit(Cmd::Create {
+                chat: self
+                    .prefs
+                    .in_chat
+                    .then(|| helmr_protocol::ChatLocation::Daily {
+                        root: self.prefs.chat_root.clone(),
+                    }),
                 op_id: op_id.clone(),
                 provider: choice.provider,
                 settings,
-                cwd: self.prefs.folder.clone(),
+                cwd: self.prefs.tab_group().to_owned(),
                 bot: (!choice.id.is_empty()).then(|| helmr_protocol::BotRef {
                     id: choice.id.clone(),
                     revision: choice.revision,
@@ -640,6 +681,7 @@ impl Model {
         self.prefs.workspace.last.retain(|_, id| id != session);
         self.prefs.read.remove(session);
         self.prefs.bot_names.remove(session);
+        self.prefs.chat_titles.remove(session);
         if active {
             self.reveal_tab = true;
             match next {
@@ -670,7 +712,7 @@ impl Model {
         });
     }
 
-    fn summary(&mut self, s: Summary) {
+    fn summary(&mut self, mut s: Summary) {
         if self.summaries.get(&s.id).is_none_or(|old| old.seq <= s.seq) {
             if s.status == Status::Closed {
                 self.agent_closed(&s.id);
@@ -684,7 +726,12 @@ impl Model {
             {
                 staged.settings.permission_mode = s.settings.permission_mode.clone();
             }
-            let mut changed = self.prefs.workspace.ensure(&s.cwd);
+            if s.chat
+                && let Some(title) = self.prefs.chat_titles.get(&s.id)
+            {
+                s.title = Some(title.clone());
+            }
+            let mut changed = !s.chat && self.prefs.workspace.ensure(&s.cwd);
             if s.bot_id.is_some() {
                 // A list or snapshot can arrive before session.changed, including after a restart.
                 if s.active_turn_id.is_some()
@@ -937,6 +984,7 @@ impl Model {
                     }
                     match cmd {
                         Cmd::Providers {} => {
+                            self.projectless_chats = v["projectless_chats"] == true;
                             self.agents.supported = Some(v["provider_settings"] == true);
                             self.completions.enabled = v["completions"] == true;
                             self.completions.codex_commands = v["codex_commands"] == true;
@@ -1040,8 +1088,7 @@ impl Model {
                         Cmd::Subscribe { session, .. } => {
                             if !r.ok {
                                 if self.prefs.selected == session {
-                                    self.prefs.selected.clear();
-                                    self.ensure_draft();
+                                    self.select(String::new());
                                 }
                                 continue;
                             }

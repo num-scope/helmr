@@ -305,6 +305,10 @@ fn view_icon(ui: &mut Ui, view: View) {
                 path.rounded_rect(cpui::Rect::new(x, y, 5.25, 5.25), 1.25);
             }
         }
+        View::Chats => {
+            ui.icon(I::MessageSquare).size(d::ICON);
+            return;
+        }
         View::Agents => {
             for (y, half) in [(3.5, 6.5), (8., 4.5), (12.5, 2.5)] {
                 path.move_to(8. - half, y).line_to(8. + half, y);
@@ -368,11 +372,13 @@ fn agents_button(ui: &mut Ui, back: Option<View>) -> bool {
 }
 
 fn new_chat_button(ui: &mut Ui, m: &mut Model) {
-    let hint = tr!(
-        "new-chat-shortcut",
-        key = crate::actions::key(&m.prefs.settings, 0)
-    );
-    let empty = m.prefs.folder.is_empty();
+    let key = crate::actions::key(&m.prefs.settings, 0);
+    let empty = !m.prefs.can_compose();
+    let hint = if m.prefs.in_chat {
+        tr!("new-personal-chat-shortcut", key = key)
+    } else {
+        tr!("new-chat-shortcut", key = key)
+    };
     let label = if empty {
         tr!("select-a-project-first")
     } else {
@@ -963,6 +969,7 @@ impl Navigation {
                     m.open_checkout(folder);
                 }
             }
+            View::Chats => self.chats(ui, m),
             View::Agents => self.agents(ui, m, peers),
             View::Bots => {
                 let follow = self.shown_chat != m.compose_key();
@@ -978,7 +985,9 @@ impl Navigation {
         self.shown_project.clear();
         self.shown_chat.clear();
         let mut expanded = false;
-        let target = if m.online
+        let target = if m.prefs.in_chat {
+            View::Chats
+        } else if m.online
             && m.bots_enabled
             && m.prefs.settings.show_bots
             && let Some(bot) = crate::bot::active_bot(m)
@@ -1022,6 +1031,20 @@ impl Navigation {
     }
 
     pub(crate) fn select_view(&mut self, m: &mut Model, view: View) {
+        if m.pending.contains("") && matches!(view, View::Spaces | View::Chats) {
+            return;
+        }
+        if view == View::Chats {
+            m.open_chats();
+        } else if view == View::Spaces && m.prefs.in_chat {
+            let w = &m.prefs.workspace;
+            let scope = if w.all_spaces {
+                Scope::All
+            } else {
+                Scope::Space(w.active_space.clone())
+            };
+            m.switch_space(scope);
+        }
         m.prefs.settings.view = view;
         self.reveal_selection();
         m.prefs.collapsed = false;
@@ -1037,10 +1060,10 @@ impl Navigation {
     }
 
     pub fn cycle_view(&mut self, m: &mut Model) {
-        let next = if self.primary_view(m.prefs.settings.view) == View::Spaces {
-            View::Bots
-        } else {
-            View::Spaces
+        let next = match self.primary_view(m.prefs.settings.view) {
+            View::Spaces => View::Chats,
+            View::Chats => View::Bots,
+            _ => View::Spaces,
         };
         self.select_view(m, next);
     }
@@ -1054,7 +1077,7 @@ impl Navigation {
             ui.tooltip(&trigger, primary.name());
         }
         ui.dropdown_menu(&trigger).children(|ui| {
-            for item in [View::Spaces, View::Bots] {
+            for item in [View::Spaces, View::Chats, View::Bots] {
                 let current = item == view;
                 let hit = ui.stack().w(d::VIEW_MENU_WIDTH).h(d::ROW).children(|ui| {
                     let response = ui
@@ -1147,7 +1170,9 @@ impl Navigation {
                     }
                     return;
                 }
-                if icon(ui, I::FolderPlus, tr!("add-project")) {
+                if m.prefs.settings.view != View::Chats
+                    && icon(ui, I::FolderPlus, tr!("add-project"))
+                {
                     self.add_project(ui, m);
                 }
                 if m.prefs.settings.view != View::Agents || has_agents {
@@ -2040,7 +2065,11 @@ impl Navigation {
                                 } else {
                                     Scope::Space(w.active_space.clone())
                                 };
-                                m.switch_space(active);
+                                if w.projects.is_empty() {
+                                    m.open_chats();
+                                } else {
+                                    m.switch_space(active);
+                                }
                             }
                             m.prefs.save();
                             ui.close_dialog("remove");
@@ -2237,14 +2266,14 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
         .gap(space::XS)
         .drag_window()
         .children(|ui| {
-            if m.prefs.folder.is_empty() && m.prefs.selected.is_empty() {
+            if !m.prefs.can_compose() && m.prefs.selected.is_empty() {
                 return false;
             }
             let sessions = m.summaries.values().filter(|s| {
-                s.cwd == m.prefs.folder && (s.status != Status::Closed || s.id == m.prefs.selected)
+                m.prefs.includes_tab(s) && (s.status != Status::Closed || s.id == m.prefs.selected)
             });
             let mut tabs = Vec::new();
-            if let Some(drafts) = m.draft_tabs.get(&m.prefs.folder) {
+            if let Some(drafts) = m.draft_tabs.get(m.prefs.tab_group()) {
                 for draft in &drafts.entries {
                     let title = match m
                         .drafts
@@ -2260,6 +2289,9 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
                                 tr!("new-task")
                             };
                             format!("{} · {kind}", bot.name)
+                        }
+                        None if draft.number == 1 && m.prefs.in_chat => {
+                            tr!("new-personal-chat").into()
                         }
                         None if draft.number == 1 => tr!("untitled-chat").into(),
                         None => tr!("draft-number", number = draft.number),
@@ -2299,7 +2331,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
                 .position(|t| t.id == m.compose_key())
                 .unwrap_or(0);
             let first = ui.local_mut(
-                ("tab-offset", &m.prefs.host, &m.prefs.folder),
+                ("tab-offset", &m.prefs.host, m.prefs.tab_group()),
                 || 0usize,
                 |first| {
                     let min = (active_index + 1).saturating_sub(slots);
@@ -2428,10 +2460,17 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
             if icon(
                 ui,
                 I::Plus,
-                &tr!(
-                    "new-project-chat-shortcut",
-                    key = crate::actions::key(&m.prefs.settings, 0)
-                ),
+                &if m.prefs.in_chat {
+                    tr!(
+                        "new-personal-chat-shortcut",
+                        key = crate::actions::key(&m.prefs.settings, 0)
+                    )
+                } else {
+                    tr!(
+                        "new-project-chat-shortcut",
+                        key = crate::actions::key(&m.prefs.settings, 0)
+                    )
+                },
             ) {
                 start = true;
             }

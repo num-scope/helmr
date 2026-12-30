@@ -6,6 +6,7 @@ pub(crate) const DIALOG: &str = "close-agent";
 #[derive(Default)]
 pub(crate) struct CloseAgent {
     // The Agents list also shows sessions belonging to inactive SSH connections.
+    pub(super) rename: Option<(String, String, String)>,
     target: Option<(String, String)>,
 }
 
@@ -27,6 +28,48 @@ impl CloseAgent {
     }
 
     pub(crate) fn dialog(&mut self, ui: &mut Ui, current: &mut Model, peers: &mut machines::Peers) {
+        if ui.is_dialog_open("rename-chat")
+            && let Some((host, id, title)) = &mut self.rename
+        {
+            ui.dialog("rename-chat")
+                .title(tr!("rename"))
+                .children(|ui| {
+                    ui.text_input(title)
+                        .aria_label(tr!("rename"))
+                        .autofocus()
+                        .w_fill();
+                    ui.row()
+                        .w_fill()
+                        .justify_end()
+                        .gap(space::SM)
+                        .children(|ui| {
+                            if ui.button(tr!("cancel")).ghost().clicked() {
+                                ui.close_dialog("rename-chat");
+                            }
+                            let name = title.trim();
+                            if ui
+                                .button(tr!("save"))
+                                .primary()
+                                .disabled(name.is_empty() || name.len() > 512)
+                                .clicked()
+                            {
+                                let model = if host == &current.prefs.host {
+                                    Some(&mut *current)
+                                } else {
+                                    peers.get_mut(host)
+                                };
+                                if let Some(m) = model
+                                    && let Some(s) = m.summaries.get_mut(id)
+                                {
+                                    s.title = Some(name.into());
+                                    m.prefs.chat_titles.insert(id.clone(), name.into());
+                                    m.prefs.save();
+                                }
+                                ui.close_dialog("rename-chat");
+                            }
+                        });
+                });
+        }
         if !ui.is_dialog_open(DIALOG) {
             self.target = None;
             return;

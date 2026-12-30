@@ -143,7 +143,7 @@ fn choose(ui: &mut Ui, m: &mut Model, bot: Preset, launch: Launch) {
     // Reopen the same unsent home, without repurposing another tab or its attachments.
     let home_key = m
         .draft_tabs
-        .get(&m.prefs.folder)
+        .get(m.prefs.tab_group())
         .and_then(|tabs| {
             tabs.entries
                 .iter()

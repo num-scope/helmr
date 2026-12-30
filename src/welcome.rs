@@ -132,7 +132,8 @@ impl Guide {
             .gap(space::SM)
             .items_center()
             .children(|ui| {
-                if ui.button(tr!("welcome-skip")).ghost().clicked() {
+                if ui.button(tr!("start-personal-chat")).ghost().clicked() {
+                    m.open_chats();
                     next = None;
                 }
                 ui.spacer();

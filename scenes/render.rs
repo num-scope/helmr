@@ -141,6 +141,7 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
     prefs.settings.steer_followups = s["steer"] == true;
     let mut m = Model::new(client::Client::start("".into(), || {}), prefs);
     m.online = true;
+    m.projectless_chats = true;
     m.providers = vec!["codex".into(), "pi".into(), "grok".into()];
     if s["preferences"] == true {
         m.providers.pop();
@@ -196,6 +197,14 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
             ..Default::default()
         },
     );
+    let models = m.catalogs[agent][cwd].models.clone();
+    m.catalogs.get_mut(agent).unwrap().insert(
+        String::new(),
+        crate::models::Catalog {
+            models,
+            ..Default::default()
+        },
+    );
     m.ensure_draft();
     let mut view = state::Timeline::default();
     view.synced = true;
@@ -244,6 +253,7 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         .unwrap()
         .as_millis() as u64;
     let mut base = Summary {
+        chat: false,
         id: "demo".into(),
         provider: agent.into(),
         cwd: cwd.into(),

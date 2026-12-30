@@ -3,6 +3,36 @@ use super::*;
 impl Panel {
     pub fn branch_picker(&mut self, ui: &mut Ui, m: &Model) {
         let cwd = &m.prefs.folder;
+        if m.prefs.in_chat {
+            if cwd.is_empty() && m.prefs.host.is_empty() {
+                return;
+            }
+            let muted = ui.theme().muted_foreground;
+            ui.row()
+                .w_fill()
+                .px(space::MD)
+                .gap(space::XS)
+                .items_center()
+                .children(|ui| {
+                    if !cwd.is_empty() {
+                        ui.icon(I::Folder).size(d::STATUS_ICON).text_color(muted);
+                        let label = ui
+                            .text(crate::folder(cwd))
+                            .type_style(d::CAPTION)
+                            .muted()
+                            .truncate()
+                            .response();
+                        ui.tooltip(&label, cwd);
+                    }
+                    if !m.prefs.host.is_empty() {
+                        ui.text(&m.prefs.host)
+                            .type_style(d::CAPTION)
+                            .muted()
+                            .truncate();
+                    }
+                });
+            return;
+        }
         let Some(name) = (!cwd.is_empty()).then(|| m.prefs.workspace.name(cwd)) else {
             return;
         };

@@ -608,7 +608,7 @@ impl Chat {
             && !m.pending.contains(&key)
             && model_error.is_none()
             && if fresh {
-                !needs_agent && !m.prefs.folder.is_empty()
+                !needs_agent && m.prefs.can_compose()
             } else {
                 m.timelines.get(&key).is_some_and(|t| t.synced)
             };

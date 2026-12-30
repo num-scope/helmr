@@ -35,7 +35,11 @@ impl<'a> SpaceActivity<'a> {
     pub fn new(m: &'a Model) -> Self {
         let mut activity = Self::default();
         let workspace = &m.prefs.workspace;
-        for s in m.summaries.values().filter(|s| s.status != Status::Closed) {
+        for s in m
+            .summaries
+            .values()
+            .filter(|s| !s.chat && s.status != Status::Closed)
+        {
             let level = group(s, &m.prefs);
             // Only status rolls up to the project. Each conversation belongs to one checkout.
             activity
@@ -91,7 +95,7 @@ impl<'a> SpaceActivity<'a> {
         };
         let p = &m.prefs;
         let t = ui.theme();
-        let mut expanded = m.expanded_history.contains(folder);
+        let mut expanded = depth == 0 || m.expanded_history.contains(folder);
         if follow
             && !expanded
             && sessions
@@ -148,7 +152,7 @@ impl<'a> SpaceActivity<'a> {
                 }
             });
         }
-        if sessions.len() > RECENT {
+        if depth > 0 && sessions.len() > RECENT {
             ui.key(("history-more", folder), |ui| {
                 let (_, row) = ui
                     .row()
@@ -212,7 +216,15 @@ pub(super) fn agent_menu(
                 .clicked();
             ui.menu_separator();
             crate::actions::project_menu(ui, &s.cwd, p);
-            super::copy_project_name_item(ui, p.workspace.name(&s.cwd));
+            if s.chat {
+                if ui.menu_item(tr!("rename")).icon(I::Edit).clicked() {
+                    close.rename =
+                        Some((p.host.clone(), s.id.clone(), session_title(s).to_owned()));
+                    ui.open_dialog("rename-chat");
+                }
+            } else {
+                super::copy_project_name_item(ui, p.workspace.name(&s.cwd));
+            }
             ui.menu_separator();
             close.menu_item(ui, m, s);
             toggle
@@ -225,4 +237,77 @@ pub(super) fn toggle_agent_pin(prefs: &mut Prefs, id: String) {
         prefs.workspace.pinned.insert(id);
     }
     prefs.save();
+}
+
+impl super::Navigation {
+    pub(super) fn chats(&mut self, ui: &mut Ui, m: &mut Model) {
+        use time::OffsetDateTime;
+        let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+        let groups = [
+            tr!("chat-pinned"),
+            tr!("chat-today"),
+            tr!("chat-yesterday"),
+            tr!("chat-earlier"),
+        ];
+        let mut activity = SpaceActivity::default();
+        for s in m
+            .summaries
+            .values()
+            .filter(|s| s.chat && s.status != Status::Closed)
+        {
+            let date = OffsetDateTime::from_unix_timestamp((s.updated_at / 1000) as i64)
+                .ok()
+                .map(|at| at.to_offset(now.offset()).date());
+            let group_name = if m.prefs.workspace.pinned.contains(&s.id) {
+                groups[0]
+            } else if date == Some(now.date()) {
+                groups[1]
+            } else if date == now.date().previous_day() {
+                groups[2]
+            } else {
+                groups[3]
+            };
+            activity
+                .sessions
+                .entry(group_name)
+                .or_default()
+                .push((s, group(s, &m.prefs)));
+        }
+        if activity.sessions.is_empty() {
+            ui.column()
+                .fill()
+                .justify_center()
+                .items_center()
+                .gap(space::SM)
+                .children(|ui| {
+                    super::empty_view_icon(ui, crate::workspace::View::Chats);
+                    ui.text(if m.listings_pending > 0 {
+                        tr!("syncing-chats")
+                    } else {
+                        tr!("start-personal-chat")
+                    })
+                    .muted()
+                    .type_style(d::LABEL);
+                });
+            return;
+        }
+        let follow = self.shown_chat != m.prefs.selected;
+        self.shown_chat.clone_from(&m.prefs.selected);
+        self.project_scroll.show(ui, |ui| {
+            for label in groups {
+                let Some(rows) = activity.sessions.get_mut(label) else {
+                    continue;
+                };
+                rows.sort_unstable_by_key(|(s, _)| (std::cmp::Reverse(s.updated_at), &s.id));
+                super::space_heading(ui, label, rows.len());
+                activity.rows(ui, m, label, 0, follow, &mut self.close_agent);
+            }
+        });
+        if let Some(id) = activity.pin {
+            toggle_agent_pin(&mut m.prefs, id);
+        }
+        if let Some(id) = activity.select {
+            m.select(id);
+        }
+    }
 }

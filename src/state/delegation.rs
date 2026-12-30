@@ -218,6 +218,11 @@ impl Model {
     fn create_task(&mut self, provider: String, revision: u64, cwd: String, request: Dispatch) {
         let op_id = id();
         if self.submit(Cmd::Create {
+            chat: self
+                .summaries
+                .get(&request.owner)
+                .filter(|owner| owner.chat && owner.cwd == cwd)
+                .map(|_| helmr_protocol::ChatLocation::Existing),
             op_id: op_id.clone(),
             provider,
             cwd,

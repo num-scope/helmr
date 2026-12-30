@@ -66,7 +66,7 @@ impl Model {
 
     // Match the visible tab order, including drafts and tabs in the overflow menu.
     pub(crate) fn adjacent_tab(&self, current: &str) -> Option<(String, bool)> {
-        let folder = &self.prefs.folder;
+        let folder = self.prefs.tab_group();
         let drafts = self
             .draft_tabs
             .get(folder)
@@ -76,7 +76,7 @@ impl Model {
         let sessions = self
             .summaries
             .values()
-            .filter(|s| &s.cwd == folder && s.status != crate::Status::Closed)
+            .filter(|s| self.prefs.includes_tab(s) && s.status != crate::Status::Closed)
             .map(|s| (self.session_order(s), &s.id, false));
         let mut tabs: Vec<_> = drafts.chain(sessions).collect();
         tabs.sort_unstable();
@@ -123,10 +123,10 @@ impl Model {
     }
 
     pub fn ensure_draft(&mut self) {
-        if self.prefs.selected.is_empty() && !self.prefs.folder.is_empty() {
+        if self.prefs.selected.is_empty() && self.prefs.can_compose() {
             let tabs = self
                 .draft_tabs
-                .entry(self.prefs.folder.clone())
+                .entry(self.prefs.tab_group().to_owned())
                 .or_default();
             if tabs.entries.is_empty() {
                 tabs.add(&self.prefs.settings.chat);
@@ -145,7 +145,7 @@ impl Model {
         if !self.prefs.selected.is_empty() {
             return None;
         }
-        let tabs = self.draft_tabs.get(&self.prefs.folder)?;
+        let tabs = self.draft_tabs.get(self.prefs.tab_group())?;
         tabs.entries.get(tabs.current)
     }
 
@@ -153,7 +153,7 @@ impl Model {
         if !self.prefs.selected.is_empty() {
             return None;
         }
-        let tabs = self.draft_tabs.get_mut(&self.prefs.folder)?;
+        let tabs = self.draft_tabs.get_mut(self.prefs.tab_group())?;
         tabs.entries.get_mut(tabs.current)
     }
 
@@ -169,11 +169,11 @@ impl Model {
     }
 
     pub fn new_chat(&mut self) {
-        if self.pending.contains("") || self.prefs.folder.is_empty() {
+        if self.pending.contains("") || !self.prefs.can_compose() {
             return;
         }
         self.draft_tabs
-            .entry(self.prefs.folder.clone())
+            .entry(self.prefs.tab_group().to_owned())
             .or_default()
             .add(&self.prefs.settings.chat);
         self.reveal_tab = true;
@@ -182,7 +182,7 @@ impl Model {
 
     pub fn select_draft(&mut self, id: &str) {
         if !self.pending.contains("")
-            && let Some(tabs) = self.draft_tabs.get_mut(&self.prefs.folder)
+            && let Some(tabs) = self.draft_tabs.get_mut(self.prefs.tab_group())
             && let Some(index) = tabs.entries.iter().position(|t| t.id == id)
         {
             tabs.current = index;
@@ -203,7 +203,7 @@ impl Model {
         if !self.prefs.selected.is_empty() || self.pending.contains("") {
             return;
         }
-        if let Some(tabs) = self.draft_tabs.get_mut(&self.prefs.folder)
+        if let Some(tabs) = self.draft_tabs.get_mut(self.prefs.tab_group())
             && let Some(DraftTab { id, .. }) = tabs.pop_current()
         {
             self.reveal_tab = true;
@@ -218,7 +218,7 @@ impl Model {
                     .summaries
                     .values()
                     .filter(|s| {
-                        s.cwd == self.prefs.folder && s.status != helmr_protocol::Status::Closed
+                        self.prefs.includes_tab(s) && s.status != helmr_protocol::Status::Closed
                     })
                     .max_by_key(|s| s.updated_at)
             {
@@ -233,7 +233,7 @@ impl Model {
     pub fn bind_draft(&mut self, session: &str) {
         let Some(tab) = self
             .draft_tabs
-            .get_mut(&self.prefs.folder)
+            .get_mut(self.prefs.tab_group())
             .and_then(DraftTabs::pop_current)
         else {
             return;

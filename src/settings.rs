@@ -608,6 +608,70 @@ fn general(ui: &mut Ui, m: &mut Model) {
             });
         });
     });
+    heading(ui, tr!("chat-folder"));
+    block(ui, |ui| {
+        let before = m.prefs.chat_root.clone();
+        let remote = !m.prefs.host.is_empty();
+        if !remote && let Some([path]) = ui.file_dialog_result("chat-root") {
+            m.prefs.chat_root = path.to_string_lossy().into_owned();
+        }
+        ui.column()
+            .w_fill()
+            .py(space::SM)
+            .gap(space::SM)
+            .children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(space::SM)
+                    .children(|ui| {
+                        if remote {
+                            ui.text_input(&mut m.prefs.chat_root)
+                                .aria_label(tr!("chat-folder"))
+                                .placeholder(tr!("chat-folder-remote"))
+                                .w_fill();
+                        } else {
+                            let path = if m.prefs.chat_root.is_empty() {
+                                helmr_protocol::default_chat_root()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .unwrap_or_default()
+                            } else {
+                                m.prefs.chat_root.clone()
+                            };
+                            let label = ui
+                                .text(&path)
+                                .type_style(d::CONTROL)
+                                .w_fill()
+                                .truncate()
+                                .response();
+                            ui.tooltip(&label, &path);
+                            if ui.button(tr!("browse")).outline().clicked() {
+                                ui.show_file_dialog(
+                                    "chat-root",
+                                    cpui::FileDialog::open_folder()
+                                        .title(tr!("chat-folder"))
+                                        .directory(path),
+                                );
+                            }
+                        }
+                        if ui
+                            .button(tr!("chat-folder-default"))
+                            .ghost()
+                            .disabled(m.prefs.chat_root.is_empty())
+                            .clicked()
+                        {
+                            m.prefs.chat_root.clear();
+                        }
+                    });
+                ui.text(tr!("chat-folder-hint"))
+                    .w_fill()
+                    .type_style(d::LABEL)
+                    .muted();
+            });
+        if before != m.prefs.chat_root {
+            m.prefs.save();
+        }
+    });
     heading(ui, tr!("external-editor"));
     let editor = &mut m.prefs.settings.editor;
     use crate::editor::{Format, Kind};

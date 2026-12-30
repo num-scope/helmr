@@ -207,6 +207,13 @@ impl Model {
         elapsed: Duration,
     ) -> Result<(&Request, bool), &str> {
         if self.prefs.folder.is_empty() {
+            if self.prefs.in_chat {
+                return Err(if token.files {
+                    tr!("chat-file-hint")
+                } else {
+                    ""
+                });
+            }
             return Err(tr!("select-a-project-first"));
         }
         if !self.completions.enabled {

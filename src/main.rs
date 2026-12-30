@@ -183,7 +183,9 @@ fn session_title(s: &Summary) -> &str {
         .trim()
         .trim_start_matches('#')
         .trim();
-    if title.is_empty() {
+    if title.is_empty() && s.chat {
+        tr!("new-personal-chat")
+    } else if title.is_empty() {
         tr!("untitled-chat")
     } else {
         title
@@ -261,7 +263,10 @@ fn chat_panel(
             .children(|ui| {
                 if m.install_request.is_some() || m.installing {
                     machines::setup(ui, m);
-                } else if m.prefs.folder.is_empty() && m.prefs.selected.is_empty() {
+                } else if (!m.prefs.can_compose()
+                    || (!m.online && !m.prefs.host.is_empty() && m.prefs.in_chat))
+                    && m.prefs.selected.is_empty()
+                {
                     ui.column()
                         .fill()
                         .justify_center()
@@ -302,6 +307,9 @@ fn chat_panel(
                                     .clicked()
                                 {
                                     nav.add_project(ui, m);
+                                }
+                                if ui.button(tr!("start-personal-chat")).ghost().clicked() {
+                                    nav.select_view(m, workspace::View::Chats);
                                 }
                             }
                         });
@@ -352,10 +360,8 @@ impl App for Desktop {
                 &mut self.notifications,
             );
             if let Some(local) = self.inactive.get_mut("")
-                && (local.prefs.settings != m.prefs.settings || local.prefs.dark != m.prefs.dark)
+                && local.prefs.sync_settings(&m.prefs)
             {
-                local.prefs.settings = m.prefs.settings.clone();
-                local.prefs.dark = m.prefs.dark;
                 local.prefs.save();
                 local.flush_workspace();
             }
@@ -371,8 +377,7 @@ impl App for Desktop {
                     .inactive
                     .remove(&host)
                     .unwrap_or_else(|| connect(ui, Prefs::load_host(&host)));
-                other.prefs.settings = m.prefs.settings.clone();
-                other.prefs.dark = m.prefs.dark;
+                other.prefs.sync_settings(&m.prefs);
                 let previous = std::mem::replace(m, other);
                 self.inactive.insert(previous.prefs.host.clone(), previous);
                 self.nav = Default::default();
@@ -387,12 +392,8 @@ impl App for Desktop {
         self.inactive
             .retain(|host, _| host.is_empty() || m.prefs.settings.hosts.contains(host));
         for idle in self.inactive.values_mut() {
-            if idle.prefs.settings != m.prefs.settings || idle.prefs.dark != m.prefs.dark {
-                idle.prefs.settings = m.prefs.settings.clone();
-                idle.prefs.dark = m.prefs.dark;
-                if idle.prefs.host.is_empty() {
-                    idle.prefs.save();
-                }
+            if idle.prefs.sync_settings(&m.prefs) && idle.prefs.host.is_empty() {
+                idle.prefs.save();
             }
             idle.poll();
             // A permission change can be acknowledged after switching hosts.
@@ -414,9 +415,8 @@ impl App for Desktop {
         let m = self.model.as_mut().unwrap();
         m.flush_workspace();
         if let Some(local) = self.inactive.get_mut("")
-            && local.prefs.settings != m.prefs.settings
+            && local.prefs.sync_settings(&m.prefs)
         {
-            local.prefs.settings.clone_from(&m.prefs.settings);
             local.prefs.save();
             local.flush_workspace();
         }
@@ -447,6 +447,7 @@ impl Desktop {
                 quick::DIALOG,
                 updates::DIALOG,
                 chat::resume::DIALOG,
+                "rename-chat",
                 "discard-draft",
                 sidebar::close::DIALOG,
                 media::VIEWER,

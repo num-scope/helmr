@@ -88,7 +88,11 @@ fn entries(ui: &mut Ui, m: &Model, peers: &HashMap<String, Model>, query: &str) 
                 title: session_title(s).into(),
                 detail: format!(
                     "{} · {} · {host}",
-                    p.workspace.agent_label(&s.cwd),
+                    if s.chat {
+                        format!("{} · {}", tr!("personal-chats"), crate::folder(&s.cwd))
+                    } else {
+                        p.workspace.agent_label(&s.cwd)
+                    },
                     p.agent_name(s)
                 ),
                 icon: agent::icon(&s.provider, dark),
@@ -208,13 +212,18 @@ fn entries(ui: &mut Ui, m: &Model, peers: &HashMap<String, Model>, query: &str) 
     ] {
         if (i == 8 && !(m.bots_enabled && m.prefs.settings.show_bots))
             || (!m.prefs.host.is_empty() && matches!(i, 5 | 6))
-            || (m.prefs.folder.is_empty() && i != 8)
+            || (m.prefs.folder.is_empty() && i != 8 && !(i == 0 && m.prefs.in_chat))
+            || (i == 7 && m.prefs.in_chat)
         {
             continue;
         }
         add(
             Entry {
-                title: actions::binding_label(&m.prefs.settings, i),
+                title: if i == 0 && m.prefs.in_chat {
+                    tr!("new-personal-chat").into()
+                } else {
+                    actions::binding_label(&m.prefs.settings, i)
+                },
                 detail: tr!("current-workspace").into(),
                 icon,
                 label: format!("⌘{}", actions::key(&m.prefs.settings, i)),

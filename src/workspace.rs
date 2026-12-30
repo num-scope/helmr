@@ -41,6 +41,7 @@ pub struct Workspace {
 pub enum View {
     #[default]
     Spaces,
+    Chats,
     Agents,
     Bots,
 }
@@ -49,6 +50,7 @@ impl View {
     pub fn name(self) -> &'static str {
         match self {
             Self::Spaces => tr!("spaces"),
+            Self::Chats => tr!("personal-chats"),
             Self::Agents => tr!("agent-settings"),
             Self::Bots => tr!("bots"),
         }
@@ -305,6 +307,23 @@ impl Prefs {
         }
     }
 
+    // Empty is reserved for the shared chat tab group. Project paths are absolute.
+    pub fn tab_group(&self) -> &str {
+        if self.in_chat { "" } else { &self.folder }
+    }
+
+    pub fn can_compose(&self) -> bool {
+        self.in_chat || !self.folder.is_empty()
+    }
+
+    pub fn includes_tab(&self, s: &Summary) -> bool {
+        if self.in_chat {
+            s.chat
+        } else {
+            !s.chat && s.cwd == self.folder
+        }
+    }
+
     pub fn init_workspace(&mut self) {
         if self.workspace.spaces.is_empty() {
             self.workspace.spaces.push(tr!("default-space").into());
@@ -312,10 +331,12 @@ impl Prefs {
         if !self.workspace.spaces.contains(&self.workspace.active_space) {
             self.workspace.active_space = self.workspace.spaces[0].clone();
         }
-        if self.workspace.projects.is_empty() {
+        if !self.in_chat && self.workspace.projects.is_empty() {
             self.workspace.ensure(&self.folder);
         }
-        if let Some(s) = self.workspace.get(&self.folder) {
+        if !self.in_chat
+            && let Some(s) = self.workspace.get(&self.folder)
+        {
             self.workspace.active_space = s.space.clone();
             self.workspace
                 .last_project
@@ -332,6 +353,7 @@ impl Prefs {
 
 impl Model {
     pub fn remember_folder(&mut self, folder: String) {
+        self.prefs.in_chat = false;
         self.prefs.folder = folder;
         let w = &mut self.prefs.workspace;
         if let Some(project) = w.get(&self.prefs.folder) {
@@ -346,6 +368,29 @@ impl Model {
                 .insert(w.active_space.clone(), self.prefs.folder.clone());
         }
     }
+    pub fn open_chats(&mut self) {
+        if self.pending.contains("") || self.prefs.in_chat {
+            return;
+        }
+        let key = self
+            .prefs
+            .workspace
+            .last
+            .get("")
+            .filter(|id| id.is_empty() || self.summaries.get(*id).is_some_and(|s| s.chat))
+            .cloned()
+            .or_else(|| {
+                self.summaries
+                    .values()
+                    .filter(|s| s.chat && s.status != Status::Closed)
+                    .max_by_key(|s| s.updated_at)
+                    .map(|s| s.id.clone())
+            })
+            .unwrap_or_default();
+        self.prefs.in_chat = true;
+        self.select(key);
+    }
+
     pub fn open_project(&mut self, folder: String) {
         let cwd = self
             .prefs
@@ -360,27 +405,26 @@ impl Model {
         if self.pending.contains("") {
             return;
         }
-        let key = self
-            .prefs
-            .workspace
-            .last
-            .get(&folder)
-            .filter(|k| {
-                k.is_empty()
-                    || self
-                        .summaries
-                        .get(*k)
-                        .is_some_and(|s| s.cwd == folder && s.status != Status::Closed)
-            })
-            .cloned()
-            .or_else(|| {
-                self.summaries
-                    .values()
-                    .filter(|s| s.cwd == folder && s.status != Status::Closed)
-                    .max_by_key(|s| s.updated_at)
-                    .map(|s| s.id.clone())
-            })
-            .unwrap_or_default();
+        let key =
+            self.prefs
+                .workspace
+                .last
+                .get(&folder)
+                .filter(|k| {
+                    k.is_empty()
+                        || self.summaries.get(*k).is_some_and(|s| {
+                            !s.chat && s.cwd == folder && s.status != Status::Closed
+                        })
+                })
+                .cloned()
+                .or_else(|| {
+                    self.summaries
+                        .values()
+                        .filter(|s| !s.chat && s.cwd == folder && s.status != Status::Closed)
+                        .max_by_key(|s| s.updated_at)
+                        .map(|s| s.id.clone())
+                })
+                .unwrap_or_default();
         self.remember_folder(folder);
         self.select(key);
     }
@@ -414,7 +458,7 @@ impl Model {
         w.all_spaces = matches!(scope, Scope::All);
         if let Scope::Space(name) = scope {
             w.active_space = name;
-        } else if w.get(&self.prefs.folder).is_some() {
+        } else if !self.prefs.in_chat && w.get(&self.prefs.folder).is_some() {
             self.prefs.save();
             return;
         }

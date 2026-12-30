@@ -182,6 +182,7 @@ impl Model {
         self.native = Picker {
             provider,
             folder: self.prefs.folder.clone(),
+            scope: if self.prefs.folder.is_empty() { 2 } else { 0 },
             query,
             ..Default::default()
         };

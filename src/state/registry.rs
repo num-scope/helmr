@@ -39,7 +39,7 @@ impl Prefs {
             if !w.spaces.contains(&w.active_space) {
                 w.active_space = w.spaces.first().cloned().unwrap_or_default();
             }
-            if self.selected.is_empty() {
+            if !self.in_chat && self.selected.is_empty() {
                 self.folder = w
                     .visible_projects()
                     .first()

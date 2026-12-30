@@ -143,7 +143,7 @@ impl Panel {
             self.checked = None;
             return;
         }
-        let project = m.prefs.workspace.root(&m.prefs.folder);
+        let project = m.prefs.workspace.root(m.prefs.tab_group());
         let focused = ui.window_focused();
         let entered = focused && !self.focused;
         self.focused = focused;
@@ -306,7 +306,7 @@ impl Panel {
     }
 
     pub fn open(&mut self, ui: &mut Ui, m: &Model) {
-        if !m.prefs.folder.is_empty() {
+        if !m.prefs.in_chat && !m.prefs.folder.is_empty() {
             self.perform(
                 ui,
                 m,
