@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) use steps::first_reply_seq;
 
 const COMPOSER_GAP: i32 = space::XS;
+const QUOTE_BAR_WIDTH: i32 = 3;
 
 fn page_column<'u, 'a>(ui: &'u mut Ui<'a>, full_width: bool) -> cpui::Container<'u, 'a> {
     ui.column()
@@ -25,9 +26,16 @@ fn page_column<'u, 'a>(ui: &'u mut Ui<'a>, full_width: bool) -> cpui::Container<
         .when(!full_width, |column| column.max_w(d::CONTENT_WIDTH))
 }
 
+struct CachedDocument {
+    seq: u64,
+    dark: bool,
+    body: Document,
+    quote: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Chat {
-    cache: HashMap<(String, String), (u64, bool, Document)>,
+    cache: HashMap<(String, String), CachedDocument>,
     pub(super) media: crate::media::Media,
     input: Option<Response>,
     editor: String,
@@ -37,6 +45,58 @@ pub struct Chat {
     controls: controls::Controls,
     composing: bool,
     focus_end: bool,
+}
+
+fn quote_row(
+    ui: &mut Ui,
+    quote: &str,
+    expanded: bool,
+    action: impl FnOnce(&mut Ui) -> bool,
+) -> bool {
+    let accent = ui.theme().accent;
+    ui.row()
+        .w_fill()
+        .gap(space::SM)
+        .when(!expanded, |row| row.items_center())
+        .children(|ui| {
+            ui.column()
+                .w(QUOTE_BAR_WIDTH)
+                .h(d::LABEL.line + 2)
+                .when(expanded, |bar| bar.h_fill())
+                .rounded(space::XXS)
+                .bg(accent)
+                .children(|_| {});
+            let text = if expanded {
+                quote
+            } else {
+                quote.trim().lines().next().unwrap_or("")
+            };
+            let label = ui.text(text).type_style(d::LABEL).w_fill().muted();
+            let preview = if expanded { label } else { label.truncate() }
+                .selectable()
+                .response();
+            if !expanded && preview.hovered() {
+                ui.tooltip(&preview, quote.chars().take(320).collect::<String>());
+            }
+            action(ui)
+        })
+}
+
+fn sent_quote(ui: &mut Ui, quote: &str) {
+    let expanded = ui.local("quote-expanded", || false);
+    let font = cpui::Font::new(d::CHAT_FONT, d::LABEL.size as f32);
+    let width = ui.available_width() - (QUOTE_BAR_WIDTH + space::SM) as f32;
+    let clipped = quote.contains('\n') || ui.font_system().measure(font, quote) > width;
+    if quote_row(ui, quote, expanded, |ui| {
+        if expanded {
+            icon(ui, I::ChevronUp, tr!("collapse-quote"))
+        } else {
+            clipped && icon(ui, I::ChevronDown, tr!("expand-quote"))
+        }
+    }) {
+        ui.local_mut("quote-expanded", || false, |v| *v = !expanded);
+        ui.request_repaint();
+    }
 }
 
 fn composer_button(
@@ -1223,6 +1283,7 @@ impl Chat {
                             .bg(t.muted)
                             .px(space::LG)
                             .py(space::SM)
+                            .gap(space::XS)
                             .children_with_response(|ui| {
                                 self.document(ui, item, body_size);
                             });

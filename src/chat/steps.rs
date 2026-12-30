@@ -347,29 +347,44 @@ impl Chat {
                 .muted()
                 .type_style(d::CAPTION);
         }
-        let (seq, theme, doc) = self.cache.entry(key).or_insert_with(|| {
-            (
-                item.updated_seq,
+        let take_quote = |doc: &mut Document| match item.kind {
+            Kind::User => doc.take_composer_quote(text),
+            _ => None,
+        };
+        let cached = self.cache.entry(key).or_insert_with(|| {
+            let mut body = Document::parse(text, dark, !streaming);
+            super::CachedDocument {
+                seq: item.updated_seq,
                 dark,
-                Document::parse(text, dark, !streaming),
-            )
+                quote: take_quote(&mut body),
+                body,
+            }
         });
-        if *seq != item.updated_seq || *theme != dark || doc.streaming() != streaming {
-            let delay = doc.delay();
-            if streaming && *theme == dark && !delay.is_zero() {
+        if cached.seq != item.updated_seq
+            || cached.dark != dark
+            || cached.body.streaming() != streaming
+        {
+            let delay = cached.body.delay();
+            if streaming && cached.dark == dark && !delay.is_zero() {
                 ui.request_repaint_after(delay);
             } else {
                 let fade = streaming
                     && item.kind == Kind::Assistant
                     && ui.theme().motion > 0.
                     && ui.window_focused()
-                    && *theme == dark;
-                doc.update_at(text, dark, !streaming, fade.then(|| ui.elapsed()));
-                *seq = item.updated_seq;
-                *theme = dark;
+                    && cached.dark == dark;
+                cached
+                    .body
+                    .update_at(text, dark, !streaming, fade.then(|| ui.elapsed()));
+                cached.quote = take_quote(&mut cached.body);
+                cached.seq = item.updated_seq;
+                cached.dark = dark;
             }
         }
-        doc.render(ui, size, &mut self.media);
+        if let Some(quote) = &cached.quote {
+            super::sent_quote(ui, quote);
+        }
+        cached.body.render(ui, size, &mut self.media);
     }
     pub(super) fn steps(
         &mut self,

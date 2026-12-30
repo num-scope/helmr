@@ -67,36 +67,14 @@ pub(super) fn context(ui: &mut Ui, m: &mut Model, issue: Option<&str>) {
             .text_color(t.warning);
     }
     let key = &m.prefs.selected;
-    if let Some((_, quote)) = m.quotes.get(key) {
-        let remove = ui
-            .row()
-            .w_fill()
-            .gap(space::SM)
-            .items_center()
-            .children(|ui| {
-                ui.column()
-                    .w(3)
-                    .h(d::LABEL.line + 2)
-                    .rounded(space::XXS)
-                    .bg(t.accent)
-                    .children(|_| {});
-                let preview = ui
-                    .text(quote.trim().lines().next().unwrap_or(""))
-                    .type_style(d::LABEL)
-                    .w_fill()
-                    .truncate()
-                    .muted()
-                    .response();
-                if preview.hovered() {
-                    ui.tooltip(&preview, quote.chars().take(320).collect::<String>());
-                }
-                !m.pending.contains(key) && icon(ui, I::Close, tr!("remove-quote"))
-            });
-        if remove {
-            m.quotes.remove(key);
-            m.focus = true;
-            ui.request_repaint();
-        }
+    if let Some((_, quote)) = m.quotes.get(key)
+        && quote_row(ui, quote, false, |ui| {
+            !m.pending.contains(key) && icon(ui, I::Close, tr!("remove-quote"))
+        })
+    {
+        m.quotes.remove(key);
+        m.focus = true;
+        ui.request_repaint();
     }
 }
 

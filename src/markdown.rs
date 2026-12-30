@@ -556,8 +556,28 @@ impl Document {
         checkpoint
     }
 
+    // Model::outgoing_text appends the selection as a separate, explicitly prefixed block.
+    pub fn take_composer_quote(&mut self, text: &str) -> Option<String> {
+        if !matches!(self.blocks.last(), Some(Block::Quote(None, _))) {
+            return None;
+        }
+        let tail = text.rsplit_once("\n\n").map_or(text, |(_, tail)| tail);
+        let quote = tail.strip_prefix("> ")?;
+        if !quote.lines().skip(1).all(|line| line.starts_with("> ")) {
+            return None;
+        }
+        let quote = quote.replace("\n> ", "\n");
+        if quote.trim().is_empty() {
+            return None;
+        }
+        self.blocks.pop();
+        Some(quote)
+    }
+
     pub fn render(&self, ui: &mut Ui, body_size: i32, media: &mut Media) {
-        Self::render_blocks(ui, &self.blocks, body_size, media, self.streaming(), false);
+        if !self.blocks.is_empty() {
+            Self::render_blocks(ui, &self.blocks, body_size, media, self.streaming(), false);
+        }
     }
 
     fn render_blocks(
