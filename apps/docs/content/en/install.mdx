@@ -41,7 +41,9 @@ Update remote hosts separately. Source builds disable updates by default. If you
 
 ### Update the desktop app
 
-Save unsent drafts and handle attachments before restarting. Local tasks, approvals, uploads, and Git operations can prevent the installer from stopping the service. Finish those first.
+Handle unsent drafts and attachments and wait for sends and saves to finish. When local Core runs from a separate directory and supports the new app’s protocol, only the desktop app restarts. Tasks keep running and approvals stay pending. The app reconnects to the same service when it reopens.
+
+If Core still runs from the old installation, Helmr cannot confirm it runs independently, or the update needs to switch Core, the installer can only stop the service when it is idle. Retry after local tasks, approvals, uploads and Git operations finish.
 
 The desktop package includes a CLI and Core. When you restart to install an in-app update, Helmr tries to keep your current compatible Core. If it exists only in the old app bundle, Helmr may download and verify a separate copy of that same version. If the protocols differ, compatibility information is missing, or Helmr cannot preserve that copy, it asks for confirmation before stopping the service. You can cancel and retry later.
 
