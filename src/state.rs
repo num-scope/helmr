@@ -15,6 +15,11 @@ pub(crate) enum SendMode {
     Steer,
 }
 
+enum SendSource {
+    Composer { text: String, compact: bool },
+    InlineAnswer(String),
+}
+
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
@@ -190,7 +195,7 @@ pub struct Model {
     pub focus: bool,
     pub pending: HashSet<String>,
     pub expanded: HashSet<String>,
-    uncertain: HashMap<String, (String, String)>,
+    uncertain: HashMap<String, (String, SendSource)>,
 }
 
 impl Model {
@@ -469,53 +474,95 @@ impl Model {
                     .then_some(choice.instructions),
             }) {
                 self.pending.insert(key.clone());
-                self.uncertain.insert(op_id, (key, text));
+                self.uncertain
+                    .insert(op_id, (key, SendSource::Composer { text, compact }));
             }
         } else if let Some(s) = self.summaries.get(&key) {
-            let turn_id = if follow_up {
-                if !matches!(s.status, Status::Working | Status::Blocked)
-                    || !self
-                        .timelines
-                        .get(&key)
-                        .is_some_and(|t| t.synced && t.can_queue)
-                    || s.active_turn_id.is_none()
-                {
-                    return;
-                }
-                s.active_turn_id.clone()
-            } else {
-                if s.status != Status::Idle {
-                    return;
-                }
-                None
-            };
             let outgoing = self.outgoing_text(&key, &text, &s.provider);
-            if outgoing.len() > MAX_TEXT {
-                self.error = tr!("message-too-long").into();
+            self.send_message(
+                key,
+                mode,
+                outgoing,
+                attachments,
+                SendSource::Composer { text, compact },
+            );
+        }
+    }
+
+    fn send_message(
+        &mut self,
+        key: String,
+        mode: SendMode,
+        text: String,
+        attachments: Vec<String>,
+        source: SendSource,
+    ) {
+        if text.len() > MAX_TEXT {
+            self.error = tr!("message-too-long").into();
+            return;
+        }
+        let s = &self.summaries[&key];
+        let turn_id = if mode != SendMode::Start {
+            if !matches!(s.status, Status::Working | Status::Blocked)
+                || !self
+                    .timelines
+                    .get(&key)
+                    .is_some_and(|t| t.synced && t.can_queue)
+                || s.active_turn_id.is_none()
+            {
                 return;
             }
-            let op_id = id();
-            if self.submit(Cmd::Send {
-                session: key.clone(),
-                turn: if follow_up || compact {
-                    None
-                } else {
-                    self.options.get(&key).cloned().map(Box::new)
-                },
-                op_id: op_id.clone(),
-                mode: match mode {
-                    SendMode::Start => "start",
-                    SendMode::Queue => "queue",
-                    SendMode::Steer => "steer",
-                }
-                .into(),
-                turn_id,
-                text: outgoing,
-                attachments,
-            }) {
-                self.pending.insert(key.clone());
-                self.uncertain.insert(op_id, (key, text));
+            s.active_turn_id.clone()
+        } else {
+            if s.status != Status::Idle {
+                return;
             }
+            None
+        };
+        let turn = if mode == SendMode::Start
+            && matches!(source, SendSource::Composer { compact: false, .. })
+        {
+            self.options.get(&key).cloned().map(Box::new)
+        } else {
+            None
+        };
+        let op_id = id();
+        if self.submit(Cmd::Send {
+            session: key.clone(),
+            turn,
+            op_id: op_id.clone(),
+            mode: match mode {
+                SendMode::Start => "start",
+                SendMode::Queue => "queue",
+                SendMode::Steer => "steer",
+            }
+            .into(),
+            turn_id,
+            text,
+            attachments,
+        }) {
+            self.pending.insert(key.clone());
+            self.uncertain.insert(op_id, (key, source));
+        }
+    }
+
+    // An answer is meant for the running task even when ordinary follow-ups default to queuing.
+    pub(crate) fn inline_answer_mode(&self, session: &str) -> Option<SendMode> {
+        let s = self.summaries.get(session)?;
+        let view = self.timelines.get(session)?;
+        if !self.online || s.open_elsewhere || !view.synced || self.pending.contains(session) {
+            return None;
+        }
+        match s.status {
+            Status::Idle => Some(SendMode::Start),
+            Status::Working | Status::Blocked if view.can_queue && s.active_turn_id.is_some() => {
+                if self.steer_turn(session).is_some() {
+                    (!view.steering()).then_some(SendMode::Steer)
+                } else {
+                    (view.queue.len() < helmr_protocol::MAX_QUEUED).then_some(SendMode::Queue)
+                }
+            }
+            _ => None,
         }
     }
 
@@ -590,6 +637,21 @@ impl Model {
 
     pub fn answer(&mut self, item: &Item, decision: &str) {
         let session = item.session.clone();
+        // Codex message questions have no pending RPC to answer.
+        if item.kind == Kind::Assistant {
+            if let Some(mode) = self.inline_answer_mode(&session)
+                && let Some(text) = self.answers.reply(item)
+            {
+                self.send_message(
+                    session,
+                    mode,
+                    text,
+                    vec![],
+                    SendSource::InlineAnswer(item.id.clone()),
+                );
+            }
+            return;
+        }
         let Some(turn_id) = item.turn_id.clone() else {
             return;
         };
@@ -1137,7 +1199,7 @@ impl Model {
                             t.history(r.ok.then_some(v));
                         }
                         Cmd::Operation { op_id } | Cmd::Send { op_id, .. } => {
-                            if let Some((key, text)) = self.uncertain.remove(&op_id) {
+                            if let Some((key, source)) = self.uncertain.remove(&op_id) {
                                 self.pending.remove(&key);
                                 if key.is_empty() {
                                     if let Ok(info) =
@@ -1151,11 +1213,18 @@ impl Model {
                                     }
                                 } else if r.ok && v["status"] != "not_found" {
                                     let receipt = v.get("result").unwrap_or(&v);
-                                    let compact = text.trim() == "/compact"
-                                        && self
-                                            .summaries
-                                            .get(&key)
-                                            .is_some_and(|s| s.provider == "codex");
+                                    let (text, compact) = match source {
+                                        SendSource::InlineAnswer(id) => {
+                                            self.answers.submitted(
+                                                &key,
+                                                id,
+                                                receipt,
+                                                self.timelines.get(&key),
+                                            );
+                                            continue;
+                                        }
+                                        SendSource::Composer { text, compact } => (text, compact),
+                                    };
                                     if !compact
                                         && receipt["queued"] != true
                                         && receipt["steering"] != true
@@ -1267,6 +1336,7 @@ impl Model {
                             {
                                 self.subscribe_to(key.to_owned(), true);
                             } else if name == "item.patch" || name == "item.upsert" {
+                                self.answers.settle(key, t);
                                 let item = if name == "item.patch" {
                                     &d["patch"]
                                 } else {

@@ -21,15 +21,21 @@ impl Answer {
 }
 
 #[derive(Default)]
+struct Form {
+    fields: HashMap<String, Answer>,
+    delivery: Option<String>,
+}
+
+#[derive(Default)]
 pub(crate) struct Answers {
-    forms: HashMap<(String, String), HashMap<String, Answer>>,
+    forms: HashMap<(String, String), Form>,
 }
 
 impl Answers {
     pub fn has_drafts(&self) -> bool {
         self.forms
             .values()
-            .any(|fields| fields.values().any(Answer::filled))
+            .any(|form| form.delivery.is_none() && form.fields.values().any(Answer::filled))
     }
 
     pub fn clear(&mut self, session: &str, action: Option<&str>) {
@@ -38,6 +44,7 @@ impl Answers {
     }
 
     pub fn sync(&mut self, session: &str, timeline: &crate::state::Timeline) {
+        self.settle(session, timeline);
         self.forms.retain(|(s, id), _| {
             s != session
                 || timeline.items.iter().any(|i| {
@@ -46,8 +53,49 @@ impl Answers {
         });
     }
 
+    // A send receipt can precede Codex's acknowledgement or a queue withdrawal.
+    pub fn submitted(
+        &mut self,
+        session: &str,
+        id: String,
+        receipt: &Value,
+        view: Option<&crate::state::Timeline>,
+    ) {
+        let key = (session.to_owned(), id);
+        if (receipt["steering"] == true || receipt["queued"] == true)
+            && let Some(message) = receipt["item_id"].as_str()
+            && let Some(form) = self.forms.get_mut(&key)
+        {
+            form.delivery = Some(message.into());
+            if let Some(view) = view {
+                self.settle(session, view);
+            }
+        } else {
+            self.forms.remove(&key);
+        }
+    }
+
+    pub fn settle(&mut self, session: &str, view: &crate::state::Timeline) {
+        self.forms.retain(|(s, _), form| {
+            if s == session
+                && let Some(id) = &form.delivery
+                && let Some(item) = view.items.iter().rev().find(|i| &i.id == id)
+                && item.state != State::Streaming
+            {
+                if item.kind == Kind::User && item.state == State::Done {
+                    return false;
+                }
+                form.delivery = None;
+            }
+            true
+        });
+    }
+
     pub fn payload(&self, item: &Item) -> Option<Value> {
-        let fields = self.forms.get(&(item.session.clone(), item.id.clone()))?;
+        let fields = &self
+            .forms
+            .get(&(item.session.clone(), item.id.clone()))?
+            .fields;
         let questions = item.meta["questions"].as_array()?;
         let mut answers = serde_json::Map::new();
         for q in questions {
@@ -61,12 +109,30 @@ impl Answers {
         (!answers.is_empty() && answers.len() == questions.len()).then(|| answers.into())
     }
 
+    pub fn reply(&self, item: &Item) -> Option<String> {
+        let form = self.forms.get(&(item.session.clone(), item.id.clone()))?;
+        if form.delivery.is_some() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for q in item.meta["questions"].as_array()? {
+            let answer = form.fields.get(q["id"].as_str()?).filter(|a| a.filled())?;
+            let prompt = q["question"].as_str()?.replace('\n', "\n> ");
+            // A blank line ends the Markdown blockquote before the answer.
+            parts.push(format!(
+                "> {prompt}\n\n{}",
+                answer.values().collect::<Vec<_>>().join("\n")
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
+
     pub(super) fn form(&mut self, ui: &mut Ui, item: &Item, disabled: bool) -> (usize, usize) {
         let Some(questions) = item.meta["questions"].as_array().filter(|q| !q.is_empty()) else {
             ui.text(tr!("request-expired")).muted();
             return (0, 0);
         };
-        let fields = self
+        let form = self
             .forms
             .entry((item.session.clone(), item.id.clone()))
             .or_default();
@@ -80,7 +146,7 @@ impl Answers {
                     let Some(id) = q["id"].as_str() else {
                         continue;
                     };
-                    let answer = fields.entry(id.into()).or_insert_with(|| Answer {
+                    let answer = form.fields.entry(id.into()).or_insert_with(|| Answer {
                         text: q["prefill"].as_str().unwrap_or_default().into(),
                         ..Default::default()
                     });
@@ -213,14 +279,140 @@ pub(super) fn history(ui: &mut Ui, item: &Item) {
     });
 }
 
-// Message questions have no pending server request. Let the user review the
-// reply in the composer and choose when to send it.
+// Message replies have no request ID. Match only full sets of quoted prompts
+// following a card, including older replies with no blank line after the quote.
+type Pairs<'a> = Vec<(&'a str, &'a str)>;
+
+fn pairs<'a>(item: &'a Item, text: &'a str) -> Option<Pairs<'a>> {
+    let questions = item.meta["questions"].as_array()?;
+    let mut rest = text.strip_prefix("> ")?;
+    let mut result = Vec::new();
+    for (i, q) in questions.iter().enumerate() {
+        let prompt = q["question"].as_str()?;
+        let body = rest
+            .strip_prefix(&prompt.replace('\n', "\n> "))
+            .or_else(|| rest.strip_prefix(prompt))?;
+        let body = body
+            .strip_prefix("\n\n")
+            .or_else(|| body.strip_prefix('\n'))?;
+        let answer = if let Some(next) = questions.get(i + 1) {
+            let title = next["question"].as_str()?.split('\n').next()?;
+            let boundary = body.find(&format!("\n\n> {title}\n"))?;
+            rest = &body[boundary + "\n\n> ".len()..];
+            &body[..boundary]
+        } else {
+            body
+        };
+        if answer.trim().is_empty() {
+            return None;
+        }
+        result.push((prompt, answer));
+    }
+    Some(result)
+}
+
+#[derive(Default)]
+pub(super) struct Replies<'a> {
+    pub status: HashMap<&'a str, &'static str>,
+    pub messages: HashMap<&'a str, Pairs<'a>>,
+}
+
+pub(super) fn replies(view: &crate::state::Timeline) -> Replies<'_> {
+    let mut replies = Replies::default();
+    let mut open: HashMap<&str, Vec<&Item>> = HashMap::new();
+    for item in &view.items {
+        if item.kind == Kind::Assistant && item.state == State::Done {
+            if let Some(first) = item.meta["questions"][0]["question"]
+                .as_str()
+                .and_then(|s| s.lines().next())
+            {
+                open.entry(first).or_default().push(item);
+            }
+        } else if item.kind == Kind::User
+            && matches!(item.state, State::Done | State::Streaming)
+            && let Some(first) = item.text.strip_prefix("> ").and_then(|s| s.lines().next())
+            && let Some(cards) = open.get_mut(first)
+            && let Some((index, answers)) = cards
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(i, card)| pairs(card, &item.text).map(|a| (i, a)))
+        {
+            let status = if item.state == State::Done {
+                tr!("answered")
+            } else {
+                tr!("sending")
+            };
+            replies.status.insert(&cards.remove(index).id, status);
+            replies.messages.insert(&item.id, answers);
+        }
+    }
+    for queued in &view.queue {
+        if let Some(first) = queued
+            .text
+            .strip_prefix("> ")
+            .and_then(|s| s.lines().next())
+            && let Some(cards) = open.get_mut(first)
+            && let Some(i) = cards
+                .iter()
+                .rposition(|card| pairs(card, &queued.text).is_some())
+        {
+            replies
+                .status
+                .insert(&cards.remove(i).id, tr!("answer-queued"));
+        }
+    }
+    replies
+}
+
+pub(super) fn sent(ui: &mut Ui, parts: &Pairs<'_>, size: i32, media: &mut crate::media::Media) {
+    let dark = ui.theme().is_dark();
+    for (i, &(prompt, answer)) in parts.iter().enumerate() {
+        ui.key(i, |ui| {
+            if i > 0 {
+                ui.row().h(space::XS).children(|_| {});
+            }
+            sent_quote(ui, prompt);
+            let body = ui.local((answer, dark), || {
+                std::rc::Rc::new(Document::parse(answer, dark, true))
+            });
+            body.render(ui, size, media);
+        });
+    }
+}
+
 pub(super) fn inline(
     ui: &mut Ui,
     answers: &mut Answers,
     item: &Item,
-    disabled: bool,
+    mode: Option<SendMode>,
+    status: Option<&str>,
 ) -> Option<tasks::Event> {
+    if let Some(status) = status {
+        let prompts = item.meta["questions"]
+            .as_array()?
+            .iter()
+            .filter_map(|q| q["question"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        ui.row()
+            .w_fill()
+            .gap(space::SM)
+            .items_center()
+            .children(|ui| {
+                ui.text(status).type_style(d::CAPTION).muted();
+                let preview = ui
+                    .text(prompts.lines().next().unwrap_or_default())
+                    .w_fill()
+                    .truncate()
+                    .type_style(d::LABEL)
+                    .response();
+                if preview.hovered() {
+                    ui.tooltip(&preview, prompts);
+                }
+            });
+        return None;
+    }
     let t = ui.theme();
     ui.column()
         .w_fill()
@@ -229,30 +421,24 @@ pub(super) fn inline(
         .rounded(radius::PANEL)
         .bg(t.muted)
         .children(|ui| {
-            let (filled, total) = answers.form(ui, item, disabled);
-            if !ui
-                .button(tr!("draft-answer"))
-                .outline()
-                .disabled(disabled || total == 0 || filled != total)
-                .clicked()
-            {
-                return None;
+            let (filled, total) = answers.form(ui, item, mode.is_none());
+            let mut label = if mode == Some(SendMode::Queue) {
+                tr!("queue-answer")
+            } else {
+                tr!("submit-answer")
             }
-            let fields = answers
-                .forms
-                .remove(&(item.session.clone(), item.id.clone()))?;
-            let mut lines = vec![];
-            for q in item.meta["questions"].as_array()? {
-                let answer = fields.get(q["id"].as_str()?)?;
-                lines.push(format!(
-                    "> {}\n{}",
-                    q["question"].as_str()?,
-                    answer.values().collect::<Vec<_>>().join("\n")
-                ));
+            .to_owned();
+            if total > 1 {
+                label.push_str(&format!("  {filled}/{total}"));
             }
-            Some(tasks::Event::Draft(
-                item.session.clone(),
-                lines.join("\n\n"),
-            ))
+            ui.row().w_fill().justify_end().children(|ui| {
+                task_button(
+                    ui,
+                    &label,
+                    None,
+                    mode.is_none() || total == 0 || filled != total,
+                )
+                .then(|| tasks::Event::Answer(item.clone(), ""))
+            })
         })
 }

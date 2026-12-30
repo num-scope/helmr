@@ -516,7 +516,8 @@ type-an-answer = 输入回答
 submit-answer = 提交回答
 custom-answer = 或输入其他回答
 answer-hidden = 回答已隐藏
-draft-answer = 将回答填入输入框
+queue-answer = 排队发送回答
+answer-queued = 回答已排队
 optional-question = 可在任务进行时回答
 
 ## Editor

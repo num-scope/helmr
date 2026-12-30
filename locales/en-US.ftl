@@ -555,7 +555,8 @@ type-an-answer = Type an answer
 submit-answer = Submit answer
 custom-answer = Or type another answer
 answer-hidden = Answer hidden
-draft-answer = Add reply to draft
+queue-answer = Queue answer
+answer-queued = Answer queued
 optional-question = Answer while the task runs
 
 ## Editor

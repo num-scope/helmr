@@ -977,6 +977,8 @@ impl Chat {
         let session = m.summaries.get(key);
         let active = session.and_then(|s| s.active_turn_id.as_ref());
         let open_elsewhere = session.is_some_and(|s| s.open_elsewhere);
+        let answer_mode = m.inline_answer_mode(key);
+        let replies = questions::replies(view);
         let retry = session
             .filter(|_| !open_elsewhere)
             .filter(|s| m.online && crate::state::failed_request(s, view).is_some())
@@ -1109,11 +1111,11 @@ impl Chat {
                                                     });
                                                 if let Some(click) = self.message(
                                                     ui,
-                                                    item,
+                                                    (item, *stopped),
                                                     size,
-                                                    *stopped,
                                                     task,
                                                     rows.get(row + 1),
+                                                    &replies,
                                                 ) {
                                                     event = Some(click);
                                                 }
@@ -1130,8 +1132,11 @@ impl Chat {
                                                         ui,
                                                         &mut m.answers,
                                                         item,
-                                                        m.delegates.contains_key(key)
-                                                            || m.pending.contains(key),
+                                                        answer_mode,
+                                                        replies
+                                                            .status
+                                                            .get(item.id.as_str())
+                                                            .copied(),
                                                     )
                                                 {
                                                     event = Some(reply);
@@ -1257,7 +1262,7 @@ impl Chat {
             self.focus_end = true;
             ui.request_repaint();
         } else if let Some(click) = event {
-            self.focus_end = matches!(click, tasks::Event::Cite(..) | tasks::Event::Draft(..));
+            self.focus_end = matches!(click, tasks::Event::Cite(..));
             click.apply(m);
         } else if share.is_some() {
             self.bots.picker(ui, m, share);
@@ -1267,11 +1272,11 @@ impl Chat {
     fn message(
         &mut self,
         ui: &mut Ui,
-        item: &Item,
+        (item, stopped): (&Item, bool),
         body_size: i32,
-        stopped: bool,
         retry: Option<(&crate::Summary, bool)>,
         next: Option<&steps::Row<'_>>,
+        replies: &questions::Replies<'_>,
     ) -> Option<tasks::Event> {
         let t = ui.theme();
         let user = item.kind == Kind::User;
@@ -1309,7 +1314,11 @@ impl Chat {
                             .py(space::SM)
                             .gap(space::XS)
                             .children_with_response(|ui| {
-                                self.document(ui, item, body_size);
+                                if let Some(parts) = replies.messages.get(item.id.as_str()) {
+                                    questions::sent(ui, parts, body_size, &mut self.media);
+                                } else {
+                                    self.document(ui, item, body_size);
+                                }
                             });
                         ui.context_menu(&bubble).children(|ui| {
                             if ui.menu_item(tr!("copy-markdown")).icon(I::Copy).clicked() {

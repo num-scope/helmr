@@ -6,7 +6,6 @@ pub(super) enum Event {
     Retry(String),
     Stop(String),
     Answer(Item, &'static str),
-    Draft(String, String),
     Cite(String, String),
 }
 
@@ -17,17 +16,6 @@ impl Event {
             Self::Retry(id) => m.retry_task(id),
             Self::Stop(id) => m.interrupt_session(id),
             Self::Answer(item, decision) => m.answer(&item, decision),
-            Self::Draft(session, reply) => {
-                if session != m.prefs.selected {
-                    m.select(session.clone());
-                }
-                let draft = m.drafts.entry(session).or_default();
-                if !draft.is_empty() {
-                    draft.push_str("\n\n");
-                }
-                draft.push_str(&reply);
-                m.focus = true;
-            }
             Self::Cite(task, text) => {
                 let Some(link) = m.prefs.task_links.get(&task) else {
                     return;
@@ -235,7 +223,9 @@ pub(super) fn card(
                         .type_style(d::LABEL)
                         .selectable();
                 }
-                event = questions::inline(ui, answers, item, pending.contains(&task.id));
+                let ready = online && !task.open_elsewhere && !pending.contains(&task.id);
+                event =
+                    questions::inline(ui, answers, item, ready.then_some(SendMode::Start), None);
             } else if let Some(text) = reply {
                 let mut preview = text.chars().take(200).collect::<String>();
                 if preview.len() < text.len() {
