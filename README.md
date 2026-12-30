@@ -10,7 +10,9 @@ Helmr is a native desktop app for managing coding agents on macOS, Windows, and 
 
 1. Install Helmr. The desktop package includes the [`helmr` CLI](https://helmr.wu-clan.cc/docs/en/cli/) and background service.
 2. Set up Git and at least one agent (Codex, Grok, or Pi) on the machine that will run your tasks.
-3. Open **Spaces**, add a project folder, and start a conversation in the project or one of its worktrees.
+3. Choose **Chats** in the sidebar to start without a project. To work in an existing project, choose **Spaces** and add its folder.
+
+When you send the first message, Helmr creates `Helmr/YYYY-MM-DD` in the execution host’s Documents folder. Chats started on the same day share that directory. Change the root in **Settings → General → Non-project chat folder**. Existing chats keep their original directories.
 
 Type `@` to reference files, `/` to browse commands and skills, or `/resume` to pick up a terminal session. Tasks keep running after you quit the app.
 
