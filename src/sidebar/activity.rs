@@ -47,7 +47,7 @@ impl<'a> SpaceActivity<'a> {
                 .entry(&s.cwd)
                 .or_default()
                 .push((s, level));
-            if m.online {
+            if m.online && level < 4 {
                 let root = workspace.root(&s.cwd);
                 let parent = activity.levels.entry(root).or_insert(level);
                 *parent = (*parent).min(level);
@@ -137,7 +137,7 @@ impl<'a> SpaceActivity<'a> {
                                 .size(d::STATUS_ICON)
                                 .text_color(t.muted_foreground);
                         }
-                        if m.online {
+                        if m.online && level < 4 {
                             trailing_status(ui, level);
                         }
                     });
