@@ -114,8 +114,11 @@ def main():
             env["PATH"] = str(ROOT / "scripts/macos") + os.pathsep + env["PATH"]
             env["HELMR_MIN_MACOS"] = MACOS_MIN_VERSION
         elif sys.platform == "linux":
-            # The bundled AppImage runtime supports zlib and zstd.
-            cmd += ["--compression", "zstd"]
+            tool = shutil.which("mksquashfs")
+            if not tool:
+                sys.exit("Install squashfs-tools to package the AppImage")
+            env["HELMR_MKSQUASHFS"] = tool
+            env["PATH"] = str(ROOT / "scripts/linux") + os.pathsep + env["PATH"]
         subprocess.run(cmd, check=True, env=env)
         check = Path(tmp) / "check"
         if sys.platform == "darwin":

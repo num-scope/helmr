@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+# Velopack 1.2.161 accepts gzip and xz, but its AppImage runtime reads gzip and zstd.
+# Switch the default codec only for the AppDir build, leaving tool probes alone.
+if [ "${3:-}" = "-comp" ] && [ "${4:-}" = "gzip" ]; then
+    appdir=$1
+    output=$2
+    shift 4
+    set -- "$appdir" "$output" -comp zstd "$@"
+fi
+exec "${HELMR_MKSQUASHFS:?}" "$@"
