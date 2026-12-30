@@ -28,6 +28,14 @@ Search runs on the project host and respects ignore rules. Remote projects show 
 
 **A reference inserts a path.** The agent needs permission to read the file. To send a screenshot or a file outside the project, use the paperclip or drag it into a chat that supports attachments.
 
+## Open files in a chat
+
+Expand an image card and click the image to zoom in. An image link or a path in backticks such as `assets/logo.svg` also opens the built-in viewer. GIFs play when expanded. Open the viewer to pause or resume playback.
+
+Click Play on an audio or video card, or click a media link, to play, pause, and seek in the Helmr player window. Codec support depends on your system. Online media loads only after you click. File paths on SSH hosts can be copied but cannot be previewed locally.
+
+Choose WinC, VS Code, or Zed in **Settings → General → External editor**. Links to ordinary local files open in the selected editor. A path such as `src/main.rs:18:4` also asks the editor to jump to the specified line and column.
+
 ## Preview HTML in your default browser
 
 After a reply finishes, click **Preview in browser** on the HTML code block or the globe on a local HTML file card. Helmr keeps the source in the chat and opens the page exclusively in your system's default browser.
@@ -88,6 +96,8 @@ Selecting `/resume` opens history immediately. Selecting `/fast` changes speed i
 ## Send a follow-up
 
 Choose **Settings → General → Chat → Follow-up behavior**. While the agent works, type a message or attach a file, then click the up arrow or use your usual send shortcut.
+
+This setting applies to follow-ups sent from the composer. You can [answer asynchronous Codex questions](/en/agents#answer-asynchronous-codex-questions) directly on the card.
 
 - **Queue** (default) sends messages in order after the current task finishes. Choose **Steer** next to a queued message to send it to the current task. Your draft and the order of other messages stay the same.
 - **Steer** adds instructions to the current task in Codex and Pi. Messages queue when using Grok, an older Core, or when the agent is waiting for approval or an answer.
