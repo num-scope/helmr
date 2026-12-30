@@ -396,9 +396,15 @@ impl Chat {
             match seconds {
                 0 => tr!("under-1s").into(),
                 1..=59 => tr!("elapsed-seconds", seconds = seconds),
-                _ => tr!(
+                60..3600 => tr!(
                     "elapsed-minutes-seconds",
                     minutes = seconds / 60,
+                    seconds = seconds % 60
+                ),
+                _ => tr!(
+                    "elapsed-hours-minutes-seconds",
+                    hours = seconds / 3600,
+                    minutes = seconds / 60 % 60,
                     seconds = seconds % 60
                 ),
             }

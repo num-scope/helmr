@@ -409,6 +409,7 @@ showing-recent-summaries = 正在显示最近的摘要
 under-1s = 不到 1 秒
 elapsed-seconds = { $seconds } 秒
 elapsed-minutes-seconds = { $minutes } 分 { $seconds } 秒
+elapsed-hours-minutes-seconds = { $hours } 小时 { $minutes } 分 { $seconds } 秒
 steps-with-failures = { $count } 个步骤 · { $failures } 项失败
 steps = { $count } 个步骤
 working-elapsed = 正在处理 · { $elapsed }

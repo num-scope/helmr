@@ -427,6 +427,7 @@ showing-recent-summaries = Showing recent summaries
 under-1s = Under 1s
 elapsed-seconds = { $seconds }s
 elapsed-minutes-seconds = { $minutes }m { $seconds }s
+elapsed-hours-minutes-seconds = { $hours }h { $minutes }m { $seconds }s
 steps-with-failures = { $count ->
     [one] { $count } step
    *[other] { $count } steps
