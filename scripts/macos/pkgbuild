@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+# Leave component analysis alone. Compress the payload before productbuild signs it.
+if [ "$1" != "--analyze" ]; then
+    set -- --min-os-version "${HELMR_MIN_MACOS:?}" --compression latest "$@"
+fi
+exec /usr/bin/pkgbuild "$@"

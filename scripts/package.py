@@ -12,6 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT.parent / "helmr-core"
+MACOS_MIN_VERSION = "13.0"
 TARGETS = {
     "osx-arm64": "aarch64-apple-darwin",
     "osx-x64": "x86_64-apple-darwin",
@@ -87,7 +88,7 @@ def main():
                 "CFBundleIdentifier": "com.numscope.helmr", "CFBundlePackageType": "APPL",
                 "CFBundleIconFile": "Helmr.icns", "CFBundleShortVersionString": release,
                 "CFBundleVersion": release, "NSHighResolutionCapable": True,
-                "LSMinimumSystemVersion": "13.0", "NSPrincipalClass": "NSApplication",
+                "LSMinimumSystemVersion": MACOS_MIN_VERSION, "NSPrincipalClass": "NSApplication",
             }))
         for root, name in [(ROOT, "helmr-desktop"), (CORE, "helmr"), (CORE, "helmr-core")]:
             shutil.copy2(root / "target" / target / "release" / (name + suffix), binaries)
@@ -106,13 +107,24 @@ def main():
             "--mainExe", "helmr-desktop" + suffix, "--packDir", str(stage), "--outputDir", str(out),
             "--icon", str(resources / icon), "--delta", "None",
         ]
+        env = os.environ.copy()
         if sys.platform == "darwin":
             cmd += ["--bundleId", "com.numscope.helmr", "--signAppIdentity=-"]
-        subprocess.run(cmd, check=True)
+            # Velopack 1.2.161 has no option for pkgbuild's payload compression.
+            env["PATH"] = str(ROOT / "scripts/macos") + os.pathsep + env["PATH"]
+            env["HELMR_MIN_MACOS"] = MACOS_MIN_VERSION
+        elif sys.platform == "linux":
+            # The bundled AppImage runtime supports zlib and zstd.
+            cmd += ["--compression", "zstd"]
+        subprocess.run(cmd, check=True, env=env)
         check = Path(tmp) / "check"
         if sys.platform == "darwin":
             subprocess.run(["ditto", "-x", "-k", next(out.glob("*Portable.zip")), check], check=True)
             subprocess.run(["codesign", "--verify", "--strict", "--deep", check / "Helmr.app"], check=True)
+            installer = Path(tmp) / "installer"
+            subprocess.run(["pkgutil", "--expand-full", next(out.glob("*Setup.pkg")), installer], check=True)
+            payload = next(installer.glob("*.pkg/Payload/Helmr.app"))
+            subprocess.run(["diff", "-qr", check / "Helmr.app", payload], check=True)
             packaged = check / "Helmr.app/Contents/MacOS"
         elif sys.platform == "win32":
             import ctypes

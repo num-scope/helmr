@@ -9,6 +9,12 @@ license = "MIT"
 name = "helmr-desktop"
 path = "src/main.rs"
 
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "symbols"
+
 [features]
 scenes = ["dep:image-webp"]
 
