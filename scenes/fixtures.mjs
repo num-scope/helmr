@@ -43,7 +43,7 @@ export const website = [false, true].flatMap(english => {
   return [
     { key: "spaces", fresh: true, activity: true },
     { key: "agents", items, activity: true, press: [text("查看智能体", "View agents")] },
-    { key: "bots", items, bots, w: 760, h: 536, press: [text("管理机器人", "Manage bots")] },
+    { key: "bots", items, bots, w: 760, h: 536, press: [text("~依赖检查", "~Dependency check")] },
   ].map(scene => ({
     w: 1040, h: 648, english, title: text("优化快速搜索", "Quick search"),
     ...scene, key: scene.key + (english ? "-en" : ""),
