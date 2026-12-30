@@ -34,6 +34,12 @@ struct BundledCore {
     protocol: u32,
 }
 
+impl BundledCore {
+    fn compatible(&self) -> bool {
+        self.protocol == helmr_protocol::VERSION && !self.version.is_empty()
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct Envelope {
     feed: String,
@@ -208,24 +214,17 @@ fn install(
         return Ok(Outcome::ConfirmCore(reason));
     }
     let exe = std::env::current_exe().map_err(|_| tr!("executable-missing"))?;
-    let mut cmd = std::process::Command::new(
-        exe.with_file_name(format!("helmr-core{}", std::env::consts::EXE_SUFFIX)),
-    );
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
+    let bundled = exe.with_file_name(format!("helmr-core{}", std::env::consts::EXE_SUFFIX));
+    let compatible =
+        !allow_core_change && package.core.as_ref().is_some_and(BundledCore::compatible);
     helmr_client::pause_for_update(true);
-    let result = if cmd.arg("stop-if-idle").status().is_ok_and(|s| s.success()) {
+    let result = core::prepare_restart(&bundled, compatible).and_then(|()| {
         package
             .manager
             .apply_updates_and_restart(&*package.info)
             .map(|()| Outcome::Restarting)
             .map_err(|_| tr!("updater-launch-failed"))
-    } else {
-        Err(tr!("core-busy"))
-    };
+    });
     helmr_client::pause_for_update(false);
     result
 }
@@ -298,6 +297,12 @@ impl Updates {
 
     pub(crate) fn check_restart(&mut self, current: &crate::Model, peers: &crate::machines::Peers) {
         use helmr_protocol::Status;
+        let compatible = self.confirm_core.is_none()
+            && self
+                .package
+                .as_ref()
+                .and_then(|p| p.core.as_ref())
+                .is_some_and(BundledCore::compatible);
         self.blocked = std::iter::once(current)
             .chain(peers.values())
             .find_map(|model| {
@@ -310,7 +315,8 @@ impl Updates {
                 {
                     return Some(tr!("pending-drafts-warning"));
                 }
-                if model.prefs.host.is_empty()
+                if !compatible
+                    && model.prefs.host.is_empty()
                     && model.online
                     && model
                         .summaries

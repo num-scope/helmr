@@ -1,6 +1,7 @@
 use super::{Mode, PERIOD, Ui};
 use helmr_client::updates::{BUNDLED_VERSION, CoreStatus};
 use std::{
+    path::Path,
     process::Command,
     sync::mpsc,
     time::{Duration, Instant, SystemTime},
@@ -22,14 +23,20 @@ struct Report {
     status: CoreStatus,
 }
 
-fn run(action: Action, proxy: &crate::proxy::Settings) -> Result<Report, String> {
-    let mut cmd = Command::new(helmr_client::core_path().ok_or(tr!("local-core-not-found"))?);
+fn command(exe: &Path, action: &str) -> Command {
+    let mut cmd = Command::new(exe);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    cmd.arg("update");
+    cmd.arg(action);
+    cmd
+}
+
+fn run(action: Action, proxy: &crate::proxy::Settings) -> Result<Report, String> {
+    let exe = helmr_client::core_path().ok_or(tr!("local-core-not-found"))?;
+    let mut cmd = command(&exe, "update");
     if action != Action::Status {
         proxy.configure_update(
             &mut cmd,
@@ -69,13 +76,62 @@ pub(super) fn preserve(
         return Ok(());
     }
     let target = target.ok_or(tr!("core-compatibility-unknown"))?;
-    if target.protocol != helmr_protocol::VERSION {
+    if !target.compatible() {
         return Err(tr!("core-protocol-change"));
     }
     if target.version != BUNDLED_VERSION {
         run(Action::Preserve, proxy).map_err(|_| tr!("core-preserve-failed"))?;
     }
     Ok(())
+}
+
+pub(super) fn prepare_restart(bundled: &Path, compatible: bool) -> Result<(), &'static str> {
+    // A retained copy on disk says nothing about the processes already holding
+    // agents. Ask the live engine just before handing the bundle to Velopack.
+    if compatible
+        && let Ok(output) = command(bundled, "status").output()
+        && output.status.success()
+        && let Ok(status) = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        && status["protocol"] == helmr_protocol::VERSION
+        && status["desktop_independent"] == true
+    {
+        return Ok(());
+    }
+    // Includes older holders, which cannot attest to their executable location.
+    if command(bundled, "stop-if-idle")
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        Ok(())
+    } else {
+        Err(tr!("core-busy"))
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn busy_core_requires_a_compatible_release_and_an_independent_holder() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("helmr-core");
+    // This fixture refuses stop-if-idle while a task is running.
+    fs::write(&exe, "#!/bin/sh\n[ \"$1\" = status ] && cat \"$0.json\"\n").unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+    let status = exe.with_extension("json");
+    let protocol = helmr_protocol::VERSION;
+    let mut live = serde_json::json!({"protocol": protocol, "desktop_independent": true});
+    fs::write(&status, live.to_string()).unwrap();
+    assert!(prepare_restart(&exe, true).is_ok());
+    assert!(prepare_restart(&exe, false).is_err());
+    live["protocol"] = serde_json::json!(protocol + 1);
+    fs::write(&status, live.to_string()).unwrap();
+    assert!(prepare_restart(&exe, true).is_err());
+    fs::write(
+        &status,
+        serde_json::json!({"protocol": protocol}).to_string(),
+    )
+    .unwrap();
+    assert!(prepare_restart(&exe, true).is_err());
 }
 
 #[derive(Default)]
