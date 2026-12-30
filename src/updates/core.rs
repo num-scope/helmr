@@ -128,8 +128,18 @@ impl Core {
         self.status.as_ref()?.available.as_deref()
     }
 
+    pub fn can_start(&self, action: Action) -> bool {
+        // A manual check returns a fresh status, so it may supersede a read of the cache.
+        self.enabled()
+            && match self.action() {
+                None => true,
+                Some(Action::Status) => action == Action::Check,
+                Some(_) => false,
+            }
+    }
+
     pub fn start(&mut self, ui: &Ui, action: Action, proxy: &crate::proxy::Settings) {
-        if self.worker.is_some() || !self.enabled() {
+        if !self.can_start(action) {
             return;
         }
         let (tx, rx) = mpsc::channel();

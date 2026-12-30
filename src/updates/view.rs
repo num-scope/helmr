@@ -2,7 +2,7 @@ use super::{
     Action, Component, DIALOG, ENDPOINT, Mode, PUBLIC_KEY, Ui, Updates, core::Action as CoreAction,
 };
 use crate::design::{self as d, Typography, space};
-use crate::settings::{block, detail_row as row};
+use crate::settings::{block, detail_row as row, heading, segmented_theme};
 use std::time::{Duration, Instant, SystemTime};
 use time::{OffsetDateTime, UtcOffset};
 
@@ -31,16 +31,9 @@ fn mode_row(ui: &mut Ui, component: Component, mode: &mut Mode, enabled: bool) {
             },
         ),
     };
+    let mut selected = if enabled { old } else { Mode::Off };
     row(ui, label, detail, |ui| {
-        let mut t = ui.theme();
-        if t.is_dark() {
-            t.muted = t.background;
-            t.surface = t.border_strong;
-        } else {
-            t.muted = t.border;
-        }
-        let mut selected = if enabled { old } else { Mode::Off };
-        ui.with_theme(t, |ui| {
+        ui.with_theme(segmented_theme(ui.theme()), |ui| {
             ui.row().disabled(!enabled).children(|ui| {
                 ui.segmented(&mut selected)
                     .small()
@@ -52,14 +45,14 @@ fn mode_row(ui: &mut Ui, component: Component, mode: &mut Mode, enabled: bool) {
                     });
             });
         });
-        if enabled && old != selected {
-            if helmr_protocol::home().is_some_and(|home| component.save(&home, selected).is_ok()) {
-                *mode = selected;
-            } else {
-                ui.toast(tr!("update-mode-save-failed"));
-            }
-        }
     });
+    if enabled && old != selected {
+        if helmr_protocol::home().is_some_and(|home| component.save(&home, selected).is_ok()) {
+            *mode = selected;
+        } else {
+            ui.toast(tr!("update-mode-save-failed"));
+        }
+    }
 }
 
 fn checked_at(at: SystemTime) -> String {
@@ -75,12 +68,13 @@ fn checked_at(at: SystemTime) -> String {
     }
 }
 
-fn check_status(checked: Option<SystemTime>, available: bool) -> String {
-    match checked {
-        Some(at) if available => tr!("last-checked", time = checked_at(at)),
-        Some(at) => tr!("up-to-date", time = checked_at(at)),
-        None if available => String::new(),
-        None => tr!("no-checks-yet").into(),
+fn check_status(checked: Option<SystemTime>, available: bool) -> &'static str {
+    if available {
+        tr!("update-available")
+    } else if checked.is_some() {
+        tr!("up-to-date")
+    } else {
+        tr!("no-checks-yet")
     }
 }
 
@@ -108,6 +102,7 @@ impl Updates {
                 });
             return;
         }
+        let blocker = self.restart_blocker();
         let Some((version, at)) = &mut self.reminder else {
             if ui.is_dialog_open(DIALOG) {
                 ui.close_dialog(DIALOG);
@@ -125,7 +120,6 @@ impl Updates {
             }
             ui.open_dialog(DIALOG);
         }
-        let busy = self.worker.is_some() || self.core.action().is_some();
         let confirm = self.confirm_core;
         let mut later = false;
         let mut restart = false;
@@ -138,7 +132,7 @@ impl Updates {
             .children(|ui| {
                 ui.text(confirm.unwrap_or(tr!("restart-update-detail")))
                     .w_fill();
-                if let Some(reason) = self.blocked {
+                if let Some(reason) = blocker {
                     ui.text(reason).w_fill().muted();
                 }
                 ui.row()
@@ -163,7 +157,7 @@ impl Updates {
                                 tr!("restart-now")
                             })
                             .primary()
-                            .disabled(busy || self.blocked.is_some())
+                            .disabled(self.worker.is_some() || blocker.is_some())
                             .clicked();
                     });
             });
@@ -198,7 +192,67 @@ impl Updates {
             self.core.refresh(ui);
         }
         let core = self.core.enabled();
-        let core_busy = self.core.action().is_some();
+        let check_app = app && action.is_none();
+        let check_core = !restarting && self.core.can_start(CoreAction::Check);
+
+        let downloaded = self.package.as_ref().is_some_and(|p| p.downloaded);
+        let blocker = if downloaded {
+            self.restart_blocker()
+        } else {
+            None
+        };
+        let app_status = match action {
+            Some(Action::Install | Action::InstallWithCore) => tr!("preparing-to-restart"),
+            Some(Action::Download) => tr!("verifying-download"),
+            Some(Action::Check | Action::Automatic) => tr!("checking-for-app-updates"),
+            None if !app => "",
+            None => self.error.unwrap_or_else(|| {
+                if downloaded {
+                    tr!("update-downloaded")
+                } else {
+                    check_status(self.checked, self.package.is_some())
+                }
+            }),
+        };
+        let core_status = match (self.core.action(), self.core.error.as_deref()) {
+            (Some(CoreAction::Install), _) => tr!("installing-core"),
+            (Some(CoreAction::Check), _) => tr!("checking-for-core-updates"),
+            _ if !core => "",
+            (_, Some(error)) => error,
+            _ if self
+                .core
+                .status
+                .as_ref()
+                .is_some_and(|s| s.holder != s.running) =>
+            {
+                tr!("supervisor-update-deferred")
+            }
+            _ => check_status(self.core.checked, self.core.available().is_some()),
+        };
+        // Both workers belong to one click, even if they finish in different minutes.
+        let checked = self
+            .last_manual_check
+            .or_else(|| {
+                self.checked
+                    .filter(|_| app)
+                    .max(self.core.checked.filter(|_| core))
+            })
+            .map(|time| tr!("last-checked", time = checked_at(time)));
+        // Share matching results, keeping errors and update actions with each component.
+        let common = app
+            && core
+            && self.error.is_none()
+            && self.core.error.is_none()
+            && app_status == core_status;
+        let summary = match checked {
+            _ if !app && !core => tr!("enable-updates-hint").into(),
+            Some(time) if common => format!("{app_status} · {time}"),
+            Some(time) => time,
+            None if common => app_status.into(),
+            None => tr!("check-only-hint").into(),
+        };
+        let app_detail = if common { "" } else { app_status };
+        let core_detail = if common { "" } else { core_status }.to_owned();
 
         block(ui, |ui| {
             let previous = self.mode;
@@ -213,124 +267,81 @@ impl Updates {
             }
             ui.separator();
             mode_row(ui, Component::Core, &mut self.core.mode, core);
-        });
-
-        ui.row()
-            .w_fill()
-            .pt(space::XL)
-            .items_center()
-            .gap(space::SM)
-            .children(|ui| {
-                ui.text(tr!("check-for-updates"))
-                    .font_semibold()
-                    .type_style(d::CONTROL);
-                ui.text(tr!("check-only-hint"))
-                    .w_fill()
-                    .type_style(d::LABEL)
-                    .muted();
+            ui.separator();
+            row(ui, tr!("check-for-updates"), &summary, |ui| {
                 if ui
                     .button(tr!("check-now"))
-                    .small()
                     .outline()
-                    .disabled(!(app || core) || action.is_some() || core_busy)
+                    .small()
+                    .disabled(!check_app && !check_core)
                     .clicked()
                 {
-                    if app {
+                    self.last_manual_check = Some(SystemTime::now());
+                    if check_app {
                         self.start(ui, Action::Check, proxy);
                     }
-                    if core {
+                    if check_core {
                         self.core.start(ui, CoreAction::Check, proxy);
                     }
                 }
             });
+        });
+
+        heading(ui, "Helmr");
         block(ui, |ui| {
-            let detail = match action {
-                Some(Action::Install | Action::InstallWithCore) => {
-                    tr!("preparing-to-restart").into()
-                }
-                Some(Action::Download) => tr!("verifying-download").into(),
-                Some(Action::Check | Action::Automatic) => tr!("checking-for-app-updates").into(),
-                None if !app => String::new(),
-                None => match self.error {
-                    Some(message) => message.into(),
-                    None => check_status(self.checked, self.package.is_some()),
-                },
-            };
             row(
                 ui,
                 concat!("Helmr ", env!("CARGO_PKG_VERSION")),
-                &detail,
-                |ui| notes(ui, "helmr"),
-            );
-            if let Some(package) = &self.package {
-                ui.separator();
-                let (label, detail, next) = if package.downloaded {
-                    (
-                        tr!("restart-and-update-to"),
-                        self.blocked.unwrap_or(tr!("update-downloaded")),
-                        Action::Install,
-                    )
-                } else {
-                    (
-                        tr!("download"),
-                        tr!("restart-after-download"),
-                        Action::Download,
-                    )
-                };
-                let button = format!("{label} {}", package.info.TargetFullRelease.Version);
-                let blocked = package.downloaded && (core_busy || self.blocked.is_some());
-                row(ui, tr!("update-available"), detail, |ui| {
-                    if ui
-                        .button(button)
-                        .small()
-                        .primary()
-                        .disabled(action.is_some() || blocked)
-                        .clicked()
-                    {
-                        self.start(ui, next, proxy);
+                app_detail,
+                |ui| {
+                    notes(ui, "helmr");
+                    if let Some(package) = &self.package {
+                        let (label, next) = if downloaded {
+                            (tr!("restart-and-update-to"), Action::Install)
+                        } else {
+                            (tr!("download"), Action::Download)
+                        };
+                        let button = format!("{label} {}", package.info.TargetFullRelease.Version);
+                        if ui
+                            .button(button)
+                            .small()
+                            .primary()
+                            .disabled(action.is_some() || blocker.is_some())
+                            .clicked()
+                        {
+                            self.start(ui, next, proxy);
+                        }
                     }
+                },
+            );
+            if let Some(hint) = blocker {
+                ui.column().w_fill().pb(space::XS).children(|ui| {
+                    ui.text(hint).w_fill().type_style(d::LABEL).muted();
                 });
             }
         });
 
+        heading(ui, "Helmr Core");
         block(ui, |ui| {
             let title = if running.is_none() && std::env::var_os("HELMR_CORE").is_some() {
                 "Helmr Core".to_owned()
             } else {
                 format!("Helmr Core {}", self.core.version(running))
             };
-            let detail = match (self.core.action(), &self.core.error) {
-                (Some(CoreAction::Install), _) => tr!("installing-core").into(),
-                (Some(CoreAction::Check), _) => tr!("checking-for-core-updates").into(),
-                _ if !core => String::new(),
-                (_, Some(error)) => error.clone(),
-                _ if self
-                    .core
-                    .status
-                    .as_ref()
-                    .is_some_and(|s| s.holder != s.running) =>
-                {
-                    tr!("supervisor-update-deferred").into()
-                }
-                _ => check_status(self.core.checked, self.core.available().is_some()),
-            };
-            let disabled = !core || core_busy || restarting;
-            row(ui, &title, &detail, |ui| notes(ui, "helmr-core"));
-            if core && let Some(v) = self.core.available() {
-                ui.separator();
-                let button = tr!("update-to-v", v = v);
-                row(ui, tr!("update-available"), "", |ui| {
-                    if ui
-                        .button(button)
+            row(ui, &title, &core_detail, |ui| {
+                notes(ui, "helmr-core");
+                if core
+                    && let Some(v) = self.core.available()
+                    && ui
+                        .button(tr!("update-to-v", v = v))
                         .small()
                         .primary()
-                        .disabled(disabled)
+                        .disabled(restarting || !self.core.can_start(CoreAction::Install))
                         .clicked()
-                    {
-                        self.core.start(ui, CoreAction::Install, proxy);
-                    }
-                });
-            }
+                {
+                    self.core.start(ui, CoreAction::Install, proxy);
+                }
+            });
         });
     }
 }

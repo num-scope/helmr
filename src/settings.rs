@@ -554,7 +554,7 @@ pub(crate) fn language_picker(ui: &mut Ui, language: &mut crate::i18n::Language)
     .aria_label(tr!("language"));
 }
 
-fn segmented_theme(mut t: Theme) -> Theme {
+pub(crate) fn segmented_theme(mut t: Theme) -> Theme {
     if t.is_dark() {
         t.muted = t.background;
         t.surface = t.border_strong;

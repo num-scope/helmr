@@ -263,6 +263,7 @@ pub struct Updates {
     initialized: bool,
     next: Option<SystemTime>,
     checked: Option<SystemTime>,
+    last_manual_check: Option<SystemTime>,
     worker: Option<Worker>,
     package: Option<Package>,
     error: Option<&'static str>,
@@ -320,6 +321,11 @@ impl Updates {
                 }
                 None
             });
+    }
+
+    fn restart_blocker(&self) -> Option<&'static str> {
+        self.blocked
+            .or_else(|| self.core.action().map(|_| tr!("restart-wait-for-core")))
     }
 
     pub(crate) fn downloaded(&mut self, version: &str) {
@@ -418,7 +424,7 @@ impl Updates {
             };
             Some(package.clone())
         } else if action.installing() {
-            if self.blocked.is_some() || self.core.action().is_some() {
+            if self.restart_blocker().is_some() {
                 return;
             }
             let Some(package) = self.package.as_ref().filter(|p| p.downloaded) else {
