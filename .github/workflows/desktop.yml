@@ -158,6 +158,10 @@ jobs:
       - working-directory: helmr
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+          python3 -m pip install --target "$RUNNER_TEMP/zig" --no-deps --only-binary=:all: --require-hashes -r /dev/stdin <<'EOF'
+          ziglang==0.14.1 --hash=sha256:7b880229c41e822c0388318de89dffe034a146ce44a7342b7e74b167329a67b9
+          EOF
+          export PATH="$RUNNER_TEMP/zig/ziglang:$PATH"
           ./scripts/distribution.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
