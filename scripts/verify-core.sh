@@ -21,4 +21,7 @@ gh attestation verify core-release.json --repo "$repo" --bundle core-release.sig
     --source-digest "$sha" --deny-self-hosted-runners
 for platform in macos-aarch64 macos-x86_64 linux-x86_64 windows-x86_64.exe; do
     download "helmr-core-$platform" 134217728
+    if jq -e --arg target "${platform%.exe}" '.assets[$target].xz != null' core-release.json >/dev/null; then
+        download "helmr-core-$platform.xz" 134217728
+    fi
 done
