@@ -34,3 +34,7 @@ macOS 上可用 `./scripts/dev-macos.sh` 开启自动重载。
 - **更新官网和文档截图** — 运行 `pnpm scenes --website`，用隔离的示例数据重新渲染并替换中英文的空间、智能体和机器人截图。
 
 [MIT 许可协议](./LICENSE) · 云景素材来自 [Pix](https://github.com/num-scope/pix/tree/main/apps/landing)
+
+## 社区交流
+
+[LinuxDo](https://linux.do)

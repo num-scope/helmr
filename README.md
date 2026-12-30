@@ -34,3 +34,7 @@ On macOS, `./scripts/dev-macos.sh` enables automatic reloading.
 - **Refresh website and docs screenshots** — Run `pnpm scenes --website` to render and replace the English and Chinese Spaces, Agents, and Bots screenshots using isolated sample data.
 
 [MIT license](./LICENSE) · Cloud artwork from [Pix](https://github.com/num-scope/pix/tree/main/apps/landing)
+
+## Community Outreach
+
+[LinuxDo](https://linux.do)
