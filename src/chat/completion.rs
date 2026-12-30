@@ -307,6 +307,7 @@ fn command_rows(
         })
     };
     if bots {
+        add("/automation", tr!("work-command"));
         add(
             "/bot",
             if existing {
@@ -334,7 +335,7 @@ fn command_rows(
             .iter()
             .filter(|c| {
                 c.invocation.is_ascii()
-                    && !matches!(c.invocation.as_str(), "/resume" | "/bot")
+                    && !matches!(c.invocation.as_str(), "/resume" | "/bot" | "/automation")
                     && (fast.is_none() || c.invocation != "/fast")
                     // Older hosts may advertise Codex actions this client cannot execute.
                     && (!codex || c.skill || c.invocation == "/review"
@@ -345,7 +346,7 @@ fn command_rows(
     let mut result = rows(&Completions::Commands(commands), query);
     for row in &mut result {
         if row.kind == Kind::Command
-            && (matches!(row.value.as_str(), "/resume" | "/bot")
+            && (matches!(row.value.as_str(), "/resume" | "/bot" | "/automation")
                 || (row.value == "/fast" && fast.is_some()))
         {
             row.kind = Kind::Local;
@@ -724,7 +725,7 @@ impl Menu {
                 if row.kind == Kind::Skill
                     && matches!(
                         row.label.as_str(),
-                        "/resume" | "/fast" | "/compact" | "/review" | "/bot"
+                        "/resume" | "/fast" | "/compact" | "/review" | "/bot" | "/automation"
                     )
                 {
                     row.value.clone()

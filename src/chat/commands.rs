@@ -86,6 +86,21 @@ impl Chat {
         else {
             return false;
         };
+        if let Some(rest) = argument(text, "/automation") {
+            if !m.work.available || !m.bots_enabled || m.bots.is_empty() {
+                ui.toast(tr!("work-require"));
+                return true;
+            }
+            m.bot_pick = Some(crate::bot::Intent::Work(
+                crate::bot::work::Tab::New,
+                rest.to_owned(),
+            ));
+            m.drafts.remove(&key);
+            m.skill_aliases.remove(&key);
+            self.menu = Default::default();
+            ui.request_repaint();
+            return true;
+        }
         if let Some(rest) = argument(text, "/bot") {
             if !m.bots_enabled || !m.prefs.settings.show_bots {
                 ui.toast(if m.bots_enabled {

@@ -645,7 +645,7 @@ impl Chat {
         let text = self.composer_text(m);
         let resume = !delegating && commands::argument(text, "/resume").is_some();
         let bot_command = commands::argument(text, "/bot").is_some();
-        let local = resume || bot_command;
+        let local = resume || bot_command || commands::argument(text, "/automation").is_some();
         let force_queue = option_enter && queue && !local;
         let mode = if !working || local {
             SendMode::Start
