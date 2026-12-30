@@ -717,12 +717,21 @@ fn quote_and_cancel_delegation_preserves_draft() {
         .push_shortcut(cpui::Shortcut::new(cpui::Key::Enter));
     frame(&mut ctx, &mut app, &mut surface);
     let m = app.desktop.model.as_ref().unwrap();
-    assert_eq!(
-        m.client.message.take().unwrap(),
-        format!("检查一下\n\n> {body}")
-    );
+    let sent = m.client.message.take().unwrap();
+    assert_eq!(sent, format!("检查一下\n\n> {body}"));
     // The scene client rejects sends, so the draft is still recoverable.
     assert_eq!(m.quotes["demo"].1, body);
+
+    app.desktop = desktop(
+        &json!({"items": [{"kind":"user", "text": format!("{sent}\n> 第二行")}]}),
+        false,
+    );
+    for _ in 0..4 {
+        frame(&mut ctx, &mut app, &mut surface);
+    }
+    assert!(bounds(&ctx, body).y1 <= bounds(&ctx, "检查一下").y0);
+    gesture(&mut ctx, &mut app, &mut surface, tr!("expand-quote"), false);
+    assert!(bounds(&ctx, &format!("{body}\n第二行")).y1 <= bounds(&ctx, "检查一下").y0);
 }
 
 #[test]
