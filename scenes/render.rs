@@ -908,7 +908,12 @@ fn render() {
                     .filter(|(_, node)| node.label().or_else(|| node.value()) == Some(key))
                     // A settings row and its control can share the same label.
                     .filter_map(|(_, node)| node.bounds().map(|bounds| (node, bounds)))
-                    .min_by_key(|(node, _)| !node.supports_action(cpui::accesskit::Action::Click))
+                    .min_by_key(|(node, _)| {
+                        (
+                            !node.supports_action(cpui::accesskit::Action::Click),
+                            node.role() != cpui::accesskit::Role::Image,
+                        )
+                    })
                     .map(|(_, bounds)| bounds)
                     .unwrap_or_else(|| panic!("{id}: missing control {key}"));
                 ctx.input.pointer =

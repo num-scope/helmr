@@ -47,9 +47,9 @@
     {"key": "table", "label": "表格与对齐", "title": "搜索开发笔记"},
     {"key": "flow", "label": "Mermaid 流程图", "title": "搜索开发笔记", "press": []},
     {"key": "flowsrc", "label": "图表源码", "title": "搜索开发笔记", "press": ["源码"], "messages": "flow"},
-    {"key": "zoom", "label": "放大图表", "title": "搜索开发笔记", "press": ["放大预览"], "messages": "flow"},
-    {"key": "zoomout", "label": "缩小图表", "title": "搜索开发笔记", "press": ["放大预览", "缩小"], "messages": "flow"},
-    {"key": "scale", "label": "缩放图表", "title": "搜索开发笔记", "press": ["放大预览", "放大"], "messages": "flow"},
+    {"key": "zoom", "label": "放大图表", "title": "搜索开发笔记", "press": ["mermaid"], "messages": "flow"},
+    {"key": "zoomout", "label": "缩小图表", "title": "搜索开发笔记", "press": ["mermaid", "缩小"], "messages": "flow"},
+    {"key": "scale", "label": "缩放图表", "title": "搜索开发笔记", "press": ["mermaid", "放大"], "messages": "flow"},
     {"key": "sequence", "label": "Mermaid 时序图", "title": "搜索开发笔记"},
     {"key": "svg", "label": "SVG 图形", "title": "搜索开发笔记"}
   ],
@@ -124,21 +124,23 @@
   "文件链接": [
     {"key": "refs", "label": "文件定位", "title": "搜索开发笔记"},
     {"key": "refscode", "label": "VS Code 文件定位", "editor": "code", "messages": "refs"},
-    {"key": "refscursor", "label": "Cursor 文件定位", "editor": "cursor", "messages": "refs"},
-    {"key": "refsbasic", "label": "无法定位时打开文件", "arg": "file", "editor": "custom", "messages": "refs"}
+    {"key": "refszed", "label": "Zed 文件定位", "editor": "zed", "messages": "refs"}
   ],
   "图片与附件": [
     {"key": "attachment", "label": "用户附件"},
+    {"key": "media", "label": "音视频和图片链接", "title": "回放搜索操作"},
+    {"key": "inlinepic", "label": "行内图片链接", "title": "回放搜索操作", "messages": "media", "press": ["请求曲线", "放大"]},
+    {"key": "codepic", "label": "反引号图片路径", "title": "回放搜索操作", "messages": "media", "press": ["latency.png", "缩小"]},
     {"key": "localshow", "label": "内联图片", "title": "搜索开发笔记", "press": ["预览图片"], "messages": "local"},
     {"key": "local", "label": "本地图片", "title": "搜索开发笔记"},
-    {"key": "localzoom", "label": "图片查看器", "title": "搜索开发笔记", "press": ["预览图片", "放大预览"], "messages": "local"},
+    {"key": "localzoom", "label": "图片查看器", "title": "搜索开发笔记", "press": ["预览图片", "latency.png"], "messages": "local"},
     {"key": "remote", "label": "远程图片", "title": "搜索开发笔记"},
     {"key": "missing", "label": "图片不可用", "title": "搜索开发笔记", "press": ["预览图片"]}
   ],
   "工具图片": [
     {"key": "toolopen", "label": "查看工具图片", "expand": ["steps/demo/2", "item/demo/2"], "press": ["预览工具图片"], "h": 878, "messages": "toolpic"},
     {"key": "toolpic", "label": "工具返回图片", "expand": ["steps/demo/2", "item/demo/2"], "press": [], "h": 878},
-    {"key": "toolzoom", "label": "放大工具图片", "expand": ["steps/demo/2", "item/demo/2"], "press": ["预览工具图片", "放大预览"], "h": 878, "messages": "toolpic"},
+    {"key": "toolzoom", "label": "放大工具图片", "expand": ["steps/demo/2", "item/demo/2"], "press": ["预览工具图片", "工具返回的图片"], "h": 878, "messages": "toolpic"},
     {"key": "over", "label": "图片超出限制", "expand": ["steps/demo/2", "item/demo/2"]}
   ],
   "对话时间线": [
@@ -182,17 +184,11 @@
     {"key": "choose", "label": "切换外部编辑器", "preferences": true, "w": 858, "h": 580, "press": ["外部编辑器"]},
     {"key": "editor", "label": "选择外部编辑器", "preferences": true, "w": 858, "h": 580},
     {"key": "editorcode", "label": "VS Code", "preferences": true, "w": 858, "h": 580, "editor": "code"},
-    {"key": "editorcursor", "label": "Cursor", "preferences": true, "w": 858, "h": 580, "editor": "cursor"},
-    {"key": "custom", "label": "自定义程序", "preferences": true, "w": 858, "h": 580, "editor": "custom"},
-    {"key": "format", "label": "可选行号参数", "preferences": true, "w": 858, "h": 580, "press": ["行号参数"], "editor": "custom"},
-    {"key": "basic", "label": "仅打开文件", "preferences": true, "w": 858, "h": 580, "arg": "file", "editor": "custom"},
-    {"key": "goto", "label": "使用 --goto 参数", "preferences": true, "w": 858, "h": 580, "arg": "goto", "editor": "custom"},
-    {"key": "plus", "label": "使用 +行 参数", "preferences": true, "w": 858, "h": 580, "arg": "plus", "editor": "custom"}
+    {"key": "editorzed", "label": "Zed", "preferences": true, "w": 858, "h": 580, "editor": "zed"}
   ],
   "项目菜单": [
     {"key": "menuwinc", "label": "默认右键菜单", "menu": "project", "messages": "steps"},
     {"key": "projectmenu", "label": "项目右键菜单", "menu": "project", "editor": "code", "messages": "steps"},
-    {"key": "menucursor", "label": "使用 Cursor 打开", "menu": "project", "editor": "cursor", "messages": "steps"},
-    {"key": "menucustom", "label": "使用自定义编辑器打开", "menu": "project", "editor": "custom", "messages": "steps"}
+    {"key": "menuzed", "label": "使用 Zed 打开", "menu": "project", "editor": "zed", "messages": "steps"}
   ]
 }

@@ -232,6 +232,10 @@
     {"kind": "user", "text": "防抖时间是在哪里定义的？"},
     {"kind": "assistant", "text": "防抖常量在 `src/search.rs:8` 定义。\n\n[search.rs](src/search.rs#L8)\n\n清空逻辑见 `src/search.rs:13:9`。也可以直接打开 [搜索模块](src/search.rs)。\n\n没有行号时，点 `src/search.rs` 直接打开文件。\n\n[search.rs](src/search.rs)"}
   ],
+  "media": [
+    {"kind": "user", "text": "把录屏和讲解音频分开，附上请求曲线。"},
+    {"kind": "assistant", "text": "[搜索录屏](search.mp4)\n\n[操作讲解](guide.m4a)\n\n点击查看[请求曲线](latency.png)，图片保存在 `latency.png`。"}
+  ],
   "local": [
     {"kind": "user", "text": "看看输入节奏对比图。"},
     {"kind": "assistant", "text": "![latency.png](latency.png)\n\n紫线为原始请求，绿线为应用防抖后的请求。"}
