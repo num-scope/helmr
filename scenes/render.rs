@@ -484,6 +484,99 @@ fn composer_recall_preserves_draft_and_selection() {
 }
 
 #[test]
+fn restored_replies_show_copy_only_after_the_last_plain_fragment() {
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"items": [
+                {"kind":"user", "text":"check"},
+                {"kind":"assistant", "text":"checking files"},
+                {"kind":"assistant", "text":"running tests"},
+                {"kind":"assistant", "text":"all passed"},
+                {"kind":"assistant", "text":"next reply", "turn":"next"},
+                {"kind":"assistant", "text":"notice", "turn":"next", "meta":{"delivery":"async"}}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 900., 1.).unwrap();
+    for _ in 0..3 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    let tree = ctx.accessibility();
+    let labels = tree
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| node.label().or_else(|| node.value()));
+    for text in [
+        "checking files",
+        "running tests",
+        "all passed",
+        "next reply",
+        "notice",
+    ] {
+        assert!(labels.clone().any(|label| label.contains(text)), "{text}");
+    }
+    assert_eq!(
+        labels
+            .filter(|label| *label == tr!("copy-markdown"))
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn switch_notices_start_after_the_first_reply() {
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"items": [
+                {"kind":"user", "text":"first"},
+                {"kind":"assistant", "text":"working", "meta":{"phase":"commentary"}},
+                {"kind":"assistant", "text":"reply"},
+                {"kind":"user", "text":"second", "turn":"next"}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let m = app.desktop.model.as_mut().unwrap();
+    let before = |model: &str, effort: &str| models::Selection {
+        model: model.into(),
+        effort: Some(effort.into()),
+    };
+    let later = m.timelines.get_mut("demo").unwrap().items.split_off(2);
+    m.selection_changed(before("draft-model", "medium"));
+    assert!(m.pending_changes.is_empty());
+
+    m.timelines.get_mut("demo").unwrap().items.extend(later);
+    m.selection_changed(before("previous-model", "low"));
+    let change = m.pending_changes.remove("demo").unwrap();
+    let initial = models::SelectionChange {
+        from: before("draft-model", "medium"),
+        to: m.selection(),
+    };
+    m.prefs.model_changes.insert(
+        "demo".into(),
+        [("1".into(), initial), ("4".into(), change)].into(),
+    );
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 720., 1.).unwrap();
+    for _ in 0..3 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    let tree = ctx.accessibility();
+    let shown = |marker: &str| {
+        tree.nodes
+            .iter()
+            .filter_map(|(_, node)| node.label().or_else(|| node.value()))
+            .any(|label| label.contains(marker))
+    };
+    assert!(!shown("draft-model") && !shown("Medium"));
+    assert!(shown("previous-model") && shown("Low"));
+}
+
+#[test]
 fn retry_requires_the_failed_turn_and_current_history() {
     let mut app = desktop(
         &json!({"bot": "failed", "items": [{"kind": "assistant", "text": "搜索"}]}),
