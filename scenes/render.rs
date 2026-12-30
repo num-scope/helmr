@@ -527,6 +527,40 @@ fn restored_replies_show_copy_only_after_the_last_plain_fragment() {
 }
 
 #[test]
+fn final_reply_collapses_failed_steps_on_both_sides_of_a_steer() {
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"items": [
+                {"kind":"tool_call", "text":"earlier", "state":"failed", "turn":"previous"},
+                {"kind":"user", "text":"check"},
+                {"kind":"tool_call", "text":"first", "state":"failed"},
+                {"kind":"user", "text":"also check tests", "meta":{"steer":true}},
+                {"kind":"tool_call", "text":"second", "state":"failed"},
+                {"kind":"assistant", "text":"finished"}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 900., 1.).unwrap();
+    for _ in 0..3 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    let tree = ctx.accessibility();
+    let title = tr!("steps-with-failures", count = 1, failures = 1);
+    let labels = tree.nodes.iter().filter_map(|(_, node)| node.label());
+    for (action, expected) in [(tr!("expand"), 2), (tr!("collapse"), 1)] {
+        let label = format!("{action} · {title}");
+        assert_eq!(
+            labels.clone().filter(|l| *l == label).count(),
+            expected,
+            "{label}"
+        );
+    }
+}
+
+#[test]
 fn switch_notices_start_after_the_first_reply() {
     let mut app = Preview {
         desktop: desktop(
