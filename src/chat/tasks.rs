@@ -185,7 +185,8 @@ pub(super) fn card(
                     if let Some(bot) = bot {
                         crate::bot::avatar(ui, bot, d::SMALL_CONTROL);
                     } else {
-                        ui.icon(I::Layers).size(d::ICON);
+                        let mark = d::Glyph::Bot.tinted(ui, t.foreground);
+                        ui.image(&mark).size(d::ICON, d::ICON);
                     }
                     ui.column().w_fill().children(|ui| {
                         ui.text(name)

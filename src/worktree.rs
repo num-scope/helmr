@@ -612,9 +612,10 @@ fn tree_row(
                         });
                     open.clicked()
                 });
+            let mark = d::Glyph::More.tinted(ui, t.foreground);
             let more = ui
                 .button(tr!("worktree-actions"))
-                .icon(I::More)
+                .icon(&mark)
                 .icon_only()
                 .small()
                 .ghost()

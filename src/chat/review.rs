@@ -263,7 +263,7 @@ pub(super) fn card(
                         };
                         if media.can_delegate
                             && items.iter().any(|i| !i.text.trim().is_empty())
-                            && icon(ui, I::Layers, tr!("delegate-changes"))
+                            && d::Glyph::Bot.button(ui, tr!("delegate-changes"))
                         {
                             media.task_quote = Some(changes());
                         }

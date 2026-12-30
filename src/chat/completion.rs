@@ -788,12 +788,11 @@ fn popup(
             let n = capacity.min(rows.len() as i32);
             ui.scroll().w_fill().h(d::ROW * n).children(|ui| {
                 for (i, row) in rows.iter().enumerate() {
-                    let (icon, tag) = match row.kind {
-                        Kind::Bot(_) => (I::Layers, tr!("bots")),
-                        Kind::File => (I::File, ""),
-                        Kind::Folder => (I::Folder, ""),
-                        Kind::Command | Kind::Local => (I::Terminal, tr!("command")),
-                        Kind::Skill => (I::Zap, tr!("skill")),
+                    let tag = match row.kind {
+                        Kind::Bot(_) => tr!("bots"),
+                        Kind::File | Kind::Folder => "",
+                        Kind::Command | Kind::Local => tr!("command"),
+                        Kind::Skill => tr!("skill"),
                     };
                     ui.stack().w_fill().h(d::ROW).children(|ui| {
                         let mut theme = t;
@@ -821,12 +820,22 @@ fn popup(
                             .rounded(radius::ROW)
                             .bg(t.accent.alpha(0.11 * focus));
                         content.children(|ui| {
-                            if let Kind::Bot(index) = row.kind {
-                                crate::bot::avatar(ui, &bots[index], d::STATUS_ICON);
-                            } else {
-                                ui.icon(icon)
-                                    .size(d::STATUS_ICON)
-                                    .text_color(t.muted_foreground.mix(t.accent, focus));
+                            let color = t.muted_foreground.mix(t.accent, focus);
+                            let mut draw = |icon| {
+                                ui.icon(icon).size(d::STATUS_ICON).text_color(color);
+                            };
+                            match row.kind {
+                                Kind::Bot(index) => {
+                                    crate::bot::avatar(ui, &bots[index], d::STATUS_ICON);
+                                }
+                                Kind::Local if row.value == "/bot" => {
+                                    let mark = d::Glyph::Bot.tinted(ui, color);
+                                    ui.image(&mark).size(d::STATUS_ICON, d::STATUS_ICON);
+                                }
+                                Kind::File => draw(I::File),
+                                Kind::Folder => draw(I::Folder),
+                                Kind::Command | Kind::Local => draw(I::Terminal),
+                                Kind::Skill => draw(I::Zap),
                             }
                             row.draw(ui);
                             if !tag.is_empty() {

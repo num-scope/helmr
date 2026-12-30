@@ -30,6 +30,13 @@ pub enum Intent {
 }
 pub const DIALOG: &str = "bot-presets";
 
+pub(crate) fn avatar_icon(bot: &Preset, dark: bool) -> cpui::IconSource {
+    match crew::find(&bot.avatar) {
+        Some(portrait) => (&*portrait.image).into(),
+        None => crate::agent::icon(&bot.provider, dark),
+    }
+}
+
 pub(crate) fn active_bot(m: &Model) -> Option<&Preset> {
     let id = if m.prefs.selected.is_empty() {
         &m.choice()?.id
@@ -92,7 +99,6 @@ fn list_height(ui: &Ui) -> i32 {
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 enum Page {
     #[default]
-    List,
     Pick,
     Templates,
     Template(usize),
@@ -174,15 +180,13 @@ fn choose(ui: &mut Ui, m: &mut Model, bot: Preset, launch: Launch) {
 }
 
 impl Panel {
-    pub fn open(&mut self, ui: &mut Ui) {
-        *self = Self::default();
-        ui.open_dialog(DIALOG);
-    }
     pub fn picker(&mut self, ui: &mut Ui, m: &Model, quote: Option<(String, String)>) {
-        self.open(ui);
-        self.page = Page::Pick;
-        self.picker_key = m.compose_key().to_owned();
-        self.quote = quote;
+        *self = Self {
+            picker_key: m.compose_key().to_owned(),
+            quote,
+            ..Default::default()
+        };
+        ui.open_dialog(DIALOG);
     }
 
     pub(crate) fn mention(&mut self, ui: &mut Ui, m: &mut Model, id: &str) {
@@ -430,7 +434,6 @@ impl Panel {
         }
         let delegating = !m.prefs.selected.is_empty() && self.picker_key == m.prefs.selected;
         let title = match self.page {
-            Page::List => tr!("manage-bots"),
             Page::Pick if delegating => tr!("delegate-to-bot"),
             Page::Pick => tr!("choose-bot"),
             Page::Templates | Page::Template(_) => tr!("bot-templates"),
@@ -461,16 +464,15 @@ impl Panel {
                     .text_color(danger);
             }
             ui.key(self.page, |ui| match self.page {
-                Page::List | Page::Pick => {
-                    if self.page == Page::Pick && delegating {
+                Page::Pick => {
+                    if delegating {
                         ui.text(tr!("dispatch-scope"))
                             .w_fill()
                             .muted()
                             .type_style(d::LABEL);
                     }
-                    action = directory(ui, m, &mut self.filter, self.page == Page::Pick);
-                    if self.page == Page::Pick
-                        && m.prefs.selected.is_empty()
+                    action = directory(ui, m, &mut self.filter);
+                    if m.prefs.selected.is_empty()
                         && self.picker_key == m.compose_key()
                         && m.is_bot_chat()
                         && ui

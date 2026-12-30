@@ -147,7 +147,7 @@ pub(super) fn code(
                     }
                     if complete
                         && media.can_delegate
-                        && icon(ui, Icon::Layers, tr!("delegate-code"))
+                        && d::Glyph::Bot.button(ui, tr!("delegate-code"))
                     {
                         media.task_quote = Some(text.to_owned());
                     }

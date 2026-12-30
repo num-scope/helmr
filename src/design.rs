@@ -1,5 +1,6 @@
 //! Shared logical pixels at 100% zoom. CPUI scales the whole window.
-use cpui::{Color, Element, IconName, Text, Theme, Ui};
+use cpui::{Bitmap, Color, Element, IconName, Text, Theme, Ui};
+use std::sync::LazyLock;
 
 pub mod space {
     pub const XXS: i32 = 2;
@@ -142,6 +143,54 @@ pub fn apply(theme: &mut Theme) {
     theme.radius_sm = radius::SMALL as f32;
     theme.radius = radius::ROW as f32;
     theme.radius_lg = radius::PANEL as f32;
+}
+
+// CPUI accepts custom icons as bitmaps and leaves their colors unchanged.
+#[derive(Clone, Copy, Hash)]
+pub enum Glyph {
+    Bot,
+    Compose,
+    More,
+}
+
+impl Glyph {
+    pub fn tinted(self, ui: &mut Ui, color: Color) -> Bitmap {
+        static BOT: LazyLock<Bitmap> = LazyLock::new(|| {
+            crate::markdown::visual::svg_file(include_bytes!("../assets/bot.svg"))
+                .expect("invalid bundled bot icon")
+        });
+        static COMPOSE: LazyLock<Bitmap> = LazyLock::new(|| {
+            crate::markdown::visual::svg_file(include_bytes!("../assets/compose.svg"))
+                .expect("invalid bundled compose icon")
+        });
+        static MORE: LazyLock<Bitmap> = LazyLock::new(|| {
+            crate::markdown::visual::svg_file(include_bytes!("../assets/more.svg"))
+                .expect("invalid bundled more icon")
+        });
+        let rgb = [color.r, color.g, color.b].map(|c| (c * 255.).round() as u8);
+        ui.local(("glyph", self, rgb), || {
+            let mask = match self {
+                Self::Bot => &BOT,
+                Self::Compose => &COMPOSE,
+                Self::More => &MORE,
+            };
+            let (w, h) = mask.size();
+            let mut pixels = mask.rgba().to_vec();
+            for pixel in pixels.chunks_exact_mut(4) {
+                pixel[..3].copy_from_slice(&rgb);
+            }
+            Bitmap::from_rgba(w, h, pixels).unwrap()
+        })
+    }
+
+    pub fn button_response(self, ui: &mut Ui, label: &str) -> cpui::Response {
+        let mark = self.tinted(ui, ui.theme().foreground);
+        crate::sized_icon_button(ui, &mark, label, ICON, None)
+    }
+
+    pub fn button(self, ui: &mut Ui, label: &str) -> bool {
+        self.button_response(ui, label).clicked()
+    }
 }
 
 // CPUI draws regular button icons 2 px larger than the control font.

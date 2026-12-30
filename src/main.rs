@@ -140,7 +140,13 @@ fn icon_button(ui: &mut Ui, i: I, label: &str) -> Response {
     sized_icon_button(ui, i, label, d::ICON, None)
 }
 
-fn sized_icon_button(ui: &mut Ui, i: I, label: &str, size: i32, hint: Option<&str>) -> Response {
+fn sized_icon_button(
+    ui: &mut Ui,
+    i: impl Into<cpui::IconSource>,
+    label: &str,
+    size: i32,
+    hint: Option<&str>,
+) -> Response {
     let mut theme = d::icon_button_theme(ui.theme(), size);
     theme.control_height = theme.control_height_sm;
     ui.with_theme(theme, |ui| {
@@ -484,7 +490,7 @@ impl Desktop {
                 self.nav.git.open(ui, m);
             }
             if actions::pressed(ui, m, 8) && m.bots_enabled && m.prefs.settings.show_bots {
-                self.nav.open_bots = true;
+                self.nav.select_view(m, workspace::View::Bots);
             }
         }
 
@@ -515,19 +521,14 @@ impl Desktop {
                 });
             chat_panel(ui, m, &mut self.nav, &mut self.chat, modal);
         });
-        if std::mem::take(&mut self.nav.open_bots) {
-            self.chat.bots.open(ui);
-        }
         if preferences {
             self.settings.backdrop(ui);
         }
-        if self.nav.quick.dialog(
-            ui,
-            m,
-            &mut self.inactive,
-            &mut self.nav.git,
-            &mut self.chat.bots,
-        ) {
+        if self
+            .nav
+            .quick
+            .dialog(ui, m, &mut self.inactive, &mut self.nav.git)
+        {
             self.nav.reveal_selection();
         }
         if m.history_dialog(ui) {

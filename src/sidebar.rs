@@ -41,7 +41,6 @@ pub struct Navigation {
     shown_chat: String,
     before_bots: View,
     before_agents: View,
-    pub open_bots: bool,
     pub machines: crate::machines::Panel,
     adding_remote: bool,
     pub git: crate::worktree::Panel,
@@ -65,8 +64,7 @@ pub(crate) fn row_actions(ui: &mut Ui, label: &str, reveal: bool) -> cpui::Respo
         .w(d::SMALL_CONTROL)
         .opacity(alpha)
         .hover(|s| s.opacity(1.))
-        // The ellipsis and plus have wider side bearings than the toolbar glyphs.
-        .children(|ui| crate::sized_icon_button(ui, I::More, label, space::XL, None))
+        .children(|ui| d::Glyph::More.button_response(ui, label))
 }
 
 pub(crate) fn chevron(ui: &mut Ui, expanded: bool) {
@@ -139,9 +137,10 @@ fn project_menu(
     let w = &m.prefs.workspace;
     let busy = m.pending.contains("");
     let new_chat_key = crate::actions::hint(ui, &m.prefs, path, 0);
+    let compose = d::Glyph::Compose.tinted(ui, ui.theme().foreground);
     if ui
         .menu_item(tr!("new-chat"))
-        .icon(I::MessageSquare)
+        .icon(&compose)
         .when_some(new_chat_key, |item, key| item.shortcut(key))
         .disabled(busy)
         .clicked()
@@ -297,34 +296,29 @@ impl Selector {
     }
 }
 
-// Native strokes share a 16 px grid with the other sidebar controls.
+// View icons share a 16 px grid with the other sidebar controls.
 fn view_icon(ui: &mut Ui, view: View) {
+    let mut path = Path::new();
+    match view {
+        View::Spaces => {
+            for (x, y) in [(1.5, 1.5), (9.25, 1.5), (1.5, 9.25), (9.25, 9.25)] {
+                path.rounded_rect(cpui::Rect::new(x, y, 5.25, 5.25), 1.25);
+            }
+        }
+        View::Agents => {
+            for (y, half) in [(3.5, 6.5), (8., 4.5), (12.5, 2.5)] {
+                path.move_to(8. - half, y).line_to(8. + half, y);
+            }
+        }
+        View::Bots => {
+            let mark = d::Glyph::Bot.tinted(ui, ui.theme().foreground);
+            ui.image(&mark).size(d::ICON, d::ICON);
+            return;
+        }
+    }
     ui.canvas(d::ICON, d::ICON)
         .pointer_events_none()
         .paint(move |p| {
-            let mut path = Path::new();
-            match view {
-                View::Spaces => {
-                    for (x, y) in [(1.5, 1.5), (9.25, 1.5), (1.5, 9.25), (9.25, 9.25)] {
-                        path.rounded_rect(cpui::Rect::new(x, y, 5.25, 5.25), 1.25);
-                    }
-                }
-                View::Agents => {
-                    for (y, half) in [(3.5, 6.5), (8., 4.5), (12.5, 2.5)] {
-                        path.move_to(8. - half, y).line_to(8. + half, y);
-                    }
-                }
-                View::Bots => {
-                    path.rounded_rect(cpui::Rect::new(2.5, 4.5, 11., 9.), 2.5);
-                    path.move_to(8., 4.5).line_to(8., 1.5).line_to(6., 1.5);
-                    for x in [5.75, 10.25] {
-                        path.move_to(x, 8.).line_to(x, 10.);
-                    }
-                    for x in [1., 15.] {
-                        path.move_to(x, 8.).line_to(x, 10.);
-                    }
-                }
-            }
             p.stroke_path(
                 &path,
                 StrokeStyle::new(1.35)
@@ -384,53 +378,13 @@ fn new_chat_button(ui: &mut Ui, m: &mut Model) {
     } else {
         hint.as_str()
     };
-    ui.stack().justify_center().items_center().children(|ui| {
-        if ui
-            .button("")
-            .small()
-            .w(d::SMALL_CONTROL)
-            .ghost()
-            .disabled(empty)
-            .aria_label(label)
-            .tooltip(label)
-            .clicked()
-        {
-            m.new_chat();
-        }
-        ui.canvas(d::ICON, d::ICON)
-            .pointer_events_none()
-            .paint(|p| {
-                let mut path = Path::new();
-                path.move_to(8., 3.)
-                    .line_to(4., 3.)
-                    .quad_to(2., 3., 2., 5.)
-                    .line_to(2., 12.)
-                    .quad_to(2., 14., 4., 14.)
-                    .line_to(11., 14.)
-                    .quad_to(13., 14., 13., 12.)
-                    .line_to(13., 8.);
-                path.move_to(6.25, 9.75)
-                    .line_to(6.75, 7.25)
-                    .line_to(12., 2.)
-                    .quad_to(13., 1., 14., 2.)
-                    .quad_to(15., 3., 14., 4.)
-                    .line_to(8.75, 9.25)
-                    .close();
-                let stroke = StrokeStyle::new(1.3)
-                    .cap(LineCap::Round)
-                    .join(LineJoin::Round);
-                let t = p.theme();
-                p.stroke_path(
-                    &path,
-                    stroke,
-                    if empty {
-                        t.muted_foreground.alpha(0.5)
-                    } else {
-                        t.foreground
-                    },
-                );
-            });
-    });
+    if ui
+        .row()
+        .disabled(empty)
+        .children(|ui| d::Glyph::Compose.button(ui, label))
+    {
+        m.new_chat();
+    }
 }
 
 pub(crate) fn groups() -> [&'static str; 5] {
@@ -1015,8 +969,7 @@ impl Navigation {
                 if follow {
                     m.compose_key().clone_into(&mut self.shown_chat);
                 }
-                self.bots
-                    .show(ui, m, &mut self.open_bots, &mut self.close_agent, follow);
+                self.bots.show(ui, m, &mut self.close_agent, follow);
             }
         });
     }
@@ -1068,7 +1021,7 @@ impl Navigation {
         self.folded.retain(|(filter, _)| filter.is_none());
     }
 
-    fn select_view(&mut self, m: &mut Model, view: View) {
+    pub(crate) fn select_view(&mut self, m: &mut Model, view: View) {
         m.prefs.settings.view = view;
         self.reveal_selection();
         m.prefs.collapsed = false;

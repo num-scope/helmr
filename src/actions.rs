@@ -152,7 +152,7 @@ pub const BINDINGS: [Binding; 10] = [
     ),
     (|| tr!("open-in-external-editor"), "⇧E"),
     (|| tr!("git-worktrees"), "⇧G"),
-    (|| tr!("manage-bots"), "⇧J"),
+    (|| tr!("open-bots-sidebar"), "⇧J"),
     (|| tr!("search"), "K"),
 ];
 

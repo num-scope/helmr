@@ -65,9 +65,10 @@ pub(super) fn actions(ui: &mut Ui, bot: &Preset) -> Option<Intent> {
     if ui.menu_item(tr!("open-main-chat")).icon(I::Home).clicked() {
         action = Some(Intent::Home(bot.clone()));
     }
+    let compose = d::Glyph::Compose.tinted(ui, ui.theme().foreground);
     if ui
         .menu_item(tr!("new-task"))
-        .icon(I::Plus)
+        .icon(&compose)
         .disabled(bot.paused)
         .clicked()
     {
@@ -237,12 +238,7 @@ impl ResultSearch {
     }
 }
 
-pub(super) fn directory(
-    ui: &mut Ui,
-    m: &Model,
-    search: &mut ResultSearch,
-    pick: bool,
-) -> Option<Intent> {
+pub(super) fn directory(ui: &mut Ui, m: &Model, search: &mut ResultSearch) -> Option<Intent> {
     let mut action = None;
     let t = ui.theme();
     ui.row()
@@ -275,7 +271,7 @@ pub(super) fn directory(
         .bots
         .iter()
         .filter(|b| {
-            if pick && (b.paused || check(b, m).is_err()) {
+            if b.paused || check(b, m).is_err() {
                 return false;
             }
             let text = format!("{} {} {}", b.name, b.group, editor::summary(m, b)).to_lowercase();
@@ -286,7 +282,7 @@ pub(super) fn directory(
     if matches.is_empty() {
         ui.text(if m.bots.is_empty() {
             tr!("no-bots-yet")
-        } else if pick && query.is_empty() {
+        } else if query.is_empty() {
             tr!("bot-list-unavailable")
         } else {
             tr!("no-matching-bots")
@@ -305,8 +301,7 @@ pub(super) fn directory(
                 ui.key(&bot.id, |ui| {
                     let active = search.next();
                     let focus = crate::motion::state(ui, "active", active);
-                    let mut clicked = false;
-                    let (open, row) = ui
+                    let (_, row) = ui
                         .row()
                         .w_fill()
                         .h(d::DETAIL_ROW)
@@ -336,51 +331,28 @@ pub(super) fn directory(
                             {
                                 sidebar::compact_status(ui, crate::group(job, &m.prefs));
                             }
-                            if pick
-                                && let Some(activity) =
-                                    by_bot.get(bot.id.as_str()).and_then(|jobs| workload(jobs))
+                            if let Some(activity) =
+                                by_bot.get(bot.id.as_str()).and_then(|jobs| workload(jobs))
                             {
                                 ui.text(activity).type_style(d::CAPTION).muted();
-                            } else if bot.paused || bot.every_minutes > 0 {
-                                let status = if bot.paused {
-                                    tr!("paused")
-                                } else if bot.last_error.is_some() {
+                            } else if bot.every_minutes > 0 {
+                                let status = if bot.last_error.is_some() {
                                     tr!("task-failed")
                                 } else {
                                     editor::interval(bot)
                                 };
                                 ui.text(status).type_style(d::CAPTION).muted();
                             }
-                            if pick {
-                                if m.delegate_target()
-                                    .map(|d| &d.bot)
-                                    .or_else(|| m.choice())
-                                    .is_some_and(|b| b.id == bot.id)
-                                {
-                                    ui.icon(I::Check).size(d::ICON).text_color(t.accent);
-                                }
-                                return false;
+                            if m.delegate_target()
+                                .map(|d| &d.bot)
+                                .or_else(|| m.choice())
+                                .is_some_and(|b| b.id == bot.id)
+                            {
+                                ui.icon(I::Check).size(d::ICON).text_color(t.accent);
                             }
-                            if icon(ui, I::Checklist, tr!("view-chats-and-tasks")) {
-                                action = Some(Intent::Jobs(bot.clone()));
-                                clicked = true;
-                            }
-                            let menu = crate::icon_button(ui, I::More, tr!("bot-actions"));
-                            ui.dropdown_menu(&menu)
-                                .align(cpui::Align::End)
-                                .children(|ui| {
-                                    if let Some(intent) = actions(ui, bot) {
-                                        action = Some(intent);
-                                    }
-                                })
-                                .is_some()
                         });
-                    if !clicked && !open && search.picked(ui, &row, active) {
-                        action = Some(if pick {
-                            Intent::Use(bot.clone())
-                        } else {
-                            Intent::Edit(bot.clone())
-                        });
+                    if search.picked(ui, &row, active) {
+                        action = Some(Intent::Use(bot.clone()));
                     }
                 });
             }
@@ -411,9 +383,10 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
                     .type_style(d::CAPTION)
                     .muted();
             });
+            let compose = d::Glyph::Compose.tinted(ui, t.accent_foreground);
             if ui
                 .button(tr!("new-task"))
-                .icon(I::Plus)
+                .icon(&compose)
                 .small()
                 .primary()
                 .disabled(bot.paused)
@@ -424,7 +397,7 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
             if icon(ui, I::Edit, tr!("edit-bot")) {
                 action = Some(Intent::Edit(bot.clone()));
             }
-            let menu = crate::icon_button(ui, I::More, tr!("bot-actions"));
+            let menu = d::Glyph::More.button_response(ui, tr!("bot-actions"));
             ui.dropdown_menu(&menu)
                 .align(cpui::Align::End)
                 .children(|ui| {

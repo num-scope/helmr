@@ -36,7 +36,9 @@ struct Entry {
     target: Target,
 }
 
-fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -> Vec<Entry> {
+fn entries(ui: &mut Ui, m: &Model, peers: &HashMap<String, Model>, query: &str) -> Vec<Entry> {
+    let t = ui.theme();
+    let dark = t.is_dark();
     let lower = query.to_lowercase();
     let words = lower.split_whitespace().collect::<Vec<_>>();
     let mut result = Vec::new();
@@ -182,7 +184,7 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
                             tr!("main-chat")
                         }
                     ),
-                    icon: agent::icon(&b.provider, dark),
+                    icon: bot::avatar_icon(b, dark),
                     label: tr!("bots").into(),
                     target: Target::Bot(b.id.clone()),
                 },
@@ -191,12 +193,18 @@ fn entries(m: &Model, peers: &HashMap<String, Model>, query: &str, dark: bool) -
         }
     }
     for (i, icon) in [
-        (0, I::MessageSquare.into()),
+        (
+            0,
+            IconSource::Bitmap(d::Glyph::Compose.tinted(ui, t.muted_foreground)),
+        ),
         (7, I::GitFork.into()),
         (4, actions::Project::Copy.icon(&m.prefs)),
         (5, actions::Project::Folder.icon(&m.prefs)),
         (6, actions::Project::Editor.icon(&m.prefs)),
-        (8, I::MessageSquare.into()),
+        (
+            8,
+            IconSource::Bitmap(d::Glyph::Bot.tinted(ui, t.muted_foreground)),
+        ),
     ] {
         if (i == 8 && !(m.bots_enabled && m.prefs.settings.show_bots))
             || (!m.prefs.host.is_empty() && matches!(i, 5 | 6))
@@ -235,7 +243,6 @@ impl Palette {
         m: &mut Model,
         peers: &mut HashMap<String, Model>,
         git: &mut worktree::Panel,
-        bots: &mut bot::Panel,
     ) -> bool {
         let mut pick = None;
         ui.dialog(DIALOG).title(tr!("search")).children(|ui| {
@@ -259,7 +266,7 @@ impl Palette {
             if changed {
                 self.selected = 0;
             }
-            let rows = entries(m, peers, self.query.trim(), t.is_dark());
+            let rows = entries(ui, m, peers, self.query.trim());
             let n = rows.len();
             let page = (((ui.window_size().1 - 216.) / d::DETAIL_ROW as f32) as usize).clamp(3, 7);
             if n == 0 {
@@ -345,7 +352,7 @@ impl Palette {
                 | Target::Project(..)
                 | Target::Worktree(..)
                 | Target::Bot(..)
-                | Target::Command(0)
+                | Target::Command(0 | 8)
         );
         match target {
             Target::Chat(host, id) => {
@@ -373,7 +380,11 @@ impl Palette {
             }
             Target::Command(0) => m.new_chat(),
             Target::Command(7) => git.open(ui, m),
-            Target::Command(8) => bots.open(ui),
+            Target::Command(8) => {
+                m.prefs.settings.view = View::Bots;
+                m.prefs.collapsed = false;
+                m.prefs.save();
+            }
             Target::Command(index) => {
                 let action = match index {
                     4 => actions::Project::Copy,

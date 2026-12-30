@@ -16,7 +16,6 @@ impl Rail {
         &mut self,
         ui: &mut Ui,
         m: &mut Model,
-        open: &mut bool,
         close: &mut sidebar::close::CloseAgent,
         follow: bool,
     ) {
@@ -144,18 +143,6 @@ impl Rail {
                         }
                     }
                 });
-                ui.spacer();
-                let mut theme = ui.theme();
-                theme.spacing = d::SIDEBAR_ICON_INSET as f32 / 1.25;
-                if ui.with_theme(theme, |ui| {
-                    ui.button(tr!("manage"))
-                        .aria_label(tr!("manage-bots"))
-                        .ghost()
-                        .small()
-                        .clicked()
-                }) {
-                    *open = true;
-                }
             });
         let mut ordered: Vec<_> = m
             .bots
@@ -314,15 +301,6 @@ impl Rail {
                                         })
                                         .map(|s| crate::group(s, &m.prefs))
                                         .filter(|g| *g < 4);
-                                    if reveal {
-                                        if bot.paused {
-                                            if icon(ui, I::Play, tr!("resume-bot")) {
-                                                selected = Some(Intent::Toggle(bot.clone()));
-                                            }
-                                        } else if icon(ui, I::Plus, tr!("new-task")) {
-                                            selected = Some(Intent::Task(bot.clone()));
-                                        }
-                                    }
                                     let menu = ui
                                         .stack()
                                         .size(d::SMALL_CONTROL, d::SMALL_CONTROL)
@@ -343,6 +321,15 @@ impl Rail {
                                             }
                                             menu
                                         });
+                                    if reveal {
+                                        if bot.paused {
+                                            if icon(ui, I::Play, tr!("resume-bot")) {
+                                                selected = Some(Intent::Toggle(bot.clone()));
+                                            }
+                                        } else if d::Glyph::Compose.button(ui, tr!("new-task")) {
+                                            selected = Some(Intent::Task(bot.clone()));
+                                        }
+                                    }
                                     ui.dropdown_menu(&menu)
                                         .side(cpui::Side::Right)
                                         .children(|ui| {

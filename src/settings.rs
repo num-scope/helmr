@@ -353,16 +353,25 @@ impl Panel {
                             .gap(space::XXS)
                             .children(|ui| {
                                 for section in results {
-                                    let icon = match section {
-                                        Section::General => I::Settings,
-                                        Section::Appearance => I::Sun,
-                                        Section::Keys => I::Keyboard,
-                                        Section::Alerts => I::Bell,
-                                        Section::Network => I::Globe,
-                                        Section::Updates => I::Refresh,
-                                        Section::Agents => I::Cpu,
-                                        Section::Bots => I::MessageSquare,
-                                        Section::Machines => I::Server,
+                                    let icon: cpui::IconSource = match section {
+                                        Section::General => I::Settings.into(),
+                                        Section::Appearance => I::Sun.into(),
+                                        Section::Keys => I::Keyboard.into(),
+                                        Section::Alerts => I::Bell.into(),
+                                        Section::Network => I::Globe.into(),
+                                        Section::Updates => I::Refresh.into(),
+                                        Section::Agents => I::Cpu.into(),
+                                        Section::Bots => {
+                                            let color = if section == self.section {
+                                                selected.foreground
+                                            } else {
+                                                t.muted_foreground
+                                            };
+                                            cpui::IconSource::Bitmap(
+                                                d::Glyph::Bot.tinted(ui, color),
+                                            )
+                                        }
+                                        Section::Machines => I::Server.into(),
                                     };
                                     ui.key(section, |ui| {
                                         let theme =
@@ -493,50 +502,45 @@ impl Panel {
                                     }
                                     agents::show(ui, m, entering);
                                 }
-                                Section::Bots => self.bots(ui, m, nav),
+                                Section::Bots => bots(ui, m),
                             }
                         });
                 });
             });
         });
     }
+}
 
-    fn bots(&mut self, ui: &mut Ui, m: &mut Model, nav: &mut Navigation) {
-        detail_row(
-            ui,
-            tr!("enable-host-bots"),
-            tr!("disable-bots-hint"),
-            |ui| {
-                let mut enabled = m.bots_enabled;
-                if m.online && !m.saving_bot {
-                    switch(ui, &mut enabled, tr!("enable-bots"));
-                    if enabled != m.bots_enabled {
-                        m.bot_error.clear();
-                        m.saving_bot = m.submit(helmr_protocol::Command::BotEnable { enabled });
-                    }
-                } else {
-                    ui.text(if m.online {
-                        tr!("bot-saving")
-                    } else {
-                        tr!("disconnected")
-                    })
-                    .muted();
+fn bots(ui: &mut Ui, m: &mut Model) {
+    detail_row(
+        ui,
+        tr!("enable-host-bots"),
+        tr!("disable-bots-hint"),
+        |ui| {
+            let mut enabled = m.bots_enabled;
+            if m.online && !m.saving_bot {
+                switch(ui, &mut enabled, tr!("enable-bots"));
+                if enabled != m.bots_enabled {
+                    m.bot_error.clear();
+                    m.saving_bot = m.submit(helmr_protocol::Command::BotEnable { enabled });
                 }
-            },
-        );
-        if !m.bot_error.is_empty() {
-            hint(ui, &m.bot_error);
-        }
-        if m.bots_enabled {
-            row(ui, tr!("show-bots-hint"), |ui| {
-                switch(ui, &mut m.prefs.settings.show_bots, tr!("show-bots"));
-            });
-            if ui.button(tr!("manage-bots")).outline().small().clicked() {
-                nav.open_bots = true;
-                self.dismiss = true;
-                ui.waker().wake();
+            } else {
+                ui.text(if m.online {
+                    tr!("bot-saving")
+                } else {
+                    tr!("disconnected")
+                })
+                .muted();
             }
-        }
+        },
+    );
+    if !m.bot_error.is_empty() {
+        hint(ui, &m.bot_error);
+    }
+    if m.bots_enabled {
+        row(ui, tr!("show-bots-hint"), |ui| {
+            switch(ui, &mut m.prefs.settings.show_bots, tr!("show-bots"));
+        });
     }
 }
 
