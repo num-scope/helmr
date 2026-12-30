@@ -13,9 +13,10 @@ pub(super) mod client {
     pub use helmr_client::Update;
     use helmr_protocol::Command;
     pub struct Client {
-        replies: std::sync::mpsc::Sender<Update>,
+        pub(super) replies: std::sync::mpsc::Sender<Update>,
         pub inbox: std::sync::mpsc::Receiver<Update>,
-        pub message: std::cell::RefCell<Option<String>>,
+        pub message: std::cell::RefCell<Option<Command>>,
+        pub accept_sends: bool,
     }
     impl Client {
         pub fn start(_: String, _: impl Fn()) -> Self {
@@ -24,6 +25,7 @@ pub(super) mod client {
                 replies,
                 inbox,
                 message: Default::default(),
+                accept_sends: false,
             }
         }
         pub fn install_and_connect(_: InstallRequest, _: impl Fn()) -> Self {
@@ -53,8 +55,9 @@ pub(super) mod client {
                     .send(Update::Reply(Box::new(command), reply))
                     .is_ok();
             }
-            if let Command::Send { text, .. } = command {
-                self.message.replace(Some(text));
+            if matches!(command, Command::Send { .. }) {
+                self.message.replace(Some(command));
+                return self.accept_sends;
             }
             false
         }
@@ -735,7 +738,9 @@ fn quote_and_cancel_delegation_preserves_draft() {
         .push_shortcut(cpui::Shortcut::new(cpui::Key::Enter));
     frame(&mut ctx, &mut app, &mut surface);
     let m = app.desktop.model.as_ref().unwrap();
-    let sent = m.client.message.take().unwrap();
+    let helmr_protocol::Command::Send { text: sent, .. } = m.client.message.take().unwrap() else {
+        unreachable!()
+    };
     assert_eq!(sent, format!("检查一下\n\n> {body}"));
     // The scene client rejects sends, so the draft is still recoverable.
     assert_eq!(m.quotes["demo"].1, body);
@@ -750,6 +755,97 @@ fn quote_and_cancel_delegation_preserves_draft() {
     assert!(bounds(&ctx, body).y1 <= bounds(&ctx, "检查一下").y0);
     gesture(&mut ctx, &mut app, &mut surface, tr!("expand-quote"), false);
     assert!(bounds(&ctx, &format!("{body}\n第二行")).y1 <= bounds(&ctx, "检查一下").y0);
+}
+
+#[test]
+fn inline_answers_steer_without_consuming_the_composer() {
+    use helmr_protocol::{Command, Kind, Response};
+
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({
+                "status":"working", "draft":"草稿", "items":[
+                    {"kind":"assistant","meta":{"delivery":"async","questions":[
+                        {"id":"0","question":"第一题\n补充说明","prefill":"回答一"},
+                        {"id":"1","question":"第二题","prefill":"回答二"}
+                    ]}}
+                ]
+            }),
+            false,
+        ),
+        preferences: false,
+    };
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(960., 720., 1.).unwrap();
+    for _ in 0..4 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    let m = app.desktop.model.as_mut().unwrap();
+    let question = m.timelines["demo"].items[0].clone();
+    m.quotes
+        .insert("demo".into(), ("other".into(), "引用".into()));
+    m.files.insert("demo".into(), vec!["草稿附件".into()]);
+    m.answer(&question, "");
+    assert!(m.answers.has_drafts());
+    assert!(!m.pending.contains("demo"));
+
+    m.client.accept_sends = true;
+    m.answer(&question, "");
+    let cmd = m.client.message.take().unwrap();
+    let Command::Send {
+        session,
+        mode,
+        turn_id,
+        text,
+        attachments,
+        ..
+    } = &cmd
+    else {
+        unreachable!()
+    };
+    assert_eq!(session, "demo");
+    assert_eq!(mode, "steer");
+    assert_eq!(turn_id.as_deref(), Some("T"));
+    assert!(attachments.is_empty());
+    assert_eq!(text, "> 第一题\n> 补充说明\n\n回答一\n\n> 第二题\n\n回答二");
+    m.answer(&question, "");
+    assert!(m.client.message.take().is_none());
+    let mut reply = question;
+    reply.id = "reply".into();
+    reply.kind = Kind::User;
+    reply.meta = json!({"steer":true});
+    reply.text.clone_from(text);
+    m.timelines.get_mut("demo").unwrap().items.push(reply);
+    m.client
+        .replies
+        .send(client::Update::Reply(
+            Box::new(cmd),
+            Response {
+                id: Value::Null,
+                ok: true,
+                result: Some(json!({"steering":true,"item_id":"reply"})),
+                error: None,
+            },
+        ))
+        .unwrap();
+    m.poll();
+    assert!(!m.answers.has_drafts());
+    assert!(!m.pending.contains("demo"));
+    assert_eq!(m.drafts["demo"], "草稿");
+    assert_eq!(m.quotes["demo"].1, "引用");
+    assert_eq!(m.files["demo"], ["草稿附件"]);
+
+    for _ in 0..4 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    let tree = ctx.accessibility();
+    let labels = tree
+        .nodes
+        .iter()
+        .filter_map(|(_, n)| n.label().or_else(|| n.value()));
+    for text in [tr!("answered"), "第一题", "回答一", "第二题", "回答二"] {
+        assert!(labels.clone().any(|label| label == text), "{text}");
+    }
 }
 
 #[test]
