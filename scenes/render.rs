@@ -856,3 +856,53 @@ fn render() {
         println!("Rendered {id}");
     }
 }
+
+#[test]
+fn chats_keep_drafts_across_views_and_group_different_days() {
+    use workspace::View;
+    let mut app = Preview {
+        desktop: desktop(&json!({}), false),
+        preferences: false,
+    };
+    let m = app.desktop.model.as_mut().unwrap();
+    m.select("demo".into());
+    app.desktop.nav.select_view(m, View::Chats);
+    assert!(m.prefs.in_chat && m.prefs.folder.is_empty());
+    let draft = m.compose_key().to_string();
+    assert!(!draft.is_empty());
+    m.drafts.insert(draft.clone(), "hello".into());
+    app.desktop.nav.select_view(m, View::Spaces);
+    assert_eq!(m.prefs.selected, "demo");
+    app.desktop.nav.select_view(m, View::Chats);
+    assert_eq!(m.compose_key(), draft);
+    for day in ["2026-12-29", "2026-12-30"] {
+        m.summaries.insert(
+            day.into(),
+            Summary {
+                chat: true,
+                id: day.into(),
+                cwd: format!("/tmp/Helmr/{day}"),
+                ..m.summaries["demo"].clone()
+            },
+        );
+    }
+    m.select("2026-12-29".into());
+    assert!(m.prefs.includes_tab(&m.summaries["2026-12-30"]));
+    assert!(!m.prefs.includes_tab(&m.summaries["demo"]));
+    app.desktop.nav.select_view(m, View::Spaces);
+    app.desktop.nav.select_view(m, View::Chats);
+    assert_eq!(m.prefs.folder, "/tmp/Helmr/2026-12-29");
+    m.new_chat();
+    assert!(m.prefs.folder.is_empty());
+    assert_ne!(m.compose_key(), draft);
+    assert_eq!(m.drafts[&draft], "hello");
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    for _ in 0..3 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    assert_eq!(
+        app.desktop.model.as_ref().unwrap().prefs.settings.view,
+        View::Chats
+    );
+}
