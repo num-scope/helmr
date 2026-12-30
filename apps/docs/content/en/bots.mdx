@@ -1,5 +1,5 @@
 ---
-title: Bots and schedules
+title: Bots and automations
 description: Save reusable instructions, an agent, and a working project as a bot.
 icon: Bot
 ---
@@ -29,7 +29,7 @@ Do not visit external sites or edit files.
 | Testing and UX | **Regression testing** verifies existing behavior. **UI review** checks window sizes, themes and keyboard navigation. |
 | Releases and maintenance | **Docs audit** checks instructions against the code, **Release checks** identifies blockers and **Project brief** summarizes progress with sources. |
 
-Search by task. For example, “build diagnostics” finds **Debugging** and “API review” finds **Code review**. Use the arrow keys and press Enter to view details. The example message is never sent automatically.
+Search by task. For example, “build diagnostics” finds **Debugging** and “API review” finds **Code review**. Use the arrow keys and press Enter to view details. Use **Copy example** to try a prompt. When creating a bot, choose **Set up automation after saving** to open the rule editor next.
 
 **Docs audit** and **Project brief** include suggested weekly tasks. Scheduling starts off. The limits in each template guide the bot's behavior. Agent settings control actual permissions.
 
@@ -38,37 +38,89 @@ For occasional work such as refactoring advice, architecture tours, requirements
 ## Chat with a bot
 
 - In the **Bots** sidebar, click a bot to open or resume its main chat. To start a separate task, hover over the bot and click the **New task** icon on the far right.
-- Click the three dots to the left of **New task** to view tasks or edit, pause, or delete the bot.
+- Click the three dots to the left of **New task** to open **Chats and tasks** for that bot or to edit, pause or delete it.
 - In a new chat, type `@` followed by a bot's name or use `/bot` to select a bot. Follow-up messages stay in the same task.
 - To keep an existing draft, put `/bot` and a space before the text and run the command. Before sending, you can run `/bot` again and choose **Switch to regular chat**.
 
 ## Delegate from a chat
 
 1. To include part of a message, select the text and click **Quote**. Choose a bot with `@` or `/bot`. To include an entire code block or the changes from a turn, use the delegation button in the corresponding toolbar.
-2. Check the bot, project, draft and attachments. Add instructions and click **Delegate**. Helmr asks you to confirm a different working folder. Clicking **Cancel** before delegation keeps the draft, quote and attachments. The bot receives only this draft, the selected quote and attachments, along with its own instructions and memory.
-3. Continue the original chat while the task runs. Use the task card to review approvals, answer questions or stop that task. Click **Open task** for its full history. Return to the source chat from the top of the task.
+2. Check the bot, project, draft and attachments. Add instructions and click **Delegate**. Helmr asks you to confirm a different working folder. Clicking **Cancel** before delegation keeps the draft, quote and attachments. The bot receives only this draft, the selected quote and attachments, along with its own instructions.
+3. Continue the original chat while the task runs. Use the task card to review approvals, answer questions or stop that task. Click **Open chat** for its full history. Return to the source chat from the top of the task.
 4. Click **Quote result** to append the reply to your draft. Edit it before sending or choose another bot to continue the work.
 
 If a turn fails, click **Retry** at the bottom right of the card or use the retry icon below the error in the task chat. Helmr resends that turn’s request and attachments in the same task and keeps your current draft. If the session has failed, **Retry in new task** sends the request to the same bot in the original project. Check for any changes the previous attempt made before retrying.
 
 Links between tasks and their source chats are saved on this computer, separately for each host. When you reconnect or reopen the app, Helmr checks pending deliveries with the host without resending them. If completion notifications are on, you’ll also get a reminder for tasks that finished while you were away. Other clients can still open the independent chat from the bot’s task list.
 
-## Save long-term memory
+## Create an automation
 
-Put recurring context in **Long-term memory**, such as “The docs root is docs and the site is published under /docs/.” Include task-specific details in the chat.
+Update Core on the execution host and create at least one bot. The Bots sidebar offers **Needs you**, **All tasks**, and **Automations**. Each bot can own several automations. New sessions use the bot instructions, project guidance, and task details. Existing conversations are preserved. Older memory fields no longer feed new sessions.
+
+1. Send `/automation inspect docs every Friday at 16:00` to preview an editable rule. Choose **Back** to keep your original request and ask a bot to plan it. Use `/automation` on its own or open **Automations → New automation** to pick a bot and project first.
+2. **Preview** recognizes common English and Chinese time and event phrases locally. Verify the trigger, time zone, execution mode, instructions, and next three runs. Unrecognized dates can fall back to a default time.
+3. For multiple repositories, dependencies, or complex schedules, select **Plan with bot**. This runs a read-only model session with the request and the names of bots and projects. Open the task, choose **Use plan**, and review it before saving or running it.
+4. Open a row to edit it. Use the switch to pause or enable it and the play button to run it now. The **More** menu contains run history and deletion. Filter by status, retry, or open sessions from **All tasks**. Running a rule manually asks for confirmation and bypasses scheduled prechecks. You can run a paused rule once. If a bot assigned to any step is paused, automatic and manual runs are both blocked.
 
 <Callout type="warn">
-  The host stores bot settings and session logs in plain text. Keep tokens, passwords, and private keys out of memory, instructions, and messages.
+  Runs can use model credits. The host stores settings, event excerpts, and sessions in plain text. Keep secrets out of messages and payloads. Read-only runs require a compatible provider such as Codex or Pi.
 </Callout>
 
-## Schedule tasks
+Choose **Keep draft** and resume editing from the list. Helmr keeps multiple drafts per host in the current window until you quit. Use the numbered menu to switch drafts. You can undo a discard or restore text replaced by an example. Press Escape to go back or click a chat tab to return to a conversation.
 
-Select a fixed project, enable scheduling, describe the task, and choose an hourly, daily, or weekly interval. Turn scheduling off for manual use.
+## Set a schedule
 
-Check the run history under **Chats and tasks**. The host service keeps scheduling work after the desktop window closes. The host must stay available, and runs may incur model charges.
+Run once, hourly, daily, on weekdays, on selected weekdays, or on a day of the month. Use an IANA time zone, such as `America/New_York`. **Custom** accepts five-field cron and a subset of RRULE.
+
+- `30 8 * * 1-5` runs at 08:30 Monday to Friday, including holidays.
+- `RRULE:FREQ=WEEKLY;BYDAY=MO,FR;BYHOUR=9;BYMINUTE=30` runs at 09:30 on Monday and Friday. Hourly, daily, and weekly frequencies are supported. Weekly requires BYDAY.
+- `ONCE 2027-03-01 10:00` runs once. Choose a future date to reactivate an expired rule.
+
+Core continues after you close the desktop. Missed runs coalesce into one when the host returns. Overlapping runs of a rule are skipped by default, with an option to queue them. The commit precheck establishes a baseline on its first run and then compares the latest commit for a Git path in the first project, or HEAD if the path is blank. Older interval schedules remain available in the bot editor until disabled.
+
+## Events and inspections
+
+- **Turn with changes / Turn failed** reads a diff or error excerpt from a regular project session in the first project. Filter by text if needed. Bot sessions cannot retrigger these rules.
+- **New Git commit / File changed** samples the first project about every 30 seconds. The first sample sets a baseline. For files, specify one project-relative path. Helmr compares file size and modification time. Several changes may coalesce.
+- **Client reconnected** fires when a client subscribes again after the last session watcher disconnected from a running host.
+- **After automation** receives a result excerpt after the selected rule succeeds. Completion rules cannot trigger another completion rule.
+- **Inspect periodically** runs read-only. The model is asked to return `NO_FINDINGS` when nothing needs attention. Recently repeated results from the same rule are suppressed. Use **Remove from inbox** to clear a finding. You can undo this action.
+
+## Multi-repository plans and handoffs
+
+**Needs you** also lists bot sessions waiting for approval or answers. **All tasks** includes independent sessions across bots. From a rule’s run history, open a task and then a chat. Choose **Back to task** to return to the same detail view.
+
+Choose **All tasks → New plan** and set the bot, project, and execution mode. Add steps in other repositories on the same host. Each step depends on the previous one by default. Clear dependencies to run in parallel. Each step receives result excerpts from its dependencies. Bots pinned to a project can only work on that project. Pausing blocks new steps. Stop active sessions separately.
+
+New worktrees start at HEAD. Manual plans and fixes can copy local tracked edits. Review the worktree diff before applying changes to the original folder. Only tracked patches up to 64 KiB are supported. HEAD must match, and tracked files at the destination must be clean. Helmr does not stage, commit or push. Worktrees remain available for review and cleanup in the worktree manager.
+
+A repair runs in a new worktree for the selected step’s project. It includes only that step’s result by default. Select any additional results explicitly and review the attached text. A result may itself refer to earlier work. You can return to the source task from the new task.
+
+Choose **Reassign** on a step. Pick another bot or yourself, then add handoff notes. Assigning to yourself pauses work. A bot continues in a fresh session under the same task, with the worktree, previous sessions, results and notes preserved. Complete or stop an active turn first. You cannot reassign a step after a dependent step starts. Use **Track task** to bring an existing independent bot conversation into the task list.
+
+## Webhooks
+
+Webhooks are off by default. Create an owner-only `webhooks.json` beside `bots.json` on the execution host and restart Core. For inbound only, omit `outbound`. For outbound only, omit `listen` and `secret`. Replace the placeholder with a random secret of at least 32 bytes and use your own HTTPS endpoint.
+
+```json
+{
+  "listen": "127.0.0.1:7819",
+  "secret": "<replace-with-a-random-secret>",
+  "outbound": "https://example.com/helmr/status"
+}
+```
+
+**Inbound** listens only on loopback. Copy `/hooks/<rule ID>` from the saved rule. Provide your own HTTPS reverse proxy or tunnel for remote services. The listener allows 60 connections per minute.
+
+POST JSON with a nonempty string `id`, up to 12,000 bytes. Recent event IDs are deduplicated per rule. Include both headers.
+
+- `X-Helmr-Timestamp` contains Unix seconds, within 300 seconds of the host clock.
+- `X-Helmr-Signature` contains the standard Base64 encoding of HMAC-SHA256. Sign the timestamp, a period, the rule ID, a period, and the original request bytes, using the configured secret as raw text.
+
+HTTP 202 indicates acceptance or a recent duplicate. HTTP 400 indicates rejection. The payload is reference data for the configured read-only job. Restart Core after rotating the secret.
+
+**Outbound** must be enabled on the rule. Only `task`, `rule`, `status`, and `attention` are sent over HTTPS. Redirects are disabled. Failed deliveries appear in **Needs you**.
 
 ## Pause or delete
 
-- **Pause** prevents new tasks and allows active runs to finish. Resuming starts the interval again from the current time.
-- **Delete** removes the configuration, memory, and schedule. Existing chats remain.
-- Hiding bots in settings leaves schedules active. Pause the bot or disable its schedule to stop new runs.
+Pausing a bot blocks new work while active sessions continue. Deleting a bot removes its automations and dependent completion rules, preserving existing chats. Hiding bots does not stop schedules.
