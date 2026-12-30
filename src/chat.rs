@@ -248,7 +248,14 @@ impl Chat {
                                     let view = &m.timelines[&key];
                                     let blocking = item.meta["blocking"] != false;
                                     if let Some(event) = ui.key(&item.id, |ui| {
-                                        action(ui, &mut m.answers, view, m.online, &m.pending)
+                                        action(
+                                            ui,
+                                            &mut m.answers,
+                                            view,
+                                            m.online,
+                                            &m.pending,
+                                            RequestPlacement::Composer,
+                                        )
                                     }) {
                                         event.apply(m);
                                     }
@@ -1317,12 +1324,29 @@ impl Chat {
     }
 }
 
+enum RequestPlacement {
+    Composer,
+    Task,
+}
+
+// Keep the right-hand actions aligned while letting longer translations grow.
+fn task_button(ui: &mut Ui, label: &str, icon: Option<I>, disabled: bool) -> bool {
+    ui.row().min_w(88).children(|ui| {
+        let button = ui.button(label).small().w_fill().disabled(disabled);
+        match icon {
+            Some(icon) => button.icon(icon).outline().clicked(),
+            None => button.primary().clicked(),
+        }
+    })
+}
+
 fn action(
     ui: &mut Ui,
     answers: &mut questions::Answers,
     view: &crate::state::Timeline,
     online: bool,
     pending: &HashSet<String>,
+    placement: RequestPlacement,
 ) -> Option<tasks::Event> {
     let mut requests = view
         .items
@@ -1337,7 +1361,7 @@ fn action(
     let item = *requests.get(index)?;
     let disabled = !online || !view.synced || pending.contains(&item.id);
     let (result, next) = ui.key(&item.id, |ui| {
-        request_card(ui, answers, item, disabled, index, count)
+        request_card(ui, answers, item, disabled, index, count, placement)
     });
     if next {
         ui.local_mut("request", String::new, |id| {
@@ -1355,16 +1379,18 @@ fn request_card(
     disabled: bool,
     index: usize,
     count: usize,
+    placement: RequestPlacement,
 ) -> (Option<tasks::Event>, bool) {
     let t = ui.theme();
     let mut result = None;
     let mut next = false;
+    let embedded = matches!(placement, RequestPlacement::Task);
     ui.column()
         .w_fill()
-        .p(space::LG)
         .gap(space::MD)
-        .rounded(radius::PANEL)
-        .bg(t.muted)
+        .when(!embedded, |panel| {
+            panel.p(space::LG).rounded(radius::PANEL).bg(t.muted)
+        })
         .children(|ui| {
             ui.row()
                 .w_fill()
@@ -1392,15 +1418,11 @@ fn request_card(
                             .icon_end(I::ChevronRight)
                             .clicked();
                     }
-                    ui.spacer();
-                    if ui
-                        .button(tr!("stop-task"))
-                        .small()
-                        .ghost()
-                        .disabled(disabled)
-                        .clicked()
-                    {
-                        result = Some(tasks::Event::Stop(item.session.clone()));
+                    if !embedded {
+                        ui.spacer();
+                        if task_button(ui, tr!("stop-task"), Some(I::Stop), disabled) {
+                            result = Some(tasks::Event::Stop(item.session.clone()));
+                        }
                     }
                 });
             let max_height = (ui.window_size().1 * 0.32).clamp(80., 240.);
@@ -1448,18 +1470,20 @@ fn request_card(
                     .children(|ui| {
                         if ui
                             .button(tr!("deny"))
+                            .when(embedded, |button| button.small())
                             .outline()
                             .disabled(disabled)
                             .clicked()
                         {
                             result = Some(tasks::Event::Answer(item.clone(), "decline"));
                         }
-                        if ui
-                            .button(tr!("allow-once"))
-                            .primary()
-                            .disabled(disabled)
-                            .clicked()
-                        {
+                        let allow = tr!("allow-once");
+                        let approved = if embedded {
+                            task_button(ui, allow, None, disabled)
+                        } else {
+                            ui.button(allow).primary().disabled(disabled).clicked()
+                        };
+                        if approved {
                             result = Some(tasks::Event::Answer(item.clone(), "accept"));
                         }
                     });
@@ -1473,12 +1497,16 @@ fn request_card(
                 if total > 1 {
                     label.push_str(&format!("  {filled}/{total}"));
                 }
-                if ui
-                    .button(label)
-                    .primary()
-                    .disabled(disabled || total == 0 || filled != total)
-                    .clicked()
-                {
+                let disabled = disabled || total == 0 || filled != total;
+                let submitted = if embedded {
+                    ui.row()
+                        .w_fill()
+                        .justify_end()
+                        .children(|ui| task_button(ui, &label, None, disabled))
+                } else {
+                    ui.button(label).primary().disabled(disabled).clicked()
+                };
+                if submitted {
                     result = Some(tasks::Event::Answer(item.clone(), ""));
                 }
             }

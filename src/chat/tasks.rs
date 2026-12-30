@@ -191,28 +191,6 @@ pub(super) fn card(
         .as_deref()
         .or_else(|| bot.map(|b| b.name.as_str()))
         .unwrap_or(tr!("bots"));
-    let badge = match status {
-        _ if !online => Some((tr!("connection-lost"), t.muted_foreground)),
-        Status::Working => Some((tr!("in-progress"), t.accent)),
-        Status::Blocked => Some((tr!("needs-attention"), t.warning)),
-        Status::Failed => None,
-        Status::Closed => Some((tr!("chat-closed"), t.muted_foreground)),
-        Status::Idle
-            if last.is_some_and(|item| item.kind == Kind::Error || item.state == State::Failed) =>
-        {
-            None
-        }
-        Status::Idle
-            if view.is_some_and(|v| v.interrupted)
-                || last.is_some_and(|item| {
-                    item.state == State::Cancelled || item.kind == Kind::User
-                }) =>
-        {
-            Some((tr!("stopped"), t.muted_foreground))
-        }
-        Status::Idle if task.last_completed_seq.is_some() => Some((tr!("completed"), t.success)),
-        Status::Idle => Some((tr!("idle"), t.muted_foreground)),
-    };
     let mut event = None;
     ui.column()
         .w_fill()
@@ -247,12 +225,6 @@ pub(super) fn card(
                         .w_fill()
                         .truncate();
                     });
-                    if let Some((label, ink)) = badge {
-                        if online && status == Status::Working {
-                            d::spinner(ui, d::STATUS_ICON, label);
-                        }
-                        ui.text(label).type_style(d::CAPTION).text_color(ink);
-                    }
                 });
             let action = view.and_then(|v| v.pending().map(|item| (v, item)));
             let error = last.filter(|i| {
@@ -266,9 +238,11 @@ pub(super) fn card(
             if matches!(status, Status::Working | Status::Blocked)
                 && let Some((v, item)) = action
             {
+                ui.separator();
                 event = ui.key(&item.id, |ui| {
-                    super::action(ui, answers, v, online, pending)
+                    super::action(ui, answers, v, online, pending, RequestPlacement::Task)
                 });
+                ui.separator();
             } else if status == Status::Idle
                 && let Some(item) = last.filter(|i| {
                     i.kind == Kind::Assistant
@@ -311,53 +285,44 @@ pub(super) fn card(
                 .gap(space::SM)
                 .items_center()
                 .children(|ui| {
-                    if let Some(reply) = reply
-                        && ui
-                            .button(tr!("cite-result"))
-                            .icon(I::Quote)
-                            .small()
-                            .outline()
-                            .clicked()
-                    {
-                        event = Some(Event::Cite(task.id.clone(), reply.to_owned()));
-                    }
-                    if status == Status::Working
-                        && action.is_none()
-                        && task.active_turn_id.is_some()
-                        && ui
-                            .button(tr!("stop-task"))
-                            .icon(I::Stop)
-                            .small()
-                            .ghost()
-                            .disabled(!online)
-                            .clicked()
-                    {
-                        event = Some(Event::Stop(task.id.clone()));
-                    }
-                    if !can_retry {
-                        ui.spacer();
-                    }
+                    // Offset the link's two-pixel inset to align its text with the card body.
                     if ui
                         .button(tr!("open-task"))
                         .small()
-                        .ghost()
-                        .icon(I::ArrowUpRight)
+                        .link()
+                        .ml(-space::XXS)
                         .clicked()
                     {
                         event = Some(Event::Open(task.id.clone()));
                     }
-                    if can_retry {
-                        ui.spacer();
-                        if ui
-                            .button(retry_label(task))
-                            .icon(I::Refresh)
-                            .small()
-                            .outline()
-                            .disabled(pending.contains(&task.id))
-                            .clicked()
-                        {
-                            event = Some(Event::Retry(task.id.clone()));
+                    ui.spacer();
+                    if let Some(reply) = reply
+                        && task_button(ui, tr!("cite-result"), Some(I::Quote), false)
+                    {
+                        event = Some(Event::Cite(task.id.clone(), reply.to_owned()));
+                    }
+                    if matches!(status, Status::Working | Status::Blocked)
+                        && task.active_turn_id.is_some()
+                    {
+                        let busy = pending.contains(&task.id)
+                            || action.is_some_and(|(v, _)| {
+                                v.items
+                                    .iter()
+                                    .any(|i| i.state == State::Pending && pending.contains(&i.id))
+                            });
+                        if task_button(ui, tr!("stop-task"), Some(I::Stop), !online || busy) {
+                            event = Some(Event::Stop(task.id.clone()));
                         }
+                    }
+                    if can_retry
+                        && task_button(
+                            ui,
+                            retry_label(task),
+                            Some(I::Refresh),
+                            pending.contains(&task.id),
+                        )
+                    {
+                        event = Some(Event::Retry(task.id.clone()));
                     }
                 });
         });
