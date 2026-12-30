@@ -129,16 +129,24 @@ impl Model {
     }
 
     pub(crate) fn selection_changed(&mut self, before: Selection) {
+        let key = &self.prefs.selected;
+        if self
+            .timelines
+            .get(key)
+            .and_then(crate::chat::first_reply_seq)
+            .is_none()
+        {
+            return;
+        }
         let to = self.selection();
         if before == to || before.model.is_empty() {
             return;
         }
-        let key = self.compose_key().to_owned();
         // Only the final choice will be sent with the next message.
-        let from = self.pending_changes.remove(&key).map_or(before, |c| c.from);
+        let from = self.pending_changes.remove(key).map_or(before, |c| c.from);
         if from != to {
             self.pending_changes
-                .insert(key, SelectionChange { from, to });
+                .insert(key.clone(), SelectionChange { from, to });
         }
     }
 

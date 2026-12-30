@@ -108,7 +108,6 @@ impl Model {
                     {
                         self.choices.remove(&tab.id);
                         self.options.remove(&tab.id);
-                        self.pending_changes.remove(&tab.id);
                         tab.initial_model = None;
                     } else if tab
                         .initial_model
@@ -209,7 +208,6 @@ impl Model {
         {
             self.reveal_tab = true;
             self.options.remove(&id);
-            self.pending_changes.remove(&id);
             self.choices.remove(&id);
             self.home_drafts.remove(&id);
             self.drafts.remove(&id);
@@ -243,9 +241,6 @@ impl Model {
         self.tab_order.insert(session.to_owned(), tab.order);
         let key = tab.id;
         self.options.remove(&key);
-        if let Some(change) = self.pending_changes.remove(&key) {
-            self.pending_changes.insert(session.to_owned(), change);
-        }
         self.home_drafts.remove(&key);
         if let Some(bot) = self.choices.remove(&key)
             && !bot.name.is_empty()

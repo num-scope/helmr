@@ -15,6 +15,7 @@ use crate::state::SendMode;
 use cpui::{Key, Response, Ui};
 use helmr_protocol::{Item, Kind, State, Status};
 use std::collections::{HashMap, HashSet};
+pub(crate) use steps::first_reply_seq;
 
 const COMPOSER_GAP: i32 = space::XS;
 
@@ -166,14 +167,7 @@ impl Chat {
                                             .letter_spacing(0.3);
                                     }
                                 });
-                                ui.column().w_fill().gap(space::SM).children(|ui| {
-                                    if let Some(change) = m.pending_changes.get(m.compose_key()) {
-                                        controls::switch_notice(ui, change);
-                                    }
-                                    ui.key("composer", |ui| {
-                                        self.composer(ui, m, status, modal, git)
-                                    });
-                                });
+                                ui.key("composer", |ui| self.composer(ui, m, status, modal, git));
                             });
                     });
             } else {
@@ -899,10 +893,17 @@ impl Chat {
             .and_then(|s| tasks::latest(view).map(|last| (s, last.id.as_str())));
         let mut rows = steps::rows(&view.items, active.map(String::as_str), view.interrupted);
         tasks::insert(&mut rows, key, &m.prefs, &m.summaries);
-        if let Some(change) = m.pending_changes.get(key) {
+        let changes = m.prefs.model_changes.get(key);
+        let pending = m.pending_changes.get(key);
+        // Older versions also saved switches made on the welcome screen.
+        let first_reply = if changes.is_some() || pending.is_some() {
+            first_reply_seq(view)
+        } else {
+            None
+        };
+        if let Some(change) = pending.filter(|_| first_reply.is_some()) {
             rows.push(steps::Row::PendingChange(change));
         }
-        let changes = m.prefs.model_changes.get(key);
         let mut visible = HashSet::new();
         let mut event = None;
         let mut share = None;
@@ -994,6 +995,8 @@ impl Chat {
                                             }
                                             steps::Row::Message { item, stopped } => {
                                                 if item.kind == Kind::User
+                                                    && first_reply
+                                                        .is_some_and(|seq| seq < item.created_seq)
                                                     && let Some(change) =
                                                         changes.and_then(|v| v.get(&item.id))
                                                 {
@@ -1010,9 +1013,16 @@ impl Chat {
                                                     );
                                                 let task = retry
                                                     .filter(|(_, id)| *id == item.id)
-                                                    .map(|(task, _)| task);
+                                                    .map(|(task, _)| {
+                                                        (task, m.pending.contains(&task.id))
+                                                    });
                                                 if let Some(click) = self.message(
-                                                    ui, item, size, *stopped, task, &m.pending,
+                                                    ui,
+                                                    item,
+                                                    size,
+                                                    *stopped,
+                                                    task,
+                                                    rows.get(row + 1),
                                                 ) {
                                                     event = Some(click);
                                                 }
@@ -1169,8 +1179,8 @@ impl Chat {
         item: &Item,
         body_size: i32,
         stopped: bool,
-        retry: Option<&crate::Summary>,
-        pending: &HashSet<String>,
+        retry: Option<(&crate::Summary, bool)>,
+        next: Option<&steps::Row<'_>>,
     ) -> Option<tasks::Event> {
         let t = ui.theme();
         let user = item.kind == Kind::User;
@@ -1258,6 +1268,28 @@ impl Chat {
                     .w_fill();
             }
         }
+        // Older imports stored progress and replies as plain messages. Keep all
+        // their text, but show the copy button only below the last one.
+        let plain_reply = |i: &Item| {
+            i.kind == Kind::Assistant
+                && i.state == State::Done
+                && i.created_seq == i.updated_seq
+                && !i.text.is_empty()
+                && i.blocks.is_empty()
+                && i.meta.as_object().is_some_and(|meta| meta.is_empty())
+        };
+        if !stopped
+            && retry.is_none()
+            && item.turn_id.is_some()
+            && plain_reply(item)
+            && let Some(steps::Row::Message {
+                item: following, ..
+            }) = next
+            && following.turn_id == item.turn_id
+            && plain_reply(following)
+        {
+            return None;
+        }
         let copyable = !item.text.is_empty()
             && (user || (item.kind == Kind::Assistant && item.state != State::Streaming));
         if !copyable && retry.is_none() {
@@ -1272,10 +1304,10 @@ impl Chat {
             if stopped {
                 ui.text(tr!("stopped")).muted().type_style(d::CAPTION);
             }
-            if let Some(task) = retry
+            if let Some((task, disabled)) = retry
                 && ui
                     .row()
-                    .disabled(pending.contains(&task.id))
+                    .disabled(disabled)
                     .children(|ui| icon(ui, I::Refresh, tasks::retry_label(task)))
             {
                 return Some(tasks::Event::Retry(task.id.clone()));

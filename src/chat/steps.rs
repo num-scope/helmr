@@ -84,6 +84,25 @@ fn call_id(item: &Item) -> Option<&str> {
     }
 }
 
+fn is_commentary(item: &Item) -> bool {
+    item.meta["phase"] == "commentary"
+        && item.meta["delivery"] != "async"
+        && !item.meta["questions"].is_array()
+}
+
+pub(crate) fn first_reply_seq(view: &crate::state::Timeline) -> Option<u64> {
+    view.items
+        .iter()
+        .find(|item| {
+            item.kind == Kind::Assistant
+                && !is_commentary(item)
+                && (!item.text.trim().is_empty()
+                    || !item.blocks.is_empty()
+                    || item.meta["questions"].is_array())
+        })
+        .map(|item| item.created_seq)
+}
+
 pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: bool) -> Vec<Row<'a>> {
     let mut pair = HashMap::new();
     for item in items {
@@ -154,11 +173,7 @@ pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: boo
                 Kind::Approval | Kind::Question if i.state == State::Pending => continue,
                 Kind::Approval => true,
                 Kind::ToolResult => true,
-                Kind::Assistant => {
-                    i.meta["phase"] == "commentary"
-                        && i.meta["delivery"] != "async"
-                        && !i.meta["questions"].is_array()
-                }
+                Kind::Assistant => is_commentary(i),
                 _ => false,
             };
             if !step {
