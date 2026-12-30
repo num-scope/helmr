@@ -74,7 +74,11 @@ pub(super) fn actions(ui: &mut Ui, bot: &Preset) -> Option<Intent> {
     {
         action = Some(Intent::Task(bot.clone()));
     }
-    if ui.menu_item(tr!("view-tasks")).icon(I::Checklist).clicked() {
+    if ui
+        .menu_item(tr!("chats-and-tasks"))
+        .icon(I::Checklist)
+        .clicked()
+    {
         action = Some(Intent::Jobs(bot.clone()));
     }
     ui.menu_separator();
@@ -406,6 +410,10 @@ pub(super) fn jobs(ui: &mut Ui, m: &Model, bot: &Preset) -> Option<Intent> {
                     }
                 });
         });
+    ui.text(tr!("work-jobs-hint"))
+        .type_style(d::CAPTION)
+        .w_fill()
+        .muted();
     let mut tasks = sessions(m).remove(bot.id.as_str()).unwrap_or_default();
     let main = tasks
         .iter()

@@ -266,7 +266,7 @@ pub(super) fn card(
                 .children(|ui| {
                     // Offset the link's two-pixel inset to align its text with the card body.
                     if ui
-                        .button(tr!("open-task"))
+                        .button(tr!("work-session"))
                         .small()
                         .link()
                         .ml(-space::XXS)

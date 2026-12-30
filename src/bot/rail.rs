@@ -27,6 +27,14 @@ impl Rail {
         }
         let t = ui.theme();
         let enabled = m.online && m.bots_enabled && m.prefs.settings.show_bots;
+        if enabled
+            && m.work.available
+            && (!m.bots.is_empty()
+                || !m.work.board.tasks.is_empty()
+                || work::tasks::inbox_count(m) != 0)
+        {
+            work::rail(ui, m);
+        }
         if !enabled || m.bots.is_empty() {
             ui.column()
                 .fill()
@@ -88,14 +96,22 @@ impl Rail {
 
             return;
         }
-        let active = active_bot(m);
+        let active = active_bot(m).filter(|_| !m.work.visible);
         let mut selected = None;
         let activity = sessions(m);
         let matches = |bot: &Preset, filter: usize| match filter {
             1 => activity
                 .get(bot.id.as_str())
                 .is_some_and(|jobs| jobs.iter().any(|s| s.status == Status::Blocked)),
-            2 => bot.every_minutes > 0 && !bot.paused,
+            2 => {
+                !bot.paused
+                    && (bot.every_minutes > 0
+                        || m.work.board.rules.iter().any(|r| {
+                            !r.paused
+                                && r.steps.iter().any(|s| s.bot == bot.id)
+                                && work::list::blocked_owner(m, r).is_none()
+                        }))
+            }
             3 => bot.paused,
             _ => true,
         };
@@ -110,7 +126,7 @@ impl Rail {
         let filters = [
             tr!("all-bots"),
             tr!("needs-attention"),
-            tr!("scheduled"),
+            tr!("work-auto"),
             tr!("paused"),
         ];
         let counts =

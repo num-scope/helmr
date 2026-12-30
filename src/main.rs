@@ -252,6 +252,10 @@ fn chat_panel(
         .pb(space::SM)
         .children(|ui| {
             let first_tab_active = sidebar::tabs(ui, m, &mut nav.close_agent);
+            if m.work.visible && !m.installing && m.install_request.is_none() {
+                bot::work::page(ui, m);
+                return;
+            }
             motion::page(
                 ui,
                 ("chat", &m.prefs.host, &m.prefs.folder, m.compose_key()),
@@ -263,6 +267,14 @@ fn chat_panel(
             .children(|ui| {
                 if m.install_request.is_some() || m.installing {
                     machines::setup(ui, m);
+                } else if m.prefs.settings.view == workspace::View::Bots
+                    && m.prefs.settings.show_bots
+                    && m.online
+                    && m.bots_enabled
+                    && m.bots.is_empty()
+                    && !m.work.welcome_closed
+                {
+                    bot::templates::welcome(ui, m);
                 } else if (!m.prefs.can_compose()
                     || (!m.online && !m.prefs.host.is_empty() && m.prefs.in_chat))
                     && m.prefs.selected.is_empty()
@@ -314,6 +326,7 @@ fn chat_panel(
                             }
                         });
                 } else {
+                    m.work_return(ui);
                     chat.show(ui, m, modal, &mut nav.git);
                 }
             });
@@ -461,6 +474,7 @@ impl Desktop {
                 "remove",
                 worktree::DIALOG,
                 bot::DIALOG,
+                bot::work::CONFIRM,
             ]
             .iter()
             .any(|k| ui.is_dialog_open(*k));

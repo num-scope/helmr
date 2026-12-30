@@ -88,6 +88,98 @@ fn catalog() -> [Template; 8] {
     ]
 }
 
+pub(crate) fn welcome(ui: &mut Ui, m: &mut Model) {
+    let templates = catalog();
+    ui.column()
+        .fill()
+        .items_center()
+        .justify_center()
+        .p(space::XL)
+        .children(|ui| {
+            panel_scroll(ui)
+                .w_fill()
+                .h_fill()
+                .max_w(620)
+                .children(|ui| {
+                    ui.column().w_fill().gap(space::LG).children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(space::SM)
+                            .children(|ui| {
+                                ui.text(tr!("work-first-bot"))
+                                    .w_fill()
+                                    .type_style(d::TITLE)
+                                    .font_semibold();
+                                if ui.button(tr!("work-to-chat")).small().outline().clicked() {
+                                    m.work.welcome_closed = true;
+                                }
+                            });
+                        ui.text(tr!("work-first-help"))
+                            .w_fill()
+                            .type_style(d::BODY)
+                            .muted();
+                        for (index, example) in [
+                            (0, tr!("work-output-review")),
+                            (5, tr!("work-output-docs")),
+                            (7, tr!("work-output-brief")),
+                        ] {
+                            let template = &templates[index];
+                            ui.column()
+                                .w_fill()
+                                .bordered()
+                                .p(space::LG)
+                                .rounded(d::radius::PANEL)
+                                .gap(space::SM)
+                                .children(|ui| {
+                                    ui.row().w_fill().items_center().gap(space::MD).children(
+                                        |ui| {
+                                            template.portrait(ui, d::ROW);
+                                            ui.text(template.name)
+                                                .w_fill()
+                                                .type_style(d::CONTROL)
+                                                .font_semibold();
+                                            if ui
+                                                .button(tr!("work-view-template"))
+                                                .icon_end(I::ChevronRight)
+                                                .outline()
+                                                .small()
+                                                .clicked()
+                                            {
+                                                m.bot_pick = Some(Intent::Template(index));
+                                            }
+                                        },
+                                    );
+                                    ui.text(template.summary)
+                                        .w_fill()
+                                        .type_style(d::LABEL)
+                                        .muted();
+                                    ui.text(example).w_fill().type_style(d::LABEL);
+                                });
+                        }
+                        ui.row().w_fill().gap(space::SM).children(|ui| {
+                            if ui
+                                .button(tr!("all-templates"))
+                                .outline()
+                                .icon(I::Layers)
+                                .clicked()
+                            {
+                                m.bot_pick = Some(Intent::Templates);
+                            }
+                            if ui
+                                .button(tr!("work-blank"))
+                                .icon(I::Plus)
+                                .primary()
+                                .clicked()
+                            {
+                                m.bot_pick = Some(Intent::Edit(Preset::default()));
+                            }
+                        });
+                    });
+                });
+        });
+}
+
 fn height(ui: &Ui) -> i32 {
     (ui.window_size().1 as i32 - 4 * d::DETAIL_ROW).clamp(3 * d::DETAIL_ROW, 10 * d::DETAIL_ROW)
 }
@@ -233,9 +325,22 @@ pub(super) fn detail(ui: &mut Ui, index: usize) -> (bool, Option<Intent>) {
                 .bg(t.muted)
                 .gap(space::XS)
                 .children(|ui| {
-                    ui.text(tr!("template-example"))
-                        .type_style(d::CAPTION)
-                        .muted();
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.text(tr!("template-example"))
+                            .w_fill()
+                            .type_style(d::CAPTION)
+                            .muted();
+                        if ui
+                            .button(tr!("work-copy-example"))
+                            .small()
+                            .outline()
+                            .icon(I::Copy)
+                            .clicked()
+                        {
+                            ui.copy_text(template.example);
+                            ui.toast(tr!("copied"));
+                        }
+                    });
                     ui.text(template.example)
                         .w_fill()
                         .type_style(d::CONTROL)

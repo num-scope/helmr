@@ -1045,6 +1045,8 @@ impl Navigation {
             };
             m.switch_space(scope);
         }
+        m.work.visible = false;
+        m.work.welcome_closed = false;
         m.prefs.settings.view = view;
         self.reveal_selection();
         m.prefs.collapsed = false;
@@ -2341,7 +2343,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
                 },
             );
             for tab in tabs.iter().skip(first).take(slots) {
-                let active = m.compose_key() == tab.id;
+                let active = !m.work.visible && m.compose_key() == tab.id;
                 ui.key(tab.id, |ui| {
                     let state = tab
                         .session

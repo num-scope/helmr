@@ -1,4 +1,4 @@
-use super::{I, Model, Preset, Typography, d, icon, provider_name, space};
+use super::{I, Intent, Model, Preset, Typography, d, icon, provider_name, space, work};
 use crate::agent;
 use cpui::Ui;
 
@@ -91,13 +91,13 @@ pub(super) fn issue(m: &Model, b: &Preset) -> Option<&'static str> {
 enum Section {
     #[default]
     Basics,
-    Memory,
     Schedule,
 }
 
 #[derive(Default)]
 pub(super) struct Form {
     section: Section,
+    pub(super) configure: bool,
     model_query: String,
     projects: super::ResultSearch,
 }
@@ -154,7 +154,7 @@ fn identity(ui: &mut Ui, m: &Model, bot: &mut Preset) {
     });
 }
 
-fn field<R>(ui: &mut Ui, label: &str, controls: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn field<R>(ui: &mut Ui, label: &str, controls: impl FnOnce(&mut Ui) -> R) -> R {
     ui.row().w_fill().items_start().children(|ui| {
         ui.row()
             .w(d::BOT_LABEL_WIDTH)
@@ -214,8 +214,14 @@ impl Form {
             .children(|ui| {
                 ui.segmented(&mut self.section).small().children(|s| {
                     s.item(Section::Basics, tr!("bot-details"));
-                    s.item(Section::Memory, tr!("memory"));
-                    s.item(Section::Schedule, tr!("schedule"));
+                    s.item(
+                        Section::Schedule,
+                        if m.work.available && bot.every_minutes == 0 {
+                            tr!("work-auto")
+                        } else {
+                            tr!("schedule")
+                        },
+                    );
                 });
                 ui.spacer();
                 let muted = ui.theme().muted_foreground;
@@ -247,29 +253,6 @@ impl Form {
                         .gap(space::MD)
                         .children(|ui| match self.section {
                             Section::Basics => self.basics(ui, m, bot),
-                            Section::Memory => {
-                                if bot.memory.is_empty()
-                                    && m.capabilities
-                                        .get(&bot.provider)
-                                        .is_some_and(|c| !c.instructions)
-                                {
-                                    ui.text(tr!("bot-no-memory")).type_style(d::LABEL).muted();
-                                    return;
-                                }
-                                field(ui, tr!("memory"), |ui| {
-                                    ui.textarea(&mut bot.memory)
-                                        .aria_label(tr!("memory"))
-                                        .placeholder(tr!("bot-memory-placeholder"))
-                                        .multiline(7)
-                                        .max_rows(9)
-                                        .w_fill()
-                                        .autofocus();
-                                    ui.text(tr!("bot-memory-warning"))
-                                        .type_style(d::CAPTION)
-                                        .muted()
-                                        .w_fill();
-                                });
-                            }
                             Section::Schedule => self.schedule(ui, m, bot, height),
                         });
                 });
@@ -387,7 +370,105 @@ impl Form {
         });
     }
 
-    fn schedule(&mut self, ui: &mut Ui, m: &Model, bot: &mut Preset, height: i32) {
+    fn schedule(&mut self, ui: &mut Ui, m: &mut Model, bot: &mut Preset, height: i32) {
+        if m.work.available && bot.every_minutes == 0 {
+            let Some(saved) = m.bots.iter().find(|b| b.id == bot.id && *b == bot) else {
+                ui.column()
+                    .w_fill()
+                    .p(space::MD)
+                    .gap(space::SM)
+                    .rounded(d::radius::ROW)
+                    .bg_muted()
+                    .children(|ui| {
+                        ui.checkbox(&mut self.configure, tr!("work-configure-next"));
+                        ui.text(tr!("work-new-hint"))
+                            .type_style(d::LABEL)
+                            .w_fill()
+                            .muted();
+                    });
+                return;
+            };
+            let rules = m
+                .work
+                .board
+                .rules
+                .iter()
+                .filter(|r| r.steps.iter().any(|s| s.bot == saved.id));
+            self.configure = false;
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(space::SM)
+                .children(|ui| {
+                    if ui
+                        .button(tr!("work-new"))
+                        .icon(I::Plus)
+                        .small()
+                        .outline()
+                        .clicked()
+                    {
+                        m.bot_pick = Some(Intent::CreateRule(saved.id.clone()));
+                    }
+                    if ui
+                        .button(tr!("work-manage-bot"))
+                        .small()
+                        .outline()
+                        .icon_end(I::ArrowUpRight)
+                        .clicked()
+                    {
+                        m.bot_pick = Some(Intent::Rules {
+                            bot: saved.id.clone(),
+                            rule: None,
+                        });
+                    }
+                });
+            let mut pick = None;
+            for rule in rules {
+                let blocked = work::list::blocked_owner(m, rule);
+                let when = if let Some((_, msg)) = &blocked {
+                    msg.as_str()
+                } else if let Some(reason) = work::list::once_status(m, rule) {
+                    reason
+                } else if rule.paused {
+                    tr!("paused")
+                } else if rule.trigger == helmr_protocol::work::Trigger::Webhook
+                    && !m.work.board.inbound
+                {
+                    tr!("work-hook-off")
+                } else {
+                    tr!("work-on")
+                };
+                let hit = ui.stack().w_fill().h(d::ROW).children(|ui| {
+                    let hit = ui
+                        .button("")
+                        .w_fill()
+                        .outline()
+                        .aria_label(&rule.name)
+                        .response();
+                    ui.row()
+                        .fill()
+                        .px(space::MD)
+                        .gap(space::SM)
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(&rule.name).w_fill().type_style(d::LABEL).truncate();
+                            ui.text(when).type_style(d::CAPTION).muted().truncate();
+                            ui.icon(I::ChevronRight).size(d::ICON);
+                        });
+                    hit
+                });
+                if crate::click(ui, &hit) {
+                    pick = Some(rule.id.clone());
+                }
+            }
+            if pick.is_some() {
+                m.bot_pick = Some(Intent::Rules {
+                    bot: saved.id.clone(),
+                    rule: pick,
+                });
+            }
+            return;
+        }
         field(ui, tr!("frequency"), |ui| {
             ui.segmented(&mut bot.every_minutes)
                 .w_fill()

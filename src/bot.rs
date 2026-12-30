@@ -12,7 +12,8 @@ mod crew;
 mod editor;
 mod overview;
 mod rail;
-mod templates;
+pub(crate) mod templates;
+pub(crate) mod work;
 pub(crate) use overview::avatar;
 use overview::*;
 pub use rail::Rail;
@@ -27,6 +28,9 @@ pub enum Intent {
     Templates,
     Template(usize),
     Jump(String),
+    Work(work::Tab, String),
+    CreateRule(String),
+    Rules { bot: String, rule: Option<String> },
 }
 pub const DIALOG: &str = "bot-presets";
 
@@ -54,7 +58,7 @@ pub fn check(bot: &Preset, m: &Model) -> Result<(), &'static str> {
         .capabilities
         .get(&bot.provider)
         .ok_or(tr!("agent-unavailable"))?;
-    if (!bot.instructions.is_empty() || !bot.memory.is_empty()) && !caps.instructions {
+    if !bot.instructions.is_empty() && !caps.instructions {
         return Err(tr!("bot-role-unsupported"));
     }
     if caps.model_pick && !m.catalogs.contains_key(&bot.provider) {
@@ -63,10 +67,7 @@ pub fn check(bot: &Preset, m: &Model) -> Result<(), &'static str> {
     if (!bot.model.is_empty() || bot.model_source.is_some()) && !caps.model_pick {
         return Err(tr!("agent-model-unsupported"));
     }
-    if bot.instructions.len() + bot.memory.len() + 16 > 16 * 1024
-        || bot.instructions.contains('\0')
-        || bot.memory.contains('\0')
-    {
+    if bot.instructions.len() > 16 * 1024 || bot.instructions.contains('\0') {
         return Err(tr!("bot-context-limit"));
     }
     if !bot.folder.is_empty() && !Path::new(&bot.folder).is_absolute() {
@@ -173,6 +174,7 @@ fn choose(ui: &mut Ui, m: &mut Model, bot: Preset, launch: Launch) {
     m.request_models(&bot.provider, &m.prefs.folder.clone());
     m.options.remove(&key);
     m.choices.insert(key, bot);
+    m.work.visible = false;
     m.focus = true;
     m.error.clear();
     ui.close_dialog(DIALOG);
@@ -294,6 +296,14 @@ impl Panel {
     }
     fn act(&mut self, ui: &mut Ui, m: &mut Model, intent: Intent) {
         let page = match intent {
+            Intent::Rules { bot, rule } => {
+                work::enter(ui, m, work::Tab::Rules, String::new(), None);
+                return m.work.scope(bot, rule);
+            }
+            Intent::CreateRule(id) => {
+                return work::enter(ui, m, work::Tab::New, String::new(), Some(id));
+            }
+            Intent::Work(tab, text) => return work::enter(ui, m, tab, text, None),
             Intent::Home(bot) => return self.launch(ui, m, bot, Launch::Home, false),
             Intent::Task(bot) => return self.launch(ui, m, bot, Launch::Task, false),
             Intent::Use(bot) => return self.launch(ui, m, bot, Launch::Use, false),
@@ -363,6 +373,13 @@ impl Panel {
         };
         if m.prefs.workspace.collapsed_bot_groups.remove(&bot.group) {
             m.prefs.save();
+        }
+        if self.page == Page::Edit
+            && self.editor.configure
+            && m.work.available
+            && bot.every_minutes == 0
+        {
+            return work::enter(ui, m, work::Tab::New, String::new(), Some(bot.id));
         }
         if new {
             let source = if self.stack.contains(&Page::Pick) {
@@ -524,15 +541,26 @@ impl Panel {
                             }
                             cancel = ui.button(tr!("cancel")).ghost().clicked();
                             if ui
-                                .button(if bot.id.is_empty() {
-                                    if self.stack.contains(&Page::Pick) {
-                                        tr!("create-and-use")
+                                .button(
+                                    if self.editor.configure
+                                        && m.work.available
+                                        && bot.every_minutes == 0
+                                    {
+                                        if bot.id.is_empty() {
+                                            tr!("work-create-auto")
+                                        } else {
+                                            tr!("work-save-auto")
+                                        }
+                                    } else if bot.id.is_empty() {
+                                        if self.stack.contains(&Page::Pick) {
+                                            tr!("create-and-use")
+                                        } else {
+                                            tr!("create-and-open")
+                                        }
                                     } else {
-                                        tr!("create-and-open")
-                                    }
-                                } else {
-                                    tr!("save-changes")
-                                })
+                                        tr!("save-changes")
+                                    },
+                                )
                                 .primary()
                                 .disabled(
                                     issue.is_some() || *bot == self.initial && !bot.id.is_empty(),

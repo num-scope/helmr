@@ -166,6 +166,7 @@ pub struct Model {
     pub timelines: HashMap<String, Timeline>,
     pub bots: Vec<crate::bot::Preset>,
     pub bots_enabled: bool,
+    pub(crate) work: crate::bot::work::Store,
     pub saving_bot: bool,
     pub bot_error: String,
     pub home_drafts: HashMap<String, String>,
@@ -219,6 +220,7 @@ impl Model {
             timelines: HashMap::new(),
             bots: Vec::new(),
             bots_enabled: false,
+            work: Default::default(),
             saving_bot: false,
             bot_error: String::new(),
             home_drafts: HashMap::new(),
@@ -278,6 +280,10 @@ impl Model {
     pub fn select(&mut self, key: String) {
         if self.pending.contains("") {
             return;
+        }
+        self.work.visible = false;
+        if self.prefs.settings.view == crate::workspace::View::Bots {
+            self.work.welcome_closed = true;
         }
         self.error.clear();
         self.watch_tasks(HashSet::new());
@@ -757,6 +763,7 @@ impl Model {
                         observed.or_else(|| self.summaries.get(&s.id).map(|old| old.seq));
                     if s.status == Status::Idle
                         && self.prefs.settings.notify_done
+                        && !self.work.filters_completion(&s.id)
                         && let (Some(seq), Some(prev)) = (s.last_completed_seq, previous)
                         && seq > prev
                         && seq > self.prefs.read.get(&s.id).copied().unwrap_or(0)
@@ -793,6 +800,7 @@ impl Model {
                     self.error.clear();
                 }
                 Update::Connected => {
+                    self.work.reconnect();
                     self.agents = Default::default();
                     self.install_request = None;
                     self.installing = false;
@@ -828,6 +836,7 @@ impl Model {
                     }
                 }
                 Update::Offline(message) => {
+                    self.work.busy = false;
                     self.agents = Default::default();
                     self.install_request = None;
                     self.installing = false;
@@ -911,6 +920,30 @@ impl Model {
                         self.completions.receive(&cwd, &source, v, r.error);
                         continue;
                     }
+                    if let Cmd::WorkDiff { task, index, .. } = cmd {
+                        self.work.busy = false;
+                        if let Some(e) = r.error {
+                            self.work.error = e.message;
+                        } else {
+                            self.work.diff = Some((task, index, v));
+                        }
+                        continue;
+                    }
+                    if let Cmd::Work { action } = cmd {
+                        let alerts = self.work.receive(*action, v, r.error);
+                        if self.prefs.settings.notify_done {
+                            for id in alerts {
+                                if let Some(s) = self.summaries.get(&id).cloned()
+                                    && s.last_completed_seq.is_some_and(|seq| {
+                                        seq > self.prefs.read.get(&id).copied().unwrap_or(0)
+                                    })
+                                {
+                                    self.notify_session(&s, tr!("work-inbox"));
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if matches!(
                         cmd,
                         Cmd::Bots {}
@@ -926,6 +959,10 @@ impl Model {
                         } else if let Ok(list) = serde_json::from_value(v["bots"].clone()) {
                             self.bots = list;
                             self.bots_enabled = v["enabled"].as_bool().unwrap_or(true);
+                            if v["work"] == true && !self.work.available {
+                                self.work.available = true;
+                                self.refresh_work();
+                            }
                         }
                         continue;
                     }
@@ -1163,6 +1200,7 @@ impl Model {
                 }
                 Update::Event(name, d) => match name.as_str() {
                     "workspace.changed" => self.receive_workspace(d, false),
+                    "work.changed" => self.refresh_work(),
                     "bot.changed" => {
                         self.submit(Cmd::Bots {});
                     }

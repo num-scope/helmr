@@ -24,6 +24,8 @@ cpui = { version = "=0.4.3", features = ["i18n", "jpeg", "webp"] }
 cpui-render = "=0.4.3"
 helmr-protocol = { path = "../helmr-core/crates/protocol" }
 helmr-client = { path = "../helmr-core/crates/client" }
+iana-time-zone = "0.1"
+regex = "1"
 nucleo-matcher = { version = "0.3", default-features = false, features = ["unicode-casefold", "unicode-normalization"] }
 pulldown-cmark = {version="0.13", default-features=false}
 unicode-segmentation = "1"
