@@ -24,6 +24,7 @@ export const translations = {
   "Copied Text(code block)(aria-label)": "已复制",
   "Copy Anchor Link(heading anchor)(aria-label)": "复制小节链接",
   "Copied Anchor Link(heading anchor)(aria-label)": "已复制小节链接",
+  "Choose a language(language switcher)": "选择语言",
   "Dark(theme switcher)(aria-label)": "深色",
   "Light(theme switcher)(aria-label)": "浅色",
   "System(theme switcher)(aria-label)": "跟随系统",

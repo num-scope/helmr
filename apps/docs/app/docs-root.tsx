@@ -2,11 +2,9 @@ import type { Metadata } from "next";
 import { readFileSync } from "node:fs";
 import type { ReactNode } from "react";
 import { DocsLayout } from "fumadocs-ui/layouts/notebook";
-import { RootProvider } from "fumadocs-ui/provider/next";
 import icon from "../../landing/public/assets/helmr.svg";
 import { source, english } from "../lib/source";
-import { Brand, Search } from "./navigation";
-import { translations } from "../lib/zh";
+import { Brand, DocsProvider } from "./navigation";
 import "./global.css";
 
 const language = readFileSync("../language.js", "utf8");
@@ -21,7 +19,7 @@ export function DocsRoot({ lang, children }: { lang: "en" | "zh-CN"; children: R
     <html lang={lang} suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: language }} /></head>
       <body>
-        <RootProvider i18n={{ locale: lang, translations: lang === "en" ? {} : translations }} search={{ SearchDialog: Search }}>
+        <DocsProvider lang={lang}>
           <DocsLayout
             tree={docs.getPageTree()}
             nav={{ mode: "top" }}
@@ -30,7 +28,7 @@ export function DocsRoot({ lang, children }: { lang: "en" | "zh-CN"; children: R
           >
             {children}
           </DocsLayout>
-        </RootProvider>
+        </DocsProvider>
       </body>
     </html>
   );

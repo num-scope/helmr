@@ -1,41 +1,58 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { Globe } from "lucide-react";
 import { useStaticSearch } from "fumadocs-core/search/client";
+import { RootProvider } from "fumadocs-ui/provider/next";
+import { useI18n } from "fumadocs-ui/contexts/i18n";
 import type { SharedProps } from "fumadocs-ui/contexts/search";
 import {
   SearchDialog, SearchDialogClose, SearchDialogContent, SearchDialogHeader,
   SearchDialogIcon, SearchDialogInput, SearchDialogList, SearchDialogOverlay,
 } from "fumadocs-ui/components/dialog/search";
+import { translations } from "../lib/zh";
 
-function useDocsPath() {
+const locales = [
+  { locale: "zh-CN", name: "简体中文" },
+  { locale: "en", name: "English" },
+];
+
+export function DocsProvider({ lang, children }: { lang: "en" | "zh-CN"; children: ReactNode }) {
   const path = usePathname();
-  const en = /^\/en(\/|$)/.test(path);
-  return { en, slug: en ? path.slice(3) : path };
-}
 
-export function Brand(props: ComponentProps<"a">) {
-  const { en, slug } = useDocsPath();
-  const other = en ? "zh-CN" : "en";
+  function onLocaleChange(locale: string) {
+    if (locale === lang) return;
+    const slug = path.replace(/^\/en(?=\/|$)/, "") || "/";
+    const url = new URL(window.location.href);
+    url.pathname = `/docs${locale === "en" ? "/en" : ""}${slug}`;
+    url.hash = ""; // Heading IDs are translated with the article.
+    // The landing page and static docs share the preference saved by apps/language.js.
+    url.searchParams.set("lang", locale === "en" ? "en" : "zh");
+    window.location.assign(url);
+  }
+
   return (
-    <>
-      <a {...props} href={en ? "/en/" : "/"} aria-label={en ? "Helmr home" : "返回 Helmr 首页"}>
-        <span className="brand-mark" />
-        <span className="wordmark">Helmr</span>
-        <span className="section-name">{en ? "Docs" : "使用文档"}</span>
-      </a>
-      <a className="language" href={`/docs${en ? "" : "/en"}${slug || "/"}?lang=${en ? "zh" : "en"}`}
-         lang={other} hrefLang={other}>
-        <Globe size={15} />{en ? "简体中文" : "English"}
-      </a>
-    </>
+    <RootProvider
+      i18n={{ locale: lang, locales, onLocaleChange, translations: lang === "zh-CN" ? translations : {} }}
+      search={{ SearchDialog: Search }}
+    >
+      {children}
+    </RootProvider>
   );
 }
 
-export function Search(props: SharedProps) {
-  const { en } = useDocsPath();
+export function Brand(props: ComponentProps<"a">) {
+  const en = useI18n().locale === "en";
+  return (
+    <a {...props} href={en ? "/en/" : "/"} aria-label={en ? "Helmr home" : "返回 Helmr 首页"}>
+      <span className="brand-mark" />
+      <span className="wordmark">Helmr</span>
+    </a>
+  );
+}
+
+function Search(props: SharedProps) {
+  const en = useI18n().locale === "en";
   const prefix = en ? "/en" : "";
   const search = useStaticSearch({ from: `/docs${prefix}/search.json` });
   return (
