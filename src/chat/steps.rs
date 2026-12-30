@@ -445,7 +445,7 @@ impl Chat {
             s.item.state == State::Streaming
                 && matches!(s.item.kind, Kind::Progress | Kind::ToolCall)
         });
-        // Keep failed steps visible only until this turn has a successful reply.
+        // A steer splits the steps into groups that share the same final reply.
         let unanswered_failure = failures > 0
             && !following
                 .iter()
@@ -453,7 +453,10 @@ impl Chat {
                     Row::Message { item, stopped } => Some((*item, *stopped)),
                     _ => None,
                 })
-                .take_while(|(item, _)| item.turn_id == first.turn_id && item.kind != Kind::User)
+                .take_while(|(item, _)| {
+                    item.turn_id == first.turn_id
+                        && (item.kind != Kind::User || item.meta["steer"] == true)
+                })
                 .any(|(item, stopped)| {
                     !stopped
                         && item.kind == Kind::Assistant
