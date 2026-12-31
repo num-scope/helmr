@@ -537,6 +537,61 @@ fn restored_replies_show_copy_only_after_the_last_plain_fragment() {
 }
 
 #[test]
+fn inline_links_show_the_original_address_under_the_pointer() {
+    let github = "https://github.com/num-scope/helmr/issues/42?x=1&y=2#details";
+    let other = "https://example.org/docs/getting-started?lang=en";
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"items": [
+                {"kind":"user", "text":format!("See {github} or {other}.")}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let mut theme = theme(false, 0);
+    theme.motion = 0.;
+    let mut ctx = cpui::Context::new(theme);
+    let mut surface =
+        cpui::Offscreen::with_fonts(1000., 600., 1., &crate::design::fonts("", "")).unwrap();
+    let mut now = std::time::Instant::now();
+    for _ in 0..4 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    for (label, original) in [
+        ("num-scope/helmr #42", github),
+        ("example.org/…/getting-started", other),
+    ] {
+        let tree = ctx.accessibility();
+        let bounds = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == cpui::accesskit::Role::Link
+                    && node.label().is_some_and(|l| l.ends_with(label))
+            })
+            .and_then(|(_, node)| node.bounds())
+            .unwrap();
+        ctx.input.pointer = Some((
+            ((bounds.x0 + bounds.x1) / 2.) as f32,
+            ((bounds.y0 + bounds.y1) / 2.) as f32,
+        ));
+        for _ in 0..3 {
+            now += Duration::from_millis(300);
+            ctx.input.time = Some(now);
+            ctx.frame(&mut surface, &mut app);
+        }
+        assert!(
+            ctx.accessibility()
+                .nodes
+                .iter()
+                .any(|(_, node)| { node.label().or_else(|| node.value()) == Some(original) }),
+            "{label}"
+        );
+    }
+}
+
+#[test]
 fn final_reply_collapses_failed_steps_on_both_sides_of_a_steer() {
     let mut app = Preview {
         desktop: desktop(
@@ -747,6 +802,93 @@ fn quote_and_cancel_delegation_preserves_draft() {
 }
 
 #[test]
+fn clicking_a_quote_reveals_the_original_paragraph_across_repeated_messages() {
+    let original = format!(
+        "{}原文中的 **这一句**\n\n{}",
+        "开头\n\n".repeat(24),
+        "后文\n\n".repeat(24)
+    );
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"items":[
+                {"kind":"assistant","text":original},
+                {"kind":"assistant","text":"另一条消息也有这一句"}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let m = app.desktop.model.as_mut().unwrap();
+    let source = state::QuoteSource {
+        item: "1".into(),
+        position: Some((24, "原文中的 ".len())),
+    };
+    m.quotes.insert("demo".into(), (source, "这一句".into()));
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    for sent in [false, true] {
+        if sent {
+            let m = app.desktop.model.as_mut().unwrap();
+            m.client.accept_sends = true;
+            m.send(state::SendMode::Start);
+            let cmd = m.client.message.take().unwrap();
+            let mut reply = m.timelines["demo"].items[1].clone();
+            reply.kind = helmr_protocol::Kind::User;
+            reply.id = "3".into();
+            reply.text = "> 这一句".into();
+            m.timelines.get_mut("demo").unwrap().items.push(reply);
+            m.client
+                .replies
+                .send(client::Update::Reply(
+                    Box::new(cmd),
+                    helmr_protocol::Response {
+                        id: Value::Null,
+                        ok: true,
+                        result: Some(json!({"item_id":"3"})),
+                        error: None,
+                    },
+                ))
+                .unwrap();
+            ctx = cpui::Context::new(theme(false, 0));
+        }
+        for _ in 0..5 {
+            ctx.frame(&mut surface, &mut app);
+        }
+        let bounds = |ctx: &cpui::Context, text: &str| {
+            ctx.accessibility()
+                .nodes
+                .iter()
+                .find_map(|(_, node)| {
+                    (node.value().or_else(|| node.label()) == Some(text))
+                        .then(|| node.bounds())
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("missing {text}"))
+        };
+        let b = bounds(&ctx, "这一句");
+        ctx.input.pointer = Some((((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32));
+        ctx.frame(&mut surface, &mut app);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        ctx.frame(&mut surface, &mut app);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        for _ in 0..6 {
+            ctx.frame(&mut surface, &mut app);
+        }
+        let b = bounds(&ctx, "原文中的 这一句");
+        assert!(b.y0 > 40. && b.y1 < 450., "{sent}: {b:?}");
+        assert_eq!(
+            app.desktop
+                .model
+                .as_ref()
+                .unwrap()
+                .quotes
+                .contains_key("demo"),
+            !sent
+        );
+    }
+}
+
+#[test]
 fn inline_answers_steer_without_consuming_the_composer() {
     use helmr_protocol::{Command, Kind, Response};
 
@@ -868,10 +1010,11 @@ fn render() {
                     .language
                     .locale(),
             );
-            let mut surface = cpui::Offscreen::new(
+            let mut surface = cpui::Offscreen::with_fonts(
                 s["w"].as_u64().unwrap_or(1240) as f32,
                 s["h"].as_u64().unwrap_or(800) as f32,
                 2.,
+                &crate::design::fonts("", ""),
             )
             .unwrap();
             let draw =
