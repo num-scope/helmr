@@ -19,7 +19,8 @@ const models = {
   Grok: ["Grok Build"],
 };
 const folders = ["helmr", "helmr-search", "helmr-core"];
-const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+const apple = /Mac|iPhone|iPad/.test(navigator.platform);
+const searchShortcut = apple ? "⌘ K" : "Ctrl K";
 const focusControl = node => node?.focus({ preventScroll: true });
 const titles = {
   review: t.reviewTitle, execution: t.executionTitle, decision: t.decisionTitle, report: t.reportTitle,
@@ -86,11 +87,14 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
   const working = chat.status === "working";
   const canSteer = working && (chat.agent === "Codex" || chat.agent === "Pi");
   function steer(index) {
+    const queued = index !== undefined;
+    const text = queued ? chat.queue[index] : chat.draft.trim();
+    if (!text) return;
     const last = chat.turns.at(-1);
-    const guidance = [...(last.guidance ?? []), chat.queue[index]];
+    const guidance = [...(last.guidance ?? []), text];
     update({
       turns: [...chat.turns.slice(0, -1), { ...last, guidance }],
-      queue: chat.queue.filter((_, i) => i !== index),
+      ...(queued ? { queue: chat.queue.filter((_, i) => i !== index) } : { draft: "" }),
     });
   }
   const fresh = !chat.turns.length;
@@ -120,9 +124,10 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
         placeholder={full ? t.queueFull : working ? t.next : (fresh ? t.describe : t.continueChat) + t.hint}
         onInput={e => update({ draft: e.currentTarget.value })}
         onKeyDown={e => {
-          if (e.isComposing || e.key !== "Enter" || e.shiftKey) return;
+          if (e.isComposing || e.key !== "Enter" || e.shiftKey || (e.altKey && !working)) return;
           e.preventDefault();
-          submit();
+          if (canSteer && !e.altKey && (apple ? e.metaKey : e.ctrlKey)) steer();
+          else submit();
         }}/>
       {chat.draft.endsWith("@") && <div class="choices">
         {files.map(file => <button onClick={() => insert(file)}>{file}</button>)}
