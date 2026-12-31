@@ -297,19 +297,31 @@ impl Model {
                 session: self.prefs.selected.clone(),
             });
         }
-        if let Some(s) = self.summaries.get(&key) {
+        self.prefs.selected = key;
+        self.remember_selection();
+        self.ensure_draft();
+        self.prefs.save();
+        self.focus = true;
+        self.subscribe(false);
+    }
+
+    fn remember_selection(&mut self) {
+        if let Some(s) = self.summaries.get(&self.prefs.selected) {
             if s.chat {
                 self.prefs.in_chat = true;
                 self.prefs.folder.clone_from(&s.cwd);
             } else {
                 self.remember_folder(s.cwd.clone());
             }
-        } else if self.prefs.in_chat && key.is_empty() {
+        } else if self.prefs.in_chat && self.prefs.selected.is_empty() {
             self.prefs.folder.clear();
         }
         if self.prefs.can_compose() {
             let group = self.prefs.tab_group().to_owned();
-            self.prefs.workspace.last.insert(group, key.clone());
+            self.prefs
+                .workspace
+                .last
+                .insert(group, self.prefs.selected.clone());
             use crate::workspace::View;
             match (self.prefs.settings.view, self.prefs.in_chat) {
                 (View::Spaces, true) => self.prefs.settings.view = View::Chats,
@@ -317,12 +329,8 @@ impl Model {
                 _ => {}
             }
         }
-        self.prefs.selected = key;
-        self.ensure_draft();
-        self.prefs.save();
-        self.focus = true;
-        self.subscribe(false);
     }
+
     fn subscribe(&mut self, reset: bool) {
         self.subscribe_to(self.prefs.selected.clone(), reset);
     }
@@ -834,9 +842,8 @@ impl Model {
                     }
                 }
             }
-            if changed {
-                self.prefs.save();
-            }
+            // Core may have repaired a chat previously cached as a project.
+            let restored = s.chat && !self.prefs.in_chat && s.id == self.prefs.selected;
             self.tab_order.entry(s.id.clone()).or_insert_with(|| {
                 if self.listings_pending > 0 {
                     TabOrder::History(s.updated_at)
@@ -845,6 +852,12 @@ impl Model {
                 }
             });
             self.summaries.insert(s.id.clone(), s);
+            if restored {
+                self.remember_selection();
+            }
+            if changed || restored {
+                self.prefs.save();
+            }
         }
     }
 
@@ -955,25 +968,33 @@ impl Model {
                         continue;
                     }
                     if let Cmd::OpenThread { op_id, .. } = cmd {
-                        if self.native.opening.as_ref() == Some(&op_id) {
+                        if self.native.opening.as_ref() != Some(&op_id) {
+                            continue;
+                        }
+                        let Ok(info) = serde_json::from_value::<Session>(v) else {
                             self.native.opening = None;
-                            if let Ok(info) = serde_json::from_value::<Session>(v) {
-                                let key = info.summary.id.clone();
-                                let resume = info.summary.status == Status::Failed
-                                    && !info.summary.open_elsewhere
-                                    && info.capabilities.resume;
-                                self.summary(info.summary);
-                                self.select(key);
-                                if resume {
-                                    self.resume();
-                                }
-                                self.native = Default::default();
-                            } else {
-                                self.toast = Some(
-                                    r.error
-                                        .map(|e| e.message)
-                                        .unwrap_or_else(|| tr!("resume-chat-failed").into()),
-                                );
+                            self.toast = Some(
+                                r.error
+                                    .map(|e| e.message)
+                                    .unwrap_or_else(|| tr!("resume-chat-failed").into()),
+                            );
+                            continue;
+                        };
+                        self.native = Default::default();
+                        let key = info.summary.id.clone();
+                        let seq = info.summary.seq;
+                        self.summary(info.summary);
+                        if !self.pending.contains("")
+                            && let Some(s) = self.summaries.get(&key)
+                        {
+                            let resume = s.seq == seq
+                                && s.status == Status::Failed
+                                && !s.open_elsewhere
+                                && info.capabilities.resume;
+                            self.reveal_tab |= s.chat || s.bot_id.is_some();
+                            self.select(key);
+                            if resume {
+                                self.resume();
                             }
                         }
                         continue;
@@ -1144,13 +1165,19 @@ impl Model {
                         }
                         Cmd::Resume { session, .. } => {
                             self.pending.remove(&session);
+                            if let Ok(info) = serde_json::from_value::<Session>(v) {
+                                self.summary(info.summary);
+                            }
                         }
                         Cmd::ForkThread { source, .. } => {
                             self.pending.remove(&source);
                             if let Ok(info) = serde_json::from_value::<Session>(v) {
                                 let key = info.summary.id.clone();
                                 self.summary(info.summary);
-                                if self.prefs.selected == source {
+                                if self.prefs.selected == source
+                                    && let Some(s) = self.summaries.get(&key)
+                                {
+                                    self.reveal_tab |= s.chat || s.bot_id.is_some();
                                     self.select(key);
                                 }
                             }
