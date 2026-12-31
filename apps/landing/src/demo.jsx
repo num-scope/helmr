@@ -94,6 +94,7 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
   }
   const fresh = !chat.turns.length;
   const full = working && chat.queue.length >= 4;
+  const hasDraft = !!chat.draft.trim();
   const action = working ? t.queueAction : t.send;
   const submit = () => {
     if (chat.draft.trim() && !full) {
@@ -106,6 +107,10 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
       {chat.queue.map((text, i) => <div class="queued" key={i}>
         <span title={t.queue}><Clock role="img" aria-label={t.queue}/>{i+1}/{chat.queue.length}</span><b>{text}</b>
         {canSteer && <button onClick={() => steer(i)} title={t.steerTask} aria-label={t.steerQueued(i+1)}>{t.steer}</button>}
+        <button disabled={hasDraft} title={hasDraft ? t.editQueuedDraft : undefined} aria-label={t.editQueued(i+1)} onClick={() => {
+          update({ draft: text, queue: chat.queue.filter((_, n) => i !== n) });
+          box.current.focus({ preventScroll: true });
+        }}>{t.edit}</button>
         <button class="withdraw" onClick={() => update({ queue: chat.queue.filter((_, n) => i !== n) })}>{t.withdraw}</button>
       </div>)}
     </div>}
