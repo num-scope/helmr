@@ -294,7 +294,11 @@ impl Panel {
                                             } else {
                                                 ui.text(format!(
                                                     "{}  ·  {}",
-                                                    if s.status == Status::Working {
+                                                    if s.status == Status::Working
+                                                        && s.active_turn_id.is_none()
+                                                    {
+                                                        tr!("connecting")
+                                                    } else if s.status == Status::Working {
                                                         tr!("in-progress")
                                                     } else if s.status == Status::Idle {
                                                         tr!("completed")

@@ -24,14 +24,24 @@ pub(super) fn sessions(m: &Model) -> HashMap<&str, Vec<&Summary>> {
 }
 
 pub(super) fn workload(jobs: &[&Summary]) -> Option<String> {
-    let waiting = jobs.iter().filter(|s| s.status == Status::Blocked).count();
-    let running = jobs.iter().filter(|s| s.status == Status::Working).count();
+    let (mut waiting, mut running, mut connecting) = (0, 0, false);
+    for s in jobs {
+        match s.status {
+            Status::Blocked => waiting += 1,
+            Status::Working if s.active_turn_id.is_none() => connecting = true,
+            Status::Working => running += 1,
+            _ => {}
+        }
+    }
     let mut parts = Vec::new();
     if waiting > 0 {
         parts.push(tr!("bot-waiting-count", count = waiting));
     }
     if running > 0 {
         parts.push(tr!("bot-working-count", count = running));
+    }
+    if connecting {
+        parts.push(tr!("connecting").into());
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }

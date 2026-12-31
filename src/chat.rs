@@ -289,11 +289,11 @@ impl Chat {
                 let pending = view.and_then(|t| t.pending());
                 let session = m.summaries.get(&key);
                 let open_elsewhere = session.is_some_and(|s| s.open_elsewhere);
+                let running = status == Status::Working
+                    && session.is_some_and(|s| s.active_turn_id.is_some());
                 let opening = status == Status::Working
                     && view.is_none_or(|t| t.items.is_empty())
-                    && session.is_some_and(|s| {
-                        s.provider == "codex" && s.title.is_some() && s.active_turn_id.is_none()
-                    });
+                    && session.is_some_and(|s| s.title.is_some() && s.active_turn_id.is_none());
                 let ended = matches!(status, Status::Failed | Status::Closed);
                 let bottom = if pending.is_some() || ended {
                     space::SM
@@ -343,7 +343,7 @@ impl Chat {
                                     if blocking && m.delegate_target().is_none() {
                                         return;
                                     }
-                                } else if status == Status::Working
+                                } else if running
                                     && m.timelines
                                         .get(&key)
                                         .and_then(|t| t.items.last())

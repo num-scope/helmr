@@ -2130,6 +2130,7 @@ enum TabStatus {
     Offline,
     Closed,
     Starting,
+    Connecting,
 }
 
 impl TabStatus {
@@ -2139,6 +2140,9 @@ impl TabStatus {
         }
         if !m.online {
             return Self::Offline;
+        }
+        if s.status == Status::Working && s.active_turn_id.is_none() {
+            return Self::Connecting;
         }
         let level = group(s, &m.prefs);
         // The focused chat may mark a reply read in the same frame that it arrives.
@@ -2174,6 +2178,7 @@ impl TabStatus {
             Self::Closed => tr!("closed"),
             Self::Offline => tr!("connection-lost"),
             Self::Starting => tr!("creating-chat"),
+            Self::Connecting => tr!("connecting"),
         }
     }
 
@@ -2182,6 +2187,7 @@ impl TabStatus {
         match self {
             Self::Live(level) => compact_status(ui, level),
             Self::Starting => compact_status(ui, 1),
+            Self::Connecting => d::spinner(ui, d::STATUS_ICON, tr!("connecting")),
             Self::Finished => {
                 let green = ink(ui, 3);
                 ui.icon(I::Check).size(d::STATUS_ICON).text_color(green);
