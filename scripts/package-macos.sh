@@ -19,6 +19,7 @@ out="$PWD/target/$profile"
 app="$out/Helmr.app"
 mkdir -p "$app/Contents/Resources"
 cp assets/agents/NOTICE.txt "$app/Contents/Resources/Agent-Icons-NOTICE.txt"
+cp assets/Link-Icons-NOTICE.txt "$app/Contents/Resources/"
 if [ "$profile" = release ]; then
     ./scripts/remote-cores.sh "$app/Contents/Resources/cores"
 fi

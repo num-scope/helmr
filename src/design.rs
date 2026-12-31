@@ -104,6 +104,7 @@ pub fn fonts(ui_font: &str, chat_font: &str) -> cpui::FontSet {
         #[cfg(target_os = "linux")]
         chat.push(cpui::FontSpec::Name("Noto Sans CJK SC".into()));
     }
+    chat.push(cpui::FontSpec::Bytes(include_bytes!("../assets/links.ttf")));
     fonts.add(cpui::FontStack::proportional(chat));
     fonts
 }

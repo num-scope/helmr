@@ -1,4 +1,5 @@
 mod code;
+mod links;
 pub(crate) mod patch;
 pub(crate) mod selection;
 pub(crate) mod visual;
@@ -22,10 +23,21 @@ struct Span {
     italic: bool,
     strike: bool,
     link: Option<String>,
+    icon: Option<char>,
     color: Option<Color>,
     image: bool,
     formula: bool,
 }
+
+impl Span {
+    fn source(&self) -> &str {
+        match (&self.link, self.icon) {
+            (Some(url), Some(_)) => url,
+            _ => &self.text,
+        }
+    }
+}
+
 enum Block {
     Para {
         runs: Vec<Span>,
@@ -249,7 +261,10 @@ impl Document {
             | Options::ENABLE_MATH;
         let normalized = math_delimiters(text, options);
         let events = Parser::new_ext(normalized.as_deref().unwrap_or(text), options);
-        for (event, range) in events.into_offset_iter() {
+        // A URL can span adjacent text events, e.g. around underscores and '&'.
+        for (event, range) in
+            pulldown_cmark::utils::TextMergeWithOffset::new(events.into_offset_iter())
+        {
             if !highlight
                 && depth == 0
                 && matches!(event, Event::Start(_))
@@ -915,6 +930,16 @@ fn formula_view(ui: &mut Ui, source: &str, style: d::TypeStyle, display: bool) {
     }
 }
 
+impl Span {
+    fn display(&self) -> std::borrow::Cow<'_, str> {
+        if self.image {
+            format!("▧ {}", self.text).into()
+        } else {
+            self.text.as_str().into()
+        }
+    }
+}
+
 fn styled<'a>(
     ui: &mut Ui,
     runs: &'a [Span],
@@ -930,13 +955,11 @@ fn styled<'a>(
     let text = ui
         .rich_text(|t| {
             for run in runs {
-                let display = if run.image {
-                    format!("▧ {}", run.text)
-                } else {
-                    String::new()
-                };
-                let mut r = if run.link.is_some() {
-                    t.link(if run.image { &display } else { &run.text }, run)
+                let value = run.display();
+                let mut r = if let Some(icon) = run.icon {
+                    t.link(format_args!("{icon}\u{a0}{value}"), run)
+                } else if run.link.is_some() || run.image {
+                    t.link(value.as_ref(), run)
                 } else if run.code {
                     t.code(&run.text)
                 } else {
@@ -1022,6 +1045,10 @@ fn is_file_link(s: &Span) -> bool {
 }
 
 fn push_text(runs: &mut Vec<Span>, mut text: &str, style: &Span) {
+    if style.link.as_deref() == Some(text) && crate::media::http(text) {
+        runs.push(links::span(text, style));
+        return;
+    }
     if style.link.is_none() {
         while let Some(idx) = text.find("http") {
             let rest = &text[idx..];
@@ -1044,11 +1071,7 @@ fn push_text(runs: &mut Vec<Span>, mut text: &str, style: &Span) {
                 .next()
                 .unwrap_or(rest)
                 .trim_end_matches(['.', ',', ';', ':', '!', ')', ']', '?']);
-            runs.push(Span {
-                text: target.into(),
-                link: Some(target.into()),
-                ..style.clone()
-            });
+            runs.push(links::span(target, style));
             text = &rest[target.len()..];
         }
     }
@@ -1133,7 +1156,7 @@ fn table(
                                 .map(|row| {
                                     row.iter()
                                         .map(|cell| {
-                                            cell.iter().map(|s| s.text.as_str()).collect::<String>()
+                                            cell.iter().map(Span::source).collect::<String>()
                                         })
                                         .collect::<Vec<_>>()
                                         .join("\t")
@@ -1165,6 +1188,29 @@ mod tests {
             matches!(&next.blocks[0],Block::Table(rows,_) if rows.len()==2 && rows[1][1][0].bold)
         );
     }
+    #[test]
+    fn only_plain_web_addresses_get_compact_labels() {
+        let doc = Document::parse(
+            "https://github.com/org/my_repo/pull/12，[文档](https://github.com/org/my_repo) \
+             <https://github.com.example.org/other> https://host.test/a.png?x=1 `https://example.org`",
+            false,
+            false,
+        );
+        let Block::Para { runs, .. } = &doc.blocks[0] else {
+            panic!()
+        };
+        let links: Vec<_> = runs.iter().filter(|r| r.link.is_some()).collect();
+        assert_eq!(links.len(), 4);
+        assert_eq!(links[0].text, "org/my_repo PR #12");
+        assert_eq!(links[0].source(), "https://github.com/org/my_repo/pull/12");
+        assert_eq!(links[1].text, "文档");
+        assert!(links[1].icon.is_none());
+        assert!(links[2].text.starts_with("github.com.example.org"));
+        assert_ne!(links[0].icon, links[2].icon);
+        assert!(links[3].icon.is_none());
+        assert!(runs.last().unwrap().code);
+    }
+
     #[test]
     fn markdown_keeps_images_and_task_markers_separate_from_text() {
         let doc = Document::parse(
