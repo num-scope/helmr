@@ -64,6 +64,7 @@
     {"key": "longdraft", "label": "超长输入", "fresh": true, "h": 880}
   ],
   "智能体思考": [
+    {"key": "claude", "label": "Claude Code 思考状态", "agent": "claude", "status": "working", "messages": "pi"},
     {"key": "pi", "label": "Pi 思考状态", "agent": "pi", "status": "working"},
     {"key": "grok", "label": "Grok 思考状态", "agent": "grok", "status": "working", "messages": "pi"}
   ],
