@@ -53,6 +53,7 @@ For example, select the installed `audit` skill and describe the review. Helmr s
 | Agent | Invocation | Suggestions |
 | --- | --- | --- |
 | Codex | `$audit` | Skills enabled for this project and configuration |
+| Claude Code | `/audit` | Commands and user or project skills reported by Claude Code |
 | Pi | `/skill:audit` | Commands and skills returned by Pi |
 | Grok | `/audit` | User-invocable skills and commands advertised by the session |
 
@@ -67,7 +68,7 @@ Click **Show more** to expand one directory and **Collapse** to restore the shor
 ### Resume a terminal session
 
 1. Select the original host, project, and agent. Choose `/resume` in the input to see saved history for the current directory.
-2. Switch to all directories if necessary. For Codex, you can also limit the list to the same repository.
+2. Switch to all directories if necessary. For Codex and Claude Code, you can also limit the list to the same repository.
 3. Filter the loaded chats by title, path, or session ID. When more are available, choose **Load older chats** at the bottom left. The filter stays in place.
 4. Click a chat to resume it, or select it with the arrow keys and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> to dismiss the list. The chat appears under its original project or worktree. Selecting an open session returns to that chat.
 

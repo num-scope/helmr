@@ -77,6 +77,7 @@ export PATH="$(cd ../helmr-core/target/release && pwd):$PATH"
 ```sh
 helmr provider list
 helmr provider models codex .
+helmr provider models claude .
 helmr session list
 ```
 
@@ -152,7 +153,7 @@ helmr providers
 
 ## 发送任务并跟进结果
 
-下面的命令会在当前目录创建 Codex 会话。请在项目根目录运行，并将后续命令中的 `SESSION_ID` 换成创建结果里的 `id`。
+下面的命令会在当前目录创建 Codex 会话。要使用 Claude Code，第一条命令改为 `helmr session create claude .`。请在项目根目录运行，并将后续命令中的 `SESSION_ID` 换成创建结果里的 `id`。
 
 ```sh
 helmr session create codex .

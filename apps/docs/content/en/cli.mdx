@@ -71,6 +71,7 @@ Run `helmr --version` to verify your setup.
 ```sh
 helmr provider list
 helmr provider models codex .
+helmr provider models claude .
 helmr session list
 ```
 
@@ -146,7 +147,7 @@ Check that `pid` changed and the provider reports `"completions":true` before re
 
 ## Send and follow a task
 
-Run these commands from the project root. Replace `SESSION_ID` with the `id` returned by the first command.
+Run these commands from the project root. For Claude Code, use `helmr session create claude .` as the first command. Replace `SESSION_ID` with the `id` returned by that command.
 
 ```sh
 helmr session create codex .

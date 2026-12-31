@@ -6,7 +6,7 @@ icon: Cpu
 
 ## Check the host configuration
 
-Go to **Settings → Agents** and select the host. Click **Check again** to see versions and executable paths for Codex, Pi, and Grok. Detection only finds the executable. Verify sign-in from a terminal on that host.
+Go to **Settings → Agents** and select the host. Click **Check again** to see versions and executable paths for Codex, Claude Code, Pi, and Grok. Detection only finds the executable. Verify sign-in from a terminal on that host.
 
 - Each switch controls whether the agent appears in new chats. Existing sessions, running tasks, and bots keep working.
 - Expand a row to specify the absolute executable path on the host. All clients using the host pick up the path the next time they start the agent. **Reset** restores automatic detection.
@@ -19,10 +19,11 @@ Start the agent in the host's terminal, sign in, and set up your models. These a
 | Agent | Check installation | Default configuration |
 | --- | --- | --- |
 | Codex | `codex --version` | `~/.codex/config.toml` |
+| Claude Code | `claude --version` | `~/.claude/settings.json`, plus `.claude/settings.json` and `.claude/settings.local.json` in the project |
 | Pi | `pi --version` | `~/.pi/agent/settings.json` and `models.json` |
 | Grok | `grok --version` | `~/.grok/config.toml` |
 
-For custom directories, make sure the service sees `CODEX_HOME`, `PI_CODING_AGENT_DIR`, or `GROK_HOME`. Available agents depend on what the host reports.
+For custom directories, make sure the service sees `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, or `GROK_HOME`. Available agents depend on what the host reports.
 
 ## Choose a model
 
@@ -54,6 +55,24 @@ For sustained work, open **Reasoning effort**, choose **Persistent**, and send y
 | Auto | Codex edits the workspace and reviews requests for additional permissions. |
 | Full access | Codex runs commands without approval and removes its file and network sandbox restrictions. |
 
+### Claude Code
+
+[Install Claude Code](https://code.claude.com/docs/en/quickstart) on the execution host and run `claude` to sign in. Check the current project with `helmr provider models claude .`. Helmr lists common aliases and locally configured models. Select **Claude Code · Default** to let the CLI choose the model. Your account, organization policy, and CLI version determine [model and effort availability](https://code.claude.com/docs/en/model-config).
+
+New chats start in **On request**. Claude Code applies the host’s [permission rules](https://code.claude.com/docs/en/permissions) first. When it needs confirmation, Helmr displays the tool and its arguments. Approval applies only to that request. You can answer questions on the card, including selecting multiple options when offered.
+
+| Mode | Behavior |
+| --- | --- |
+| Read only | Start in safe mode with read, search, and question tools. Disable MCP and slash commands. |
+| Plan | Investigate and propose a plan for approval before making changes. |
+| Accept edits | Allow edits and common file operations in working directories. |
+| Auto-approve | Let Claude Code assess tool calls if the model and organization allow it. |
+| Deny prompts | Deny actions that would prompt for permission. |
+| Full access | Skip Claude Code permission checks. Use only in a trusted, isolated environment. |
+| Use configuration | Use the host’s Claude Code permission settings. |
+
+Helmr starts Claude Code in non-interactive mode. Open only trusted projects. To continue a terminal chat, select Claude Code on the original host and enter `/resume`. Helmr imports visible messages from the `projects` folder in the Claude Code configuration directory and continues the same session. Unsaved sessions cannot be resumed.
+
 ### Grok
 
 **On request** sends permission requests to you. **Auto-approve** lets Grok assess risk and ask when needed. **Always approve** allows every tool call.
@@ -75,12 +94,12 @@ If Pi is locked to **Read only**, check for a Core update on the execution host.
 
 ### Permissions for new chats
 
-Helmr remembers permissions separately for each agent across all projects. To restore the original defaults, select **Use configuration** for Codex and Grok or **On request** for Pi.
+Helmr remembers permissions separately for each agent across all projects. To restore the original defaults, select **Use configuration** for Codex and Grok or **On request** for Claude Code and Pi.
 
 When you first import a terminal chat with `/resume`, Helmr uses the saved permissions for that agent. Chats already open in Helmr retain their own permissions.
 
 <Callout type="warn">
-  Once you confirm **Full access**, **Always approve**, or Pi's **Use configuration**, new chats with that agent inherit the permission on other projects and hosts. For unfamiliar projects, review permissions before sending and consider **Supervised** or **On request**.
+  Once you confirm **Full access**, **Always approve**, or **Use configuration**, new chats with that agent inherit the permission on other projects and hosts. For unfamiliar projects, review permissions before sending and consider **Supervised** or **On request**.
 </Callout>
 
 If a model is missing, [check the host and models with the CLI](./cli.mdx#inspect-hosts-and-sessions).
