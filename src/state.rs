@@ -3,7 +3,9 @@ mod registry;
 use crate::client::{Client, Update};
 use crate::drafts::TabOrder;
 pub(crate) use delegation::{Delegation, TaskLink, failed_request};
-use helmr_protocol::{Command as Cmd, Item, Kind, MAX_TEXT, Session, Snapshot, Status, Summary};
+use helmr_protocol::{
+    Command as Cmd, Item, Kind, MAX_TEXT, QueuedMessage, Session, Snapshot, Status, Summary,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -18,6 +20,7 @@ pub(crate) enum SendMode {
 enum SendSource {
     Composer { text: String, compact: bool },
     InlineAnswer(String),
+    QueueEdit(QueuedMessage),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -208,6 +211,8 @@ pub struct Model {
     pub(crate) quotes: HashMap<String, (QuoteSource, String)>,
     pub skill_aliases: HashMap<String, crate::chat::completion::SkillAliases>,
     pub files: HashMap<String, Vec<String>>,
+    pub(crate) queue_drafts: HashSet<String>,
+    queued_uploads: HashMap<String, (String, Vec<String>)>,
     pub answers: crate::chat::questions::Answers,
     pub focus: bool,
     pub pending: HashSet<String>,
@@ -261,6 +266,8 @@ impl Model {
             quotes: HashMap::new(),
             skill_aliases: HashMap::new(),
             files: HashMap::new(),
+            queue_drafts: HashSet::new(),
+            queued_uploads: HashMap::new(),
             answers: Default::default(),
             focus: true,
             pending: HashSet::new(),
@@ -613,13 +620,72 @@ impl Model {
         }
     }
 
-    pub fn cancel_queued(&mut self, item_id: String) {
-        if self.submit(Cmd::CancelQueued {
-            session: self.prefs.selected.clone(),
-            op_id: id(),
-            item_id: item_id.clone(),
-        }) {
-            self.pending.insert(item_id);
+    pub(crate) fn edit_queue_issue(&self, message: &QueuedMessage) -> Option<&'static str> {
+        if self.has_content(&self.prefs.selected) {
+            return Some(tr!("edit-queued-draft"));
+        }
+        if !self.prefs.host.is_empty()
+            && !message.attachments.is_empty()
+            && self
+                .queued_uploads
+                .get(&message.id)
+                .is_none_or(|(owner, files)| {
+                    *owner != self.prefs.selected || files.len() != message.attachments.len()
+                })
+        {
+            return Some(tr!("edit-queued-remote"));
+        }
+        None
+    }
+
+    pub fn cancel_queued(&mut self, item_id: String) -> Option<String> {
+        let op_id = id();
+        if self.pending.contains(&item_id)
+            || !self.submit(Cmd::CancelQueued {
+                session: self.prefs.selected.clone(),
+                op_id: op_id.clone(),
+                item_id: item_id.clone(),
+            })
+        {
+            return None;
+        }
+        self.pending.insert(item_id);
+        Some(op_id)
+    }
+
+    pub fn edit_queued(&mut self, mut message: QueuedMessage) {
+        let session = self.prefs.selected.clone();
+        if self.pending.contains(&session) || self.edit_queue_issue(&message).is_some() {
+            return;
+        }
+        let Some(op_id) = self.cancel_queued(message.id.clone()) else {
+            return;
+        };
+        // A remote queue contains host paths. Only restore files selected on this device.
+        if !self.prefs.host.is_empty() && !message.attachments.is_empty() {
+            let (_, files) = &self.queued_uploads[&message.id];
+            message.attachments.clone_from(files);
+        }
+        self.pending.insert(session.clone());
+        self.queue_drafts.insert(session.clone());
+        self.uncertain
+            .insert(op_id, (session, SendSource::QueueEdit(message)));
+    }
+
+    fn finish_withdrawal(&mut self, session: &str, item_id: &str, ok: bool) {
+        self.pending.remove(item_id);
+        if !ok {
+            return;
+        }
+        // Older hosts emitted an unsent notice before acknowledging a withdrawal.
+        if let Some(t) = self.timelines.get_mut(session) {
+            t.items
+                .retain(|i| i.id != item_id || i.meta["unsent"] != true);
+        }
+        if let Some(sources) = self.prefs.quote_sources.get_mut(session)
+            && sources.remove(item_id).is_some()
+        {
+            self.prefs.save();
         }
     }
 
@@ -762,6 +828,8 @@ impl Model {
         self.notices
             .retain(|n| n.session.as_deref() != Some(session));
         self.timelines.remove(session);
+        self.queued_uploads.retain(|_, (owner, _)| owner != session);
+        self.queue_drafts.remove(session);
         self.options.remove(session);
         self.choices.remove(session);
         self.drafts.remove(session);
@@ -940,8 +1008,11 @@ impl Model {
                         self.pending.insert(dispatch.owner.clone());
                         self.pending.extend(dispatch.task.clone());
                     }
-                    for (key, _) in self.uncertain.values() {
+                    for (key, source) in self.uncertain.values() {
                         self.pending.insert(key.clone());
+                        if let SendSource::QueueEdit(message) = source {
+                            self.pending.insert(message.id.clone());
+                        }
                     }
                     for t in self.timelines.values_mut() {
                         t.synced = false;
@@ -1244,9 +1315,18 @@ impl Model {
                             let t = self.timelines.entry(session).or_default();
                             t.history(r.ok.then_some(v));
                         }
-                        Cmd::Operation { op_id } | Cmd::Send { op_id, .. } => {
-                            if let Some((key, source)) = self.uncertain.remove(&op_id) {
+                        Cmd::Operation { ref op_id }
+                        | Cmd::Send { ref op_id, .. }
+                        | Cmd::CancelQueued { ref op_id, .. } => {
+                            if let Some((key, source)) = self.uncertain.remove(op_id) {
                                 self.pending.remove(&key);
+                                let ok = r.ok && v["status"] != "not_found";
+                                if let SendSource::QueueEdit(message) = &source {
+                                    self.finish_withdrawal(&key, &message.id, ok);
+                                    if !ok {
+                                        self.queue_drafts.remove(&key);
+                                    }
+                                }
                                 if key.is_empty() {
                                     if let Ok(info) =
                                         serde_json::from_value::<Session>(v["result"].clone())
@@ -1257,7 +1337,7 @@ impl Model {
                                         self.select(session);
                                         self.error = tr!("chat-restored").into();
                                     }
-                                } else if r.ok && v["status"] != "not_found" {
+                                } else if ok {
                                     let receipt = v.get("result").unwrap_or(&v);
                                     let (text, compact) = match source {
                                         SendSource::InlineAnswer(id) => {
@@ -1270,6 +1350,17 @@ impl Model {
                                             continue;
                                         }
                                         SendSource::Composer { text, compact } => (text, compact),
+                                        SendSource::QueueEdit(message) => {
+                                            if self.queue_drafts.contains(&key) {
+                                                self.skill_aliases.remove(&key);
+                                                self.drafts.insert(key.clone(), message.text);
+                                                self.files.insert(key.clone(), message.attachments);
+                                                if self.prefs.selected == key {
+                                                    self.focus = true;
+                                                }
+                                            }
+                                            continue;
+                                        }
                                     };
                                     let started = !compact
                                         && receipt["queued"] != true
@@ -1277,9 +1368,17 @@ impl Model {
                                     if started {
                                         self.options.remove(&key);
                                     }
-                                    self.files.remove(&key);
+                                    self.queue_drafts.remove(&key);
+                                    let files = self.files.remove(&key);
                                     let quote = self.quotes.remove(&key);
                                     if let Some(id) = receipt["item_id"].as_str() {
+                                        if receipt["queued"] == true
+                                            && !self.prefs.host.is_empty()
+                                            && let Some(files) = files.filter(|f| !f.is_empty())
+                                        {
+                                            self.queued_uploads
+                                                .insert(id.to_owned(), (key.clone(), files));
+                                        }
                                         let mut changed = false;
                                         if started
                                             && let Some(change) = self.pending_changes.remove(&key)
@@ -1308,9 +1407,14 @@ impl Model {
                                         self.skill_aliases.remove(&key);
                                     }
                                 }
+                            } else if let Cmd::CancelQueued {
+                                session, item_id, ..
+                            } = cmd
+                            {
+                                self.finish_withdrawal(&session, &item_id, r.ok);
                             }
                         }
-                        Cmd::CancelQueued { item_id, .. } | Cmd::SteerQueued { item_id, .. } => {
+                        Cmd::SteerQueued { item_id, .. } => {
                             self.pending.remove(&item_id);
                         }
                         Cmd::Approve {
@@ -1378,6 +1482,9 @@ impl Model {
                             self.answers.sync(&key, &timeline);
                             self.summary(summary);
                             if self.summaries.contains_key(&key) {
+                                self.queued_uploads.retain(|id, (owner, _)| {
+                                    *owner != key || timeline.queue.iter().any(|q| q.id == *id)
+                                });
                                 self.timelines.insert(key, timeline);
                             }
                         }
@@ -1395,6 +1502,10 @@ impl Model {
                                 && (key == self.prefs.selected || self.task_views.contains(key))
                             {
                                 self.subscribe_to(key.to_owned(), true);
+                            } else if name == "queue.removed"
+                                && let Some(id) = d["item_id"].as_str()
+                            {
+                                self.queued_uploads.remove(id);
                             } else if name == "item.patch" || name == "item.upsert" {
                                 self.answers.settle(key, t);
                                 let item = if name == "item.patch" {

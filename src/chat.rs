@@ -447,12 +447,18 @@ impl Chat {
         });
     }
 
-    fn queue(&self, ui: &mut Ui, m: &mut Model, key: &str) {
+    fn queue(&mut self, ui: &mut Ui, m: &mut Model, key: &str) {
         let Some(view) = m.timelines.get(key).filter(|t| !t.queue.is_empty()) else {
             return;
         };
         let mut cancel = None;
+        let mut edit = None;
         let mut steer = None;
+        let can_edit = !m.pending.contains(key)
+            && m.delegate_target().is_none()
+            && view
+                .pending()
+                .is_none_or(|item| item.meta["blocking"] == false);
         let can_steer = m.steer_turn(key).is_some();
         let steering = view.steering();
         let t = ui.theme();
@@ -544,6 +550,22 @@ impl Chat {
                                             steer = Some(message.id.clone());
                                         }
                                     }
+                                    let issue = m.edit_queue_issue(message);
+                                    let button = ui
+                                        .button(tr!("edit"))
+                                        .outline()
+                                        .small()
+                                        .aria_label(tr!("edit-queued", index = i + 1))
+                                        .disabled(disabled || !can_edit || issue.is_some())
+                                        .response();
+                                    if button.hovered()
+                                        && let Some(hint) = issue
+                                    {
+                                        ui.tooltip(&button, hint);
+                                    }
+                                    if button.clicked() {
+                                        edit = Some(message.clone());
+                                    }
                                     if d::removal(ui, |ui| {
                                         ui.button(tr!("withdraw"))
                                             .outline()
@@ -559,6 +581,10 @@ impl Chat {
             });
         if let Some(id) = steer {
             m.steer_queued(id);
+        } else if let Some(message) = edit {
+            self.recall = None;
+            self.menu = Default::default();
+            m.edit_queued(message);
         } else if let Some(id) = cancel {
             m.cancel_queued(id);
         }
@@ -589,7 +615,14 @@ impl Chat {
                 .get(&key)
                 .is_some_and(|s| s.active_turn_id.is_none());
         let queue = working && !connecting && m.timelines.get(&key).is_some_and(|t| t.can_queue);
-        let steer = queue && m.prefs.settings.steer_followups && m.steer_turn(&key).is_some();
+        if m.queue_drafts.contains(&key) && !m.pending.contains(&key) && !m.has_content(&key) {
+            m.queue_drafts.remove(&key);
+        }
+        let queue_draft = m.queue_drafts.contains(&key);
+        let steer = queue
+            && !queue_draft
+            && m.prefs.settings.steer_followups
+            && m.steer_turn(&key).is_some();
         let queued = m.timelines.get(&key).map_or(0, |t| t.queue.len());
         let full = queue && queued >= helmr_protocol::MAX_QUEUED;
         let hidden = fresh && m.all_agents_hidden() && m.choice().is_none();
@@ -665,7 +698,7 @@ impl Chat {
             .iter()
             .any(|k| k.mods.alt && k.key == Key::Enter.into());
         let handle_keys = !modal && !typing && !shift_enter;
-        let disabled = (fresh || delegating) && m.pending.contains(&key);
+        let disabled = (fresh || delegating || queue_draft) && m.pending.contains(&key);
         if handle_keys && !disabled {
             self.recall_keys(ui, m);
         }
@@ -782,7 +815,7 @@ impl Chat {
                     });
                     if m.focus {
                         ui.focus(&r);
-                        if std::mem::take(&mut self.focus_end) {
+                        if std::mem::take(&mut self.focus_end) || queue_draft {
                             ui.select_text(&r, draft.len()..draft.len());
                         }
                         m.focus = false;
@@ -921,7 +954,10 @@ impl Chat {
                             } else if mode == SendMode::Queue {
                                 if full {
                                     tr!("queue-full-placeholder")
-                                } else if m.prefs.settings.steer_followups && !force_queue {
+                                } else if m.prefs.settings.steer_followups
+                                    && !force_queue
+                                    && !queue_draft
+                                {
                                     tr!("steer-fallback")
                                 } else {
                                     tr!("queue-action")
