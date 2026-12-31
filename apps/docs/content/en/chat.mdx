@@ -98,16 +98,18 @@ Selecting `/resume` opens history immediately. Selecting `/fast` changes speed i
 
 ## Send a follow-up
 
-Choose **Settings → General → Chat → Follow-up behavior**. While the agent works, type a message or attach a file, then click the up arrow or use your usual send shortcut.
+By default, both <kbd>Enter</kbd> and <kbd>⌘ Enter</kbd> send a message when the agent is idle. During a task, the shortcut determines what happens next. On Windows and Linux, use <kbd>Ctrl + Enter</kbd> in place of <kbd>⌘ Enter</kbd>.
 
-This setting applies to follow-ups sent from the composer. You can [answer asynchronous Codex questions](/en/agents#answer-asynchronous-codex-questions) directly on the card.
+- **<kbd>Enter</kbd> queues** the message for delivery after the current task finishes. You can also queue with <kbd>⌥ Enter</kbd> on macOS or <kbd>Alt + Enter</kbd> on Windows and Linux.
+- **<kbd>⌘ Enter</kbd> steers** the active task in Codex and Pi. Messages queue when using Claude Code, Grok, an older Core, or when the agent is waiting for approval or an answer.
 
-- **Queue** (default) sends messages in order after the current task finishes. Choose **Steer** next to a queued message to send it to the current task. Your draft and the order of other messages stay the same.
-- **Steer** adds instructions to the current task in Codex and Pi. Messages queue when using Grok, an older Core, or when the agent is waiting for approval or an answer.
+Open **Settings → Shortcuts → Writing and sending** to set **Enter key** to **New line** or [change the key combinations](/en/shortcuts#writing-and-sending-messages). Choose what the send button does during a task in **Settings → General → Chat**. The button defaults to **Queue**. Changing it to **Steer** leaves the shortcuts unchanged.
 
-Hover over the arrow to see what will happen. Press <kbd>⌥ Enter</kbd> on macOS or <kbd>Alt Enter</kbd> on Windows and Linux to queue a single message.
+You can [answer asynchronous Codex questions](/en/agents#answer-asynchronous-codex-questions) directly on the card.
 
-**Withdraw** removes a queued message without leaving an **Unsent** notice in the chat. To make changes, send or clear your current draft, then choose **Edit**. The message moves from the queue to the composer. If the task is still running when you send it again, it goes to the end of the queue.
+Choose **Steer** next to a queued message to send it to the current task. Your draft and the order of other messages stay the same.
+
+**Withdraw** removes a queued message without leaving an **Unsent** notice in the chat. To make changes, send or clear your current draft, then choose **Edit**. The message moves from the queue to the composer. While the task is running, click the send button to return the edited message to the end of the queue or press <kbd>⌘ Enter</kbd> to steer.
 
 **Steer** appears in the queue only when the current task can accept guidance. If the agent accepts a message, it leaves the queue. If the agent declines, the message keeps its place. If the task ends before the agent confirms, Helmr marks the message **Steering unconfirmed**. Check the task before resending it.
 
