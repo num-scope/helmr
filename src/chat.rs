@@ -319,7 +319,8 @@ impl Chat {
                 let pending = view.and_then(|t| t.pending());
                 let session = m.summaries.get(&key);
                 let open_elsewhere = session.is_some_and(|s| s.open_elsewhere);
-                let running = status == Status::Working
+                let waiting = status == Status::Working
+                    && view.is_none_or(|t| t.items.is_empty())
                     && session.is_some_and(|s| s.active_turn_id.is_some());
                 let opening = status == Status::Working
                     && view.is_none_or(|t| t.items.is_empty())
@@ -373,23 +374,8 @@ impl Chat {
                                     if blocking && m.delegate_target().is_none() {
                                         return;
                                     }
-                                } else if running
-                                    && m.timelines
-                                        .get(&key)
-                                        .and_then(|t| t.items.last())
-                                        .is_none_or(|i| i.kind == Kind::User)
-                                {
-                                    ui.row().gap(space::SM).items_center().children(|ui| {
-                                        d::spinner(ui, d::ICON, tr!("working"));
-                                        ui.text(tr!("working")).type_style(d::CAPTION).muted();
-                                        steps::shimmer(
-                                            ui,
-                                            tr!("working"),
-                                            cpui::Font::ui(d::CAPTION.size as f32),
-                                            d::ICON + space::SM,
-                                            d::CAPTION.line,
-                                        );
-                                    });
+                                } else if waiting {
+                                    steps::waiting(ui);
                                 }
                                 if ended {
                                     ui.row().w_fill().gap(space::SM).items_center().children(
@@ -1050,6 +1036,17 @@ impl Chat {
             .filter(|s| m.online && crate::state::failed_request(s, view).is_some())
             .and_then(|s| tasks::latest(view).map(|last| (s, last.id.as_str())));
         let mut rows = steps::rows(&view.items, active.map(String::as_str), view.interrupted);
+        let waiting_after = match rows.last() {
+            Some(steps::Row::Message { item, .. })
+                if item.kind == Kind::User
+                    && active.is_some()
+                    && session.is_some_and(|s| s.status == Status::Working)
+                    && view.pending().is_none() =>
+            {
+                Some(item.id.as_str())
+            }
+            _ => None,
+        };
         tasks::insert(&mut rows, key, &m.prefs, &m.summaries);
         let changes = m.prefs.model_changes.get(key);
         let pending = m.pending_changes.get(key);
@@ -1081,9 +1078,11 @@ impl Chat {
             );
         // Track the tail outside the virtual list. Scrolling, prepends and streamed
         // text updates leave its key alone.
-        let arrival = rows
-            .last()
-            .map_or(1., |row| crate::motion::enter(ui, ("latest", row.key())));
+        // The first activity replaces the waiting label at the same position.
+        let arrival = match rows.last() {
+            None | Some(steps::Row::Steps(_)) => 1.,
+            Some(row) => crate::motion::enter(ui, ("latest", row.key())),
+        };
         let (list, history) = ui.stack().fill().children(|ui| {
             let (list, area) = ui.column().fill().children_with_response(|ui| {
                 ui.list(rows.len())
@@ -1187,6 +1186,11 @@ impl Chat {
                                                     event = Some(click);
                                                 }
                                                 self.media.selection.enabled = false;
+                                                if waiting_after == Some(item.id.as_str()) {
+                                                    ui.column()
+                                                        .pt(space::MD)
+                                                        .children(steps::waiting);
+                                                }
                                                 if let Some((text, position)) =
                                                     self.media.selection.picked.take()
                                                 {
@@ -1233,7 +1237,7 @@ impl Chat {
                                                 self.steps(
                                                     ui,
                                                     group,
-                                                    active.map(String::as_str),
+                                                    session,
                                                     &rows[row + 1..],
                                                     &mut m.expanded,
                                                     size,

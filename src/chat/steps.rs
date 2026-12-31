@@ -2,48 +2,64 @@ use super::{Chat, HashMap, HashSet, I, Item, Kind, State, Typography, Ui, d, lit
 use crate::markdown::Code;
 use crate::markdown::Document;
 
-// The icon, gap and small button's leading padding make up one text indent.
-const STEP_INDENT: i32 = d::BODY.size * 2;
+const STEP_INDENT: i32 = d::ICON + space::SM;
 
-// Keep the native text/button in charge of layout, hit testing and accessibility.
-// Paint only the moving highlight over its visible glyphs.
-pub(super) fn shimmer(ui: &mut Ui, label: &str, font: cpui::Font, left: i32, height: i32) {
+// Fade the native label toward the chat background except under the moving highlight.
+// This keeps shaping, antialiasing and hit testing intact even within a single glyph.
+fn shimmer(ui: &mut Ui, label: &str, left: f32, icon: f32) {
+    use cpui::{ColorStop, GradientShape, Rect};
     let theme = ui.theme();
     if theme.motion == 0. || !ui.window_focused() || label.is_empty() {
         return;
     }
-    let room = ui.available_width() - left as f32;
-    let fonts = ui.font_system();
-    let width = fonts.measure(font, label);
-    if width > room {
-        return;
-    }
-    let metrics = fonts.metrics(font);
-    let top = (height as f32 - metrics.ascent - metrics.descent) / 2.;
-    let radius = (width * 0.35).clamp(24., 64.);
-    let phase = (ui.elapsed().as_secs_f64() % 2.) as f32 / 2.;
-    let center = phase * (width + 2. * radius) - radius;
-    let mut lit = Vec::new();
-    fonts.clusters(font, label, cpui::TextDirection::of(label), |cluster| {
-        let distance = (cluster.x + cluster.width / 2. - center).abs() / radius;
-        if distance < 1. {
-            let light = 0.5 + 0.5 * (distance * std::f32::consts::PI).cos();
-            lit.push((cluster.x, cluster.range, light));
-        }
+    let font = cpui::Font::ui(d::BODY.size as f32);
+    let width = ui.font_system().measure(font, label).ceil();
+    // A short sweep, then a quiet interval. Don't redraw the whole chat at rest.
+    let phase = (ui.elapsed().as_secs_f64() % 3.) as f32;
+    let radius = 0.22;
+    let sweep = 0.86;
+    let center = (phase / sweep).min(1.) * (1. + 2. * radius) - radius;
+    let stops: [ColorStop; 17] = std::array::from_fn(|i| {
+        let x = i as f32 / 16.;
+        let distance = ((x - center).abs() / radius).min(1.);
+        let shade = 0.08 + 0.21 * (1. - (distance * std::f32::consts::PI).cos());
+        ColorStop::new(theme.background.alpha(shade), x)
     });
     let layer = ui.row().absolute().left(left).top(0).children(|ui| {
-        ui.canvas(width.ceil(), height)
+        ui.canvas(icon + width, d::SMALL_CONTROL)
             .pointer_events_none()
             .paint(|p| {
-                for (x, range, light) in lit {
-                    p.text(font, (x, top), &label[range], theme.foreground.alpha(light));
+                let height = d::SMALL_CONTROL as f32;
+                if icon > 0. {
+                    p.rect(Rect::new(0., 0., icon, height), theme.background.alpha(0.5));
                 }
+                let rect = Rect::new(icon, 0., width, height);
+                p.fill_gradient(rect, 0., GradientShape::Linear(100.), &stops);
             })
     });
     let rect = layer.rect();
     if rect.bottom() >= 0. && rect.y < ui.window_size().1 {
-        ui.request_repaint_after(std::time::Duration::from_millis(40));
+        if phase < sweep {
+            ui.request_repaint();
+        } else {
+            ui.request_repaint_after(std::time::Duration::from_secs_f32(3. - phase));
+        }
     }
+}
+
+pub(super) fn waiting(ui: &mut Ui) {
+    let t = ui.theme();
+    ui.row().h(d::SMALL_CONTROL).items_center().children(|ui| {
+        let idle = t.motion == 0. || !ui.window_focused();
+        ui.text(tr!("thinking"))
+            .type_style(d::BODY)
+            .text_color(if idle {
+                t.muted_foreground
+            } else {
+                t.foreground
+            });
+        shimmer(ui, tr!("thinking"), 0., 0.);
+    });
 }
 
 pub(super) enum Row<'a> {
@@ -79,6 +95,7 @@ impl Step<'_> {
                 "execute" | "bash" => I::Terminal,
                 _ => match ty {
                     "commandExecution" => I::Terminal,
+                    "" if i.kind == Kind::ToolCall && activity.is_empty() => I::Terminal,
                     "webSearch" => I::Globe,
                     "mcpToolCall" | "dynamicToolCall" => I::Wrench,
                     "imageView" | "imageGeneration" => I::Image,
@@ -92,8 +109,106 @@ impl Step<'_> {
         self.item.state == State::Failed || self.result.is_some_and(|r| r.state == State::Failed)
     }
 
+    // Keep commands, paths and tool arguments in the expandable history.
+    fn activity(&self) -> &'static str {
+        match self.glyph() {
+            I::Sparkle => tr!("thinking"),
+            I::Checklist => tr!("activity-planning"),
+            I::FileText => tr!("activity-reading"),
+            I::Search => tr!("activity-searching"),
+            I::Folder => tr!("activity-listing"),
+            I::FileDiff => tr!("activity-editing"),
+            I::Terminal => tr!("activity-running"),
+            I::Globe => tr!("activity-browsing"),
+            I::Image if self.item.meta["type"] == "imageGeneration" => tr!("activity-generating"),
+            I::Image => tr!("activity-viewing"),
+            _ => tr!("activity-tool"),
+        }
+    }
+
     fn fold_key(&self, kind: &str) -> String {
         format!("{kind}/{}/{}", self.item.session, self.item.id)
+    }
+
+    // Commentary and non-tool events always start a new part of the history.
+    fn same_batch(&self, next: &Self) -> bool {
+        self.item.kind == Kind::ToolCall
+            && next.item.kind == Kind::ToolCall
+            && !self.failed()
+            && !next.failed()
+            && self.item.state != State::Cancelled
+            && next.item.state != State::Cancelled
+            && (self.glyph() == next.glyph() || (exploration(self.item) && exploration(next.item)))
+    }
+
+    fn batch_key(&self) -> String {
+        self.fold_key(if exploration(self.item) {
+            "explore"
+        } else {
+            "batch"
+        })
+    }
+}
+
+// Count paired calls once. Plans, commentary and output are part of the history,
+// but don't represent additional operations.
+fn completed_title(group: &[Step<'_>]) -> String {
+    let mut files = HashSet::new();
+    let mut missing_path = false;
+    let (mut reads, mut searches, mut listings) = (0, 0, 0);
+    let (mut edits, mut commands, mut images, mut tools) = (0, 0, 0, 0);
+    for step in group {
+        let item = step.item;
+        if !matches!(item.kind, Kind::ToolCall | Kind::Diff) {
+            continue;
+        }
+        match step.glyph() {
+            I::FileText => {
+                reads += 1;
+                if let Some(path) = item.meta["path"].as_str().filter(|p| !p.is_empty()) {
+                    files.insert((item.meta["cwd"].as_str(), path));
+                } else {
+                    missing_path = true;
+                }
+            }
+            I::Search | I::Globe => searches += 1,
+            I::Folder => listings += 1,
+            I::FileDiff => edits += 1,
+            I::Terminal => commands += 1,
+            I::Image if item.meta["type"] == "imageView" => images += 1,
+            _ => tools += 1,
+        }
+    }
+    let mut parts = Vec::new();
+    if reads > 0 {
+        parts.push(if missing_path {
+            tr!("summary-reads", count = reads)
+        } else {
+            tr!("summary-files", count = files.len())
+        });
+    }
+    if commands > 0 {
+        parts.push(tr!("summary-commands", count = commands));
+    }
+    if images > 0 {
+        parts.push(tr!("summary-images", count = images));
+    }
+    if edits > 0 {
+        parts.push(tr!("summary-edits", count = edits));
+    }
+    if searches > 0 {
+        parts.push(tr!("summary-searches", count = searches));
+    }
+    if listings > 0 {
+        parts.push(tr!("summary-listings", count = listings));
+    }
+    if tools > 0 {
+        parts.push(tr!("summary-tools", count = tools));
+    }
+    if parts.is_empty() {
+        tr!("completed-steps", count = group.len())
+    } else {
+        parts.join(" · ")
     }
 }
 
@@ -105,12 +220,12 @@ impl Row<'_> {
             expanded.insert(key);
         };
         open(group[0].fold_key("steps"));
-        if exploration(step.item)
+        if step.item.kind == Kind::ToolCall
             && let Some(chunk) = group
-                .chunk_by(|a, b| exploration(a.item) && exploration(b.item))
-                .find(|chunk| chunk.len() > 1 && chunk.iter().any(|s| s.item.id == step.item.id))
+                .chunk_by(Step::same_batch)
+                .find(|chunk| chunk.iter().any(|s| s.item.id == step.item.id))
         {
-            open(chunk[0].fold_key("explore"));
+            open(chunk[0].batch_key());
         }
         open(step.fold_key("item"));
     }
@@ -228,6 +343,15 @@ pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: boo
                 Kind::Approval | Kind::Question if i.state == State::Pending => continue,
                 Kind::Approval => true,
                 Kind::ToolResult => true,
+                // Some providers send a blank reply before the first chunk arrives.
+                Kind::Assistant
+                    if i.state == State::Streaming
+                        && i.text.is_empty()
+                        && i.blocks.is_empty()
+                        && !i.meta["questions"].is_array() =>
+                {
+                    continue;
+                }
                 Kind::Assistant => is_commentary(i),
                 _ => false,
             };
@@ -273,101 +397,145 @@ pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: boo
     rows
 }
 
+fn elapsed_title(ui: &mut Ui, group: &[Step<'_>], writing: bool) -> Option<String> {
+    let start = group
+        .iter()
+        .find_map(|s| s.item.meta["turn_started_at"].as_u64())?;
+    // The live timer continues while the answer streams. The saved duration
+    // only spans the work leading up to the answer, including paired output.
+    let end = if writing {
+        ui.request_repaint_after(std::time::Duration::from_secs(1));
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis() as u64
+    } else {
+        group
+            .iter()
+            .flat_map(|s| [Some(s.item), s.result, s.change])
+            .flatten()
+            .filter_map(|i| i.meta["updated_at"].as_u64())
+            .max()?
+    };
+    let seconds = end.checked_sub(start)? / 1000;
+    let elapsed = match seconds {
+        0 => tr!("under-1s").into(),
+        1..=59 => tr!("elapsed-seconds", seconds = seconds),
+        60..3600 => tr!(
+            "elapsed-minutes-seconds",
+            minutes = seconds / 60,
+            seconds = seconds % 60
+        ),
+        _ => tr!(
+            "elapsed-hours-minutes-seconds",
+            hours = seconds / 3600,
+            minutes = seconds / 60 % 60,
+            seconds = seconds % 60
+        ),
+    };
+    Some(if writing {
+        tr!("working-elapsed", elapsed = elapsed)
+    } else {
+        tr!("worked-elapsed", elapsed = elapsed)
+    })
+}
+
 struct StepLabel<'a> {
     title: &'a str,
     state: State,
-    glyph: I,
-    live: bool,
+    glyph: Option<I>,
 }
 
-fn fold(
-    ui: &mut Ui,
+fn fold<'u, 'a>(
+    ui: &'u mut Ui<'a>,
     user: &mut HashSet<String>,
     key: &str,
     auto: bool,
     label: StepLabel<'_>,
-) -> Option<f32> {
+) -> cpui::Reveal<'u, 'a> {
     let StepLabel {
         title,
         state,
         glyph,
-        live,
     } = label;
     let busy = state == State::Streaming;
     let failed = state == State::Failed;
     let closed = format!("-{key}");
     let open = user.contains(key) || (auto && !user.contains(&closed));
     let t = ui.theme();
-    let sweep = busy
-        && (live || (!open && key.starts_with("steps/")))
-        && t.motion > 0.
-        && ui.window_focused();
-    let clicked = ui
-        .row()
-        .w_fill()
-        .items_center()
-        .gap(space::XS)
-        .children(|ui| {
-            if busy && key.starts_with("steps/") {
-                d::spinner(ui, d::STATUS_ICON, tr!("in-progress"));
+    let glyph = if failed { Some(I::Alert) } else { glyph };
+    let inset = t.spacing * 1.25;
+    let trigger = ui.row().w_fill().ml(-inset).items_center().children(|ui| {
+        let hot = ui.local(("step-hover", key), || false);
+        let mut theme = t;
+        theme.font_size_sm = d::BODY.size as f32;
+        theme.muted = t.background;
+        theme.foreground = if failed {
+            t.danger
+        } else if hot || (busy && t.motion > 0. && ui.window_focused()) {
+            t.foreground
+        } else if t.is_dark() {
+            t.foreground.mix(t.background, 0.55)
+        } else {
+            t.muted_foreground
+        };
+        let room = (ui.available_width() - 64.).max(72.);
+        let font = cpui::Font::ui(theme.font_size_sm);
+        let fonts = ui.font_system();
+        let mut label = title;
+        let clipped;
+        if fonts.measure(font, title) > room {
+            let limit = room - fonts.measure(font, "…");
+            let end = fonts.index_at(font, title, cpui::TextDirection::of(title), limit);
+            let prefix = &title[..end];
+            // Keep completed actions whole on narrow chat panels.
+            let prefix = if glyph.is_none() {
+                prefix.rsplit_once(" · ").map_or(prefix, |(whole, _)| whole)
             } else {
-                ui.icon(if failed { I::Alert } else { glyph })
-                    .size(d::STATUS_ICON)
-                    .text_color(if failed {
-                        t.danger
-                    } else if busy {
-                        t.accent
-                    } else {
-                        t.muted_foreground
-                    });
-            }
-            let max = ((ui.available_width() - 64.) / d::LABEL.size as f32).max(6.) as usize;
-            let mut label = String::new();
-            let mut width = 0;
-            for c in title.chars() {
-                width += if c.is_ascii() { 1 } else { 2 };
-                if width > max * 2 {
-                    label.push('…');
-                    break;
-                }
-                label.push(c);
-            }
-            let mut theme = t;
-            theme.foreground = if failed {
-                t.danger
-            } else if busy && !sweep {
-                t.foreground
-            } else {
-                t.muted_foreground
+                prefix
             };
-            let clicked = ui.with_theme(theme, |ui| {
-                ui.button(&label)
-                    .icon_end(if open {
-                        I::ChevronDown
-                    } else {
-                        I::ChevronRight
-                    })
-                    .ghost()
-                    .small()
-                    .aria_label(format!(
-                        "{} · {}",
-                        if open { tr!("collapse") } else { tr!("expand") },
-                        title
-                    ))
-                    .clicked()
-            });
-            if sweep {
-                shimmer(
-                    ui,
-                    &label,
-                    cpui::Font::ui(t.font_size_sm),
-                    STEP_INDENT,
-                    d::SMALL_CONTROL,
-                );
+            clipped = format!("{}…", prefix.trim_end());
+            label = &clipped;
+        }
+        let response = ui.with_theme(theme, |ui| {
+            let mut button = ui.button(label);
+            if let Some(icon) = glyph {
+                button = button.icon(icon);
             }
-            clicked
+            if open || hot || (glyph.is_none() && !busy) {
+                button = button.icon_end(if open {
+                    I::ChevronDown
+                } else {
+                    I::ChevronRight
+                });
+            }
+            let button = button.ghost().small().aria_label(format!(
+                "{} · {}",
+                if open { tr!("collapse") } else { tr!("expand") },
+                title
+            ));
+            if label != title {
+                button.tooltip(title).response()
+            } else {
+                button.response()
+            }
         });
-    if clicked {
+        let hovered = response.hovered();
+        if hot != hovered {
+            ui.local_mut(("step-hover", key), || false, |value| *value = hovered);
+            ui.request_repaint();
+        }
+        if busy && !hot && !response.pressed() {
+            let icon = if glyph.is_some() {
+                theme.font_size_sm + 2. + theme.spacing * 0.75
+            } else {
+                0.
+            };
+            shimmer(ui, label, inset, icon);
+        }
+        response
+    });
+    if trigger.clicked() {
         if open {
             user.remove(key);
             user.insert(closed);
@@ -377,9 +545,23 @@ fn fold(
         }
         ui.request_repaint();
     }
-    let expanded = open != clicked;
-    let shown = crate::motion::state(ui, ("expanded", key), expanded);
-    expanded.then_some(shown)
+    ui.reveal(("expanded", key), open != trigger.clicked())
+        .restore_focus(&trigger)
+}
+
+// Follow the measured height during disclosure so the reply below moves with the
+// activity list. At rest the body sizes itself, including any new streamed output.
+fn details(panel: cpui::Reveal<'_, '_>, key: &str, body: impl FnOnce(&mut Ui)) {
+    panel.children(|ui, shown| {
+        let id = ("step-height", key);
+        let height = ui.local(id, || 0.);
+        let mut clip = ui.column().w_fill().opacity(shown);
+        if shown < 1. {
+            clip = clip.h(height * shown).overflow_hidden();
+        }
+        let (_, content) = clip.children(|ui| ui.column().w_fill().children_with_response(body));
+        ui.local_mut(id, || 0., |h| *h = content.rect().h);
+    });
 }
 
 impl Chat {
@@ -447,78 +629,52 @@ impl Chat {
         &mut self,
         ui: &mut Ui,
         group: &[Step<'_>],
-        active_turn: Option<&str>,
+        session: Option<&crate::Summary>,
         following: &[Row<'_>],
         user: &mut HashSet<String>,
         size: i32,
     ) {
         let first = group[0].item;
+        let active_turn = session.and_then(|s| s.active_turn_id.as_deref());
         let active = active_turn.is_some()
             && active_turn == first.turn_id.as_deref()
             && following
                 .iter()
                 .all(|row| matches!(row, Row::Task(_) | Row::PendingChange(_)));
         let key = group[0].fold_key("steps");
-        let failures = group
-            .iter()
-            .filter(|s| s.item.state == State::Failed)
-            .count();
+        let failures = group.iter().filter(|s| s.failed()).count();
         let interrupted = group.iter().any(|s| s.item.state == State::Cancelled);
-        let count = group.len();
-        let elapsed = first.meta["turn_started_at"].as_u64().map(|start| {
-            let end = if active {
-                ui.request_repaint_after(std::time::Duration::from_secs(1));
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64
-            } else {
-                group
-                    .iter()
-                    .filter_map(|s| s.item.meta["updated_at"].as_u64())
-                    .max()
-                    .unwrap_or(start)
-            };
-            let seconds = end.saturating_sub(start) / 1000;
-            match seconds {
-                0 => tr!("under-1s").into(),
-                1..=59 => tr!("elapsed-seconds", seconds = seconds),
-                60..3600 => tr!(
-                    "elapsed-minutes-seconds",
-                    minutes = seconds / 60,
-                    seconds = seconds % 60
-                ),
-                _ => tr!(
-                    "elapsed-hours-minutes-seconds",
-                    hours = seconds / 3600,
-                    minutes = seconds / 60 % 60,
-                    seconds = seconds % 60
-                ),
+        let blocked =
+            active && session.is_some_and(|s| s.status == helmr_protocol::Status::Blocked);
+        if active && !interrupted {
+            self.step_history(ui, group, user, size, !blocked);
+            if blocked {
+                ui.text(tr!("mods-waiting")).type_style(d::BODY).muted();
             }
-        });
+            return;
+        }
+        let writing = active_turn == first.turn_id.as_deref()
+            && active_turn.is_some()
+            && following
+                .iter()
+                .find_map(|row| match row {
+                    Row::Message { item, .. } => Some(item),
+                    _ => None,
+                })
+                .is_some_and(|i| {
+                    i.turn_id == first.turn_id && is_reply(i) && i.state == State::Streaming
+                });
+        let count = group.len();
         let title = if failures > 0 {
             tr!("steps-with-failures", count = count, failures = failures)
         } else if interrupted {
             tr!("steps", count = count)
-        } else if let Some(elapsed) = elapsed {
-            if active {
-                tr!("working-elapsed", elapsed = elapsed)
-            } else {
-                tr!("elapsed-steps", elapsed = elapsed, count = count)
-            }
-        } else if active {
-            tr!("working-steps", count = count)
         } else {
-            tr!("completed-steps", count = count)
+            elapsed_title(ui, group, writing).unwrap_or_else(|| completed_title(group))
         };
-        // A plan can remain in progress while the agent runs several tools.
-        // Highlight one activity, falling back to the summary when it is folded.
-        let current = group.iter().rfind(|s| {
-            s.item.state == State::Streaming
-                && matches!(s.item.kind, Kind::Progress | Kind::ToolCall)
-        });
         // A steer splits the steps into groups that share the same final reply.
         let unanswered_failure = failures > 0
+            && (active_turn.is_none() || active_turn != first.turn_id.as_deref())
             && !following
                 .iter()
                 .filter_map(|row| match row {
@@ -540,71 +696,117 @@ impl Chat {
             ui,
             user,
             &key,
-            active || unanswered_failure,
+            unanswered_failure,
             StepLabel {
                 title: &title,
                 state: if failures > 0 {
                     State::Failed
-                } else if active {
-                    State::Streaming
                 } else {
                     State::Done
                 },
-                glyph: I::Clock,
-                live: current.is_none(),
+                glyph: None,
             },
         );
-        ui.separator();
-        let Some(shown) = expanded else {
-            return;
-        };
-        ui.column()
-            .opacity(shown)
-            .w_fill()
-            .pt(space::SM)
-            .gap(space::XS)
-            .children(|ui| {
-                for group in group.chunk_by(|a, b| exploration(a.item) && exploration(b.item)) {
-                    if let [step] = group {
-                        let live = active && current.is_some_and(|s| s.item.id == step.item.id);
-                        ui.key(&step.item.id, |ui| self.step(ui, step, user, size, live));
-                        continue;
-                    }
-                    let key = group[0].fold_key("explore");
-                    let label = StepLabel {
-                        title: &tr!("file-activity-count", count = group.len()),
-                        state: State::Done,
-                        glyph: I::FileSearch,
-                        live: false,
-                    };
-                    if let Some(shown) = fold(ui, user, &key, false, label) {
-                        ui.column()
-                            .opacity(shown)
-                            .w_fill()
-                            .pl(STEP_INDENT)
-                            .gap(space::XS)
-                            .children(|ui| {
-                                for step in group {
-                                    ui.key(&step.item.id, |ui| {
-                                        self.step(ui, step, user, size, false)
-                                    });
-                                }
-                            });
-                    }
-                }
-            });
+        details(expanded, &key, |ui| {
+            self.step_history(ui, group, user, size, false);
+        });
     }
+
+    fn step_history(
+        &mut self,
+        ui: &mut Ui,
+        group: &[Step<'_>],
+        user: &mut HashSet<String>,
+        size: i32,
+        live: bool,
+    ) {
+        ui.column().w_fill().gap(space::MD).children(|ui| {
+            for batch in group.chunk_by(Step::same_batch) {
+                let first = &batch[0];
+                let tail = live && batch.last().unwrap().item.id == group.last().unwrap().item.id;
+                let running = batch.iter().rfind(|s| s.item.state == State::Streaming);
+                // While the model digests the last command, replace its status in place.
+                // Commit the count to the history when the next stage arrives.
+                let thinking = tail
+                    && running.is_none()
+                    && first.item.kind == Kind::ToolCall
+                    && first.item.state == State::Done
+                    && !first.failed()
+                    && first.glyph() != I::Image;
+                if batch.len() == 1 && !thinking {
+                    let i = first.item;
+                    if i.kind == Kind::Progress && i.text.is_empty() && i.blocks.is_empty() {
+                        if tail && !first.failed() {
+                            waiting(ui);
+                            continue;
+                        }
+                        if i.state == State::Done
+                            && group.len() > 1
+                            && (live || i.meta["duration_ms"].is_null())
+                        {
+                            continue;
+                        }
+                    }
+                    ui.key(&i.id, |ui| self.step(ui, first, user, size, true));
+                    if tail && i.state == State::Done && i.kind == Kind::Assistant {
+                        waiting(ui);
+                    }
+                    continue;
+                }
+
+                let key = first.batch_key();
+                let (title, glyph, state) = if thinking {
+                    (tr!("thinking").into(), None, State::Streaming)
+                } else if let Some(step) = running {
+                    (step.activity().into(), Some(step.glyph()), State::Streaming)
+                } else {
+                    let icon = if batch.iter().all(|s| s.glyph() == first.glyph()) {
+                        first.glyph()
+                    } else {
+                        I::FileSearch
+                    };
+                    (completed_title(batch), Some(icon), State::Done)
+                };
+                let label = StepLabel {
+                    title: &title,
+                    state,
+                    glyph,
+                };
+                let panel = fold(ui, user, &key, false, label);
+                details(panel, &key, |ui| {
+                    ui.column()
+                        .w_fill()
+                        .pl(STEP_INDENT)
+                        .gap(space::XS)
+                        .children(|ui| {
+                            let border = ui.theme().border;
+                            ui.column()
+                                .absolute()
+                                .inset_y(space::XS)
+                                .left(d::ICON / 2)
+                                .w(1)
+                                .bg(border)
+                                .children(|_| {});
+                            for step in batch {
+                                ui.key(&step.item.id, |ui| self.step(ui, step, user, size, false));
+                            }
+                        });
+                });
+            }
+        });
+    }
+
     fn step(
         &mut self,
         ui: &mut Ui,
         step: &Step<'_>,
         user: &mut HashSet<String>,
         size: i32,
-        live: bool,
+        standalone: bool,
     ) {
         let i = step.item;
         let busy = i.state == State::Streaming;
-        let failed = i.state == State::Failed;
+        let failed = step.failed();
         let t = ui.theme();
         if i.kind == Kind::Assistant {
             self.document(ui, i, size);
@@ -685,15 +887,42 @@ impl Chat {
         if let Some(code) = i.meta["exit_code"].as_i64().filter(|c| *c != 0) {
             title.push_str(&tr!("step-exit-code", code = code));
         }
+        // A metadata-only call still needs its original description when opened.
+        let description = if standalone && i.kind == Kind::ToolCall && !failed && i.text.is_empty()
+        {
+            i.meta["title"].as_str().or_else(|| i.meta["path"].as_str())
+        } else {
+            None
+        };
+        // Keep arguments and paths out of the live timeline, even for a single call.
+        if standalone && i.kind == Kind::ToolCall && !failed {
+            if busy {
+                title = step.activity().into();
+            } else if i.state == State::Done {
+                title = completed_title(std::slice::from_ref(step));
+            }
+        } else if !standalone
+            && glyph == I::Terminal
+            && (ty == "commandExecution" || ty.is_empty())
+            && i.state == State::Done
+            && !i.text.trim().is_empty()
+        {
+            title = tr!(
+                "ran-command",
+                command = i.text.lines().next().unwrap_or_default()
+            );
+        }
         let attachments =
             |item: &Item| !item.blocks.is_empty() || item.meta["images_omitted"] == true;
-        let detail = !i.text.is_empty()
+        let detail = description.is_some()
+            || !i.text.is_empty()
             || !output.is_empty()
             || step.change.is_some()
             || attachments(i)
             || step.result.is_some_and(attachments)
             || plan.is_some();
         if !detail {
+            let color = if failed { t.danger } else { t.muted_foreground };
             ui.row()
                 .w_fill()
                 .h(d::SMALL_CONTROL)
@@ -702,146 +931,156 @@ impl Chat {
                 .children(|ui| {
                     ui.icon(if failed { I::Alert } else { glyph })
                         .size(d::STATUS_ICON)
-                        .text_color(if failed {
-                            t.danger
-                        } else if busy {
-                            t.accent
-                        } else {
-                            t.muted_foreground
-                        });
+                        .text_color(color);
+                    let animate = busy && !failed && t.motion > 0. && ui.window_focused();
                     ui.text(&title)
-                        .type_style(d::LABEL)
+                        .type_style(d::BODY)
                         .w_fill()
                         .truncate()
-                        .text_color(if failed { t.danger } else { t.muted_foreground });
-                    if live {
-                        let font = cpui::Font::new(d::CHAT_FONT, d::LABEL.size as f32);
-                        shimmer(ui, &title, font, STEP_INDENT, d::SMALL_CONTROL);
+                        .text_color(if animate { t.foreground } else { color });
+                    if animate {
+                        shimmer(ui, &title, STEP_INDENT as f32, 0.);
                     }
                 });
             return;
         }
         let key = step.fold_key("item");
-        let show = busy && matches!(i.kind, Kind::Progress | Kind::Plan);
+        let image_view =
+            ty == "imageView" && (attachments(i) || step.result.is_some_and(attachments));
+        let show = (busy && i.kind == Kind::Plan) || image_view;
         let label = StepLabel {
             title: &title,
-            state: i.state,
-            glyph,
-            live,
+            state: if failed { State::Failed } else { i.state },
+            glyph: Some(glyph),
         };
-        let Some(shown) = fold(ui, user, &key, show, label) else {
-            return;
-        };
-        ui.column()
-            .opacity(shown)
-            .w_fill()
-            .pl(STEP_INDENT)
-            .gap(space::SM)
-            .pb(space::XS)
-            .children(|ui| {
-                if let Some(entries) = plan {
-                    if let Some(note) = i.meta["explanation"].as_str().filter(|s| !s.is_empty()) {
-                        ui.text(note)
+        let panel = fold(ui, user, &key, show, label);
+        details(panel, &key, |ui| {
+            ui.column()
+                .w_fill()
+                .pl(STEP_INDENT)
+                .gap(space::SM)
+                .pb(space::XS)
+                .children(|ui| {
+                    if image_view {
+                        ui.column()
+                            .absolute()
+                            .inset_y(space::XS)
+                            .left(d::ICON / 2)
+                            .w(1)
+                            .bg(t.border)
+                            .children(|_| {});
+                    }
+                    if let Some(description) = description {
+                        ui.text(description)
                             .type_style(d::LABEL)
-                            .muted()
                             .w_fill()
                             .selectable();
                     }
-                    for entry in entries {
-                        let Some(text) = entry["step"].as_str() else {
-                            continue;
-                        };
-                        let done = entry["status"] == "completed";
-                        let current = entry["status"] == "inProgress" && busy;
-                        ui.row()
-                            .w_fill()
-                            .items_start()
-                            .gap(STEP_INDENT - d::STATUS_ICON)
-                            .children(|ui| {
-                                if current {
-                                    ui.icon(I::ArrowRight)
-                                        .size(d::STATUS_ICON)
-                                        .text_color(t.accent)
-                                        .aria_label(tr!("current-step"));
-                                } else {
-                                    ui.icon(if done { I::Check } else { I::Circle })
-                                        .size(d::STATUS_ICON)
-                                        .text_color(if done {
-                                            t.accent
+                    if let Some(entries) = plan {
+                        if let Some(note) = i.meta["explanation"].as_str().filter(|s| !s.is_empty())
+                        {
+                            ui.text(note)
+                                .type_style(d::LABEL)
+                                .muted()
+                                .w_fill()
+                                .selectable();
+                        }
+                        for entry in entries {
+                            let Some(text) = entry["step"].as_str() else {
+                                continue;
+                            };
+                            let done = entry["status"] == "completed";
+                            let current = entry["status"] == "inProgress" && busy;
+                            ui.row()
+                                .w_fill()
+                                .items_start()
+                                .gap(STEP_INDENT - d::STATUS_ICON)
+                                .children(|ui| {
+                                    if current {
+                                        ui.icon(I::ArrowRight)
+                                            .size(d::STATUS_ICON)
+                                            .text_color(t.accent)
+                                            .aria_label(tr!("current-step"));
+                                    } else {
+                                        ui.icon(if done { I::Check } else { I::Circle })
+                                            .size(d::STATUS_ICON)
+                                            .text_color(if done {
+                                                t.accent
+                                            } else {
+                                                t.muted_foreground
+                                            });
+                                    }
+                                    ui.text(text)
+                                        .type_style(d::LABEL)
+                                        .text_color(if current {
+                                            t.foreground
                                         } else {
                                             t.muted_foreground
-                                        });
-                                }
-                                ui.text(text)
-                                    .type_style(d::LABEL)
-                                    .text_color(if current {
-                                        t.foreground
-                                    } else {
-                                        t.muted_foreground
-                                    })
-                                    .w_fill()
-                                    .selectable();
-                            });
-                    }
-                } else if i.kind == Kind::Progress {
-                    let mut muted = t;
-                    muted.foreground = t.muted_foreground;
-                    ui.with_theme(muted, |ui| {
-                        let viewport = ui.scroll().w_fill().max_h(248);
-                        let viewport = if busy {
-                            viewport.stick_to_end()
+                                        })
+                                        .w_fill()
+                                        .selectable();
+                                });
+                        }
+                    } else if i.kind == Kind::Progress {
+                        let mut muted = t;
+                        muted.foreground = t.muted_foreground;
+                        ui.with_theme(muted, |ui| {
+                            let viewport = ui.scroll().w_fill().max_h(248);
+                            let viewport = if busy {
+                                viewport.stick_to_end()
+                            } else {
+                                viewport
+                            };
+                            viewport.children(|ui| self.document(ui, i, (size - 1).max(12)));
+                        });
+                    } else if i.kind == Kind::Plan {
+                        self.document(ui, i, size);
+                    } else if i.kind == Kind::Diff {
+                        super::review::card(ui, &[i], user, &mut self.media, false);
+                    } else if !i.text.is_empty() {
+                        let label = if ty == "commandExecution"
+                            || (ty.is_empty() && i.kind == Kind::ToolCall)
+                        {
+                            Code::Command
+                        } else if matches!(ty, "pi" | "acp" | "mcpToolCall" | "dynamicToolCall")
+                            && i.meta["call_id"].is_string()
+                        {
+                            Code::Arguments
                         } else {
-                            viewport
+                            Code::Output
                         };
-                        viewport.children(|ui| self.document(ui, i, (size - 1).max(12)));
-                    });
-                } else if i.kind == Kind::Plan {
-                    self.document(ui, i, size);
-                } else if i.kind == Kind::Diff {
-                    super::review::card(ui, &[i], user, &mut self.media, false);
-                } else if !i.text.is_empty() {
-                    let label = if ty == "commandExecution"
-                        || (ty.is_empty() && i.kind == Kind::ToolCall)
-                    {
-                        Code::Command
-                    } else if matches!(ty, "pi" | "acp" | "mcpToolCall" | "dynamicToolCall")
-                        && i.meta["call_id"].is_string()
-                    {
-                        Code::Arguments
-                    } else {
-                        Code::Output
-                    };
-                    if let Some(cwd) = i.meta["cwd"].as_str().filter(|s| !s.is_empty()) {
-                        ui.text(cwd)
-                            .type_style(d::CAPTION)
-                            .mono()
-                            .muted()
-                            .w_fill()
-                            .truncate()
-                            .tooltip(cwd);
+                        if let Some(cwd) = i.meta["cwd"].as_str().filter(|s| !s.is_empty()) {
+                            ui.text(cwd)
+                                .type_style(d::CAPTION)
+                                .mono()
+                                .muted()
+                                .w_fill()
+                                .truncate()
+                                .tooltip(cwd);
+                        }
+                        literal(ui, label, &i.text);
                     }
-                    literal(ui, label, &i.text);
-                }
-                if let Some(change) = step.change {
-                    super::review::card(ui, &[change], user, &mut self.media, false);
-                }
-                if !output.is_empty() {
-                    literal(ui, if failed { Code::Error } else { Code::Output }, output);
-                }
-                for item in std::iter::once(i).chain(step.result) {
-                    for block in &item.blocks {
-                        if let Some(path) = block["path"].as_str() {
-                            self.media
-                                .card(ui, path, "", block["type"] == "image", false);
-                        } else if let Some(data) = block["data"].as_str() {
-                            self.media.tool_image(ui, data);
+                    if let Some(change) = step.change {
+                        super::review::card(ui, &[change], user, &mut self.media, false);
+                    }
+                    if !output.is_empty() {
+                        literal(ui, if failed { Code::Error } else { Code::Output }, output);
+                    }
+                    for item in std::iter::once(i).chain(step.result) {
+                        for block in &item.blocks {
+                            if let Some(path) = block["path"].as_str() {
+                                self.media
+                                    .card(ui, path, "", block["type"] == "image", false);
+                            } else if let Some(data) = block["data"].as_str() {
+                                self.media.tool_image(ui, data, image_view);
+                            }
+                        }
+                        if item.meta["images_omitted"] == true {
+                            ui.text(tr!("image-limit")).muted().type_style(d::CAPTION);
                         }
                     }
-                    if item.meta["images_omitted"] == true {
-                        ui.text(tr!("image-limit")).muted().type_style(d::CAPTION);
-                    }
-                }
-            });
+                });
+        });
     }
 }
 

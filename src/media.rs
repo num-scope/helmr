@@ -159,12 +159,16 @@ pub struct Media {
     opened: HashSet<String>,
 }
 impl Media {
-    pub fn tool_image(&mut self, ui: &mut Ui, data: &str) {
-        self.encoded_image(ui, data, tr!("image-from-tool"), tr!("preview-tool-image"));
+    pub fn tool_image(&mut self, ui: &mut Ui, data: &str, inline: bool) {
+        if inline {
+            // The enclosing image-view disclosure already controls this preview.
+            self.encoded_thumbnail(ui, data, tr!("image-from-tool"), true);
+        } else {
+            self.encoded_image(ui, data, tr!("image-from-tool"), tr!("preview-tool-image"));
+        }
     }
 
     fn encoded_image(&mut self, ui: &mut Ui, data: &str, name: &str, label: &str) {
-        use std::sync::{Arc, OnceLock};
         let key = ("tool-image", data);
         let mut open = ui.local(key, || false);
         if ui
@@ -177,9 +181,13 @@ impl Media {
             open = !open;
             ui.local_mut(key, || false, |v| *v = open);
         }
-        if !open {
-            return;
+        if open {
+            self.encoded_thumbnail(ui, data, name, false);
         }
+    }
+
+    fn encoded_thumbnail(&mut self, ui: &mut Ui, data: &str, name: &str, inline: bool) {
+        use std::sync::{Arc, OnceLock};
         if data.len() as u64 > MAX_BYTES.div_ceil(3) * 4 {
             ui.text(tr!("image-limit")).muted().type_style(d::CAPTION);
             return;
@@ -199,7 +207,12 @@ impl Media {
         match result.get() {
             Some(Some(picture)) => {
                 let width = ui.available_width();
-                self.thumbnail(ui, picture, name, width, 296.);
+                let (w, h) = if inline {
+                    (width.min(156.), 112.)
+                } else {
+                    (width, 296.)
+                };
+                self.thumbnail(ui, picture, name, w, h);
             }
             Some(None) => {
                 ui.text(tr!("tool-image-decode-failed"))

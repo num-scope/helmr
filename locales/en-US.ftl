@@ -435,28 +435,60 @@ steps = { $count ->
     [one] { $count } step
    *[other] { $count } steps
     }
-working-elapsed = Working · { $elapsed }
-elapsed-steps = { $elapsed } · { $count ->
-    [one] { $count } step
-   *[other] { $count } steps
-    }
-working-steps = Working · { $count ->
-    [one] { $count } step
-   *[other] { $count } steps
-    }
+working-elapsed = Working for { $elapsed }
+worked-elapsed = Worked for { $elapsed }
 completed-steps = Completed { $count ->
     [one] { $count } step
    *[other] { $count } steps
     }
-file-activity-count = Files and searches · { $count ->
-    [one] { $count } item
-   *[other] { $count } items
+summary-files = Read { $count ->
+    [one] { $count } file
+   *[other] { $count } files
     }
+summary-reads = { $count ->
+    [one] { $count } file read
+   *[other] { $count } file reads
+    }
+summary-searches = Ran { $count ->
+    [one] { $count } search
+   *[other] { $count } searches
+    }
+summary-listings = { $count ->
+    [one] { $count } directory listing
+   *[other] { $count } directory listings
+    }
+summary-edits = Made { $count ->
+    [one] { $count } edit
+   *[other] { $count } edits
+    }
+summary-commands = Ran { $count ->
+    [one] { $count } command
+   *[other] { $count } commands
+    }
+summary-images = Viewed { $count ->
+    [one] { $count } image
+   *[other] { $count } images
+    }
+summary-tools = { $count ->
+    [one] { $count } tool call
+   *[other] { $count } tool calls
+    }
+activity-planning = Planning
+activity-reading = Reading files
+activity-searching = Searching the project
+activity-listing = Listing files
+activity-editing = Editing files
+activity-running = Running a command
+activity-browsing = Searching the web
+activity-generating = Generating an image
+activity-viewing = Viewing an image
+activity-tool = Using a tool
 answered = Answered
 request-expired = Request expired
 plan = Plan
 output = Output
 run-command = Run { $command }
+ran-command = Ran { $command }
 reasoning-summary = Reasoning summary
 thinking = Thinking
 thought = Thought
