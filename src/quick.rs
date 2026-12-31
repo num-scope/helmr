@@ -361,7 +361,7 @@ impl Palette {
                 | Target::Project(..)
                 | Target::Worktree(..)
                 | Target::Bot(..)
-                | Target::Command(0 | 8)
+                | Target::Command(8)
         );
         match target {
             Target::Chat(host, id) => {

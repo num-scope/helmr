@@ -183,7 +183,6 @@ pub struct Model {
     pub error: String,
     pub summaries: HashMap<String, Summary>,
     pub tab_order: HashMap<String, TabOrder>,
-    pub(crate) reveal_tab: bool,
     pub expanded_history: HashSet<String>,
     pub native: crate::chat::resume::Picker,
     pub timelines: HashMap<String, Timeline>,
@@ -237,7 +236,6 @@ impl Model {
             error: String::new(),
             summaries: HashMap::new(),
             tab_order: HashMap::new(),
-            reveal_tab: false,
             expanded_history: HashSet::new(),
             native: Default::default(),
             timelines: HashMap::new(),
@@ -748,11 +746,7 @@ impl Model {
             .task_links
             .retain(|id, link| id != session && link.source != session);
         let active = self.prefs.selected == session;
-        let next = if active {
-            self.adjacent_tab(session)
-        } else {
-            None
-        };
+        let next = active.then(|| self.tab_after_close(session)).flatten();
         if self.summaries.remove(session).is_none() && !active {
             if had_changes
                 || had_quotes
@@ -779,12 +773,7 @@ impl Model {
         self.prefs.bot_names.remove(session);
         self.prefs.chat_titles.remove(session);
         if active {
-            self.reveal_tab = true;
-            match next {
-                Some((id, true)) => self.select_draft(&id),
-                Some((id, false)) => self.select(id),
-                None => self.select(String::new()),
-            }
+            self.select_after_close(next);
         } else {
             self.prefs.save();
         }
@@ -1011,7 +1000,18 @@ impl Model {
                                 && s.status == Status::Failed
                                 && !s.open_elsewhere
                                 && info.capabilities.resume;
-                            self.reveal_tab |= s.chat || s.bot_id.is_some();
+                            // Opening history explicitly navigates to the restored chat or bot.
+                            if s.chat {
+                                self.prefs.settings.view = crate::workspace::View::Chats;
+                            } else if self.online
+                                && self.bots_enabled
+                                && self.prefs.settings.show_bots
+                                && let Some(id) = &s.bot_id
+                                && let Some(bot) = self.bots.iter().find(|bot| &bot.id == id)
+                            {
+                                self.prefs.workspace.collapsed_bot_groups.remove(&bot.group);
+                                self.prefs.settings.view = crate::workspace::View::Bots;
+                            }
                             self.select(key);
                             if resume {
                                 self.resume();
@@ -1195,9 +1195,8 @@ impl Model {
                                 let key = info.summary.id.clone();
                                 self.summary(info.summary);
                                 if self.prefs.selected == source
-                                    && let Some(s) = self.summaries.get(&key)
+                                    && self.summaries.contains_key(&key)
                                 {
-                                    self.reveal_tab |= s.chat || s.bot_id.is_some();
                                     self.select(key);
                                 }
                             }

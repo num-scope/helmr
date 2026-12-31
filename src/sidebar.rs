@@ -31,7 +31,7 @@ pub struct Navigation {
     folded: HashSet<(Option<usize>, AgentSection)>,
     folded_projects: HashSet<String>,
     filter: Option<usize>,
-    all_pending: bool,
+    reveal_agent: bool,
     shown_project: String,
     project_scroll: SidebarScroll,
     agent_scroll: SidebarScroll,
@@ -39,7 +39,6 @@ pub struct Navigation {
     hovered_project: Option<String>,
     bots: crate::bot::Rail,
     shown_chat: String,
-    before_bots: View,
     before_agents: View,
     pub machines: crate::machines::Panel,
     adding_remote: bool,
@@ -812,16 +811,6 @@ impl Navigation {
         peers: &mut HashMap<String, Model>,
     ) {
         let t = ui.theme();
-        if m.prefs.settings.view != View::Bots {
-            self.before_bots = m.prefs.settings.view;
-        }
-        if m.prefs.settings.view != View::Agents {
-            self.before_agents = m.prefs.settings.view;
-        }
-        let follow = std::mem::take(&mut m.reveal_tab);
-        if follow {
-            self.follow_tab(m);
-        }
         let (blocked, has_agents) = std::iter::once(&*m)
             .chain(peers.values().filter(|p| p.online))
             .flat_map(|p| p.summaries.values())
@@ -880,10 +869,10 @@ impl Navigation {
                             agents_button(ui, None)
                         };
                         if open_agents {
-                            m.prefs.collapsed = false;
-                            m.prefs.settings.view = View::Agents;
-                            self.set_agent_filter((blocked > 0).then_some(0), blocked > 0);
-                            m.prefs.save();
+                            self.select_view(m, View::Agents);
+                            if blocked > 0 {
+                                self.set_agent_filter(Some(0));
+                            }
                         }
                         scrolling_list(ui).children(|ui| {
                             for s in m.prefs.workspace.root_projects() {
@@ -903,7 +892,8 @@ impl Navigation {
                                     .hover(|s| s.bg(t.foreground.alpha(0.05 + 0.05 * focus)))
                                     .children_with_response(|ui| dot(ui, s.color));
                                 ui.tooltip(&r, s.name());
-                                if selected && follow {
+                                if selected && self.shown_project != m.prefs.folder {
+                                    self.shown_project.clone_from(&m.prefs.folder);
                                     ui.scroll_into_view(&r);
                                 }
                                 if click(ui, &r) {
@@ -981,51 +971,15 @@ impl Navigation {
         });
     }
 
-    fn follow_tab(&mut self, m: &mut Model) {
-        self.shown_project.clear();
-        self.shown_chat.clear();
-        let mut expanded = false;
-        let target = if m.prefs.in_chat {
-            View::Chats
-        } else if m.online
-            && m.bots_enabled
-            && m.prefs.settings.show_bots
-            && let Some(bot) = crate::bot::active_bot(m)
-        {
-            let group = bot.group.clone();
-            expanded = m.prefs.workspace.collapsed_bot_groups.remove(&group);
-            View::Bots
-        } else if m.prefs.selected.is_empty() {
-            View::Spaces
-        } else if self.before_bots == View::Agents
-            || m.prefs.workspace.get(&m.prefs.folder).is_none()
-        {
-            View::Agents
-        } else {
-            View::Spaces
-        };
-        if target == View::Agents
-            && let Some(filter) = self.filter
-            && let Some(s) = m.summaries.get(&m.prefs.selected)
-            && group(s, &m.prefs) != filter
-        {
-            self.set_agent_filter(None, false);
-        }
-        if expanded || target != m.prefs.settings.view {
-            m.prefs.settings.view = target;
-            m.prefs.save();
-        }
-    }
-
     pub fn reveal_selection(&mut self) {
         self.shown_project.clear();
-        self.set_agent_filter(None, false);
+        self.shown_chat.clear();
+        self.set_agent_filter(None);
     }
 
-    fn set_agent_filter(&mut self, filter: Option<usize>, all_pending: bool) {
+    fn set_agent_filter(&mut self, filter: Option<usize>) {
         self.filter = filter;
-        self.all_pending = all_pending;
-        self.shown_chat.clear();
+        self.reveal_agent = true;
         // Filtering should expose every match without losing the full list's folded sections.
         self.folded.retain(|(filter, _)| filter.is_none());
     }
@@ -1034,7 +988,9 @@ impl Navigation {
         if m.pending.contains("") && matches!(view, View::Spaces | View::Chats) {
             return;
         }
-        if view == View::Chats {
+        if view == View::Agents && m.prefs.settings.view != View::Agents {
+            self.before_agents = m.prefs.settings.view;
+        } else if view == View::Chats {
             m.open_chats();
         } else if view == View::Spaces && m.prefs.in_chat {
             let w = &m.prefs.workspace;
@@ -1146,7 +1102,7 @@ impl Navigation {
                             .clicked()
                     }) {
                         self.select_view(m, View::Agents);
-                        self.set_agent_filter(Some(0), true);
+                        self.set_agent_filter(Some(0));
                     }
                 }
                 ui.spacer();
@@ -1531,9 +1487,8 @@ impl Navigation {
             counts[row.level] += 1;
         }
         let total = rows.len();
-        if self.all_pending && counts[0] == 0 && m.listings_pending == 0 {
-            self.set_agent_filter(None, false);
-        }
+        // Only explicit navigation should unfold sections or scroll the status list.
+        let reveal = std::mem::take(&mut self.reveal_agent);
         let filter = self.filter;
         if let Some(g) = filter {
             rows.retain(|row| row.level == g);
@@ -1555,12 +1510,12 @@ impl Navigation {
                         tr!("chats"),
                         self.filter.is_none(),
                     ) {
-                        self.set_agent_filter(None, false);
+                        self.set_agent_filter(None);
                     }
                     ui.menu_separator();
                     for (g, label) in groups().iter().enumerate() {
                         if filter_item(ui, label, counts[g], tr!("chats"), self.filter == Some(g)) {
-                            self.set_agent_filter(Some(g), false);
+                            self.set_agent_filter(Some(g));
                         }
                     }
                 });
@@ -1641,7 +1596,7 @@ impl Navigation {
                             AgentSection::Status(first.level)
                         };
                         let key = (filter, group);
-                        if self.shown_chat != m.prefs.selected
+                        if reveal
                             && section.iter().any(|row| {
                                 row.machine.prefs.host == m.prefs.host
                                     && row.session.id == m.prefs.selected
@@ -1777,8 +1732,7 @@ impl Navigation {
                         if agent_menu(ui, &row, agent.machine, s, &mut self.close_agent) {
                             pin = Some((p.host.clone(), s.id.clone()));
                         }
-                        if active && self.shown_chat != s.id {
-                            self.shown_chat.clone_from(&s.id);
+                        if active && reveal {
                             ui.scroll_into_view(&row);
                         }
                         if click(ui, &row) {
@@ -1795,12 +1749,12 @@ impl Navigation {
         if display != before {
             let s = &mut m.prefs.settings;
             (s.agent_order, s.show_idle, s.show_time) = display;
-            self.shown_chat.clear();
+            self.reveal_agent = true;
             m.prefs.save();
             ui.request_repaint();
         }
         if clear {
-            self.set_agent_filter(None, false);
+            self.set_agent_filter(None);
             m.focus = true;
             ui.request_repaint();
         }
@@ -2502,7 +2456,6 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
         } else {
             m.select(id);
         }
-        m.reveal_tab = true;
         ui.request_repaint();
     }
     first_active

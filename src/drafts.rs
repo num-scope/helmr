@@ -14,6 +14,7 @@ pub struct DraftTab {
     pub order: TabOrder,
     pub defaults: ChatDefaults,
     initial_model: Option<Preset>,
+    return_to: Option<String>,
 }
 
 impl DraftTab {
@@ -30,7 +31,7 @@ pub struct DraftTabs {
 }
 
 impl DraftTabs {
-    fn add(&mut self, defaults: &ChatDefaults) {
+    fn add(&mut self, defaults: &ChatDefaults, return_to: Option<String>) {
         self.next += 1;
         self.current = self.entries.len();
         self.entries.push(DraftTab {
@@ -40,6 +41,7 @@ impl DraftTabs {
             // Keep open drafts stable even when a different tab changes the defaults.
             defaults: defaults.clone(),
             initial_model: None,
+            return_to,
         });
     }
 
@@ -65,7 +67,7 @@ impl Model {
     }
 
     // Match the visible tab order, including drafts and tabs in the overflow menu.
-    pub(crate) fn adjacent_tab(&self, current: &str) -> Option<(String, bool)> {
+    pub(crate) fn tab_after_close(&self, current: &str) -> Option<(String, bool)> {
         let folder = self.prefs.tab_group();
         let drafts = self
             .draft_tabs
@@ -79,10 +81,24 @@ impl Model {
             .filter(|s| self.prefs.includes_tab(s) && s.status != crate::Status::Closed)
             .map(|s| (self.session_order(s), &s.id, false));
         let mut tabs: Vec<_> = drafts.chain(sessions).collect();
+        // Only return to a tab that is still open in this group.
+        if let Some(previous) = self.current_draft().and_then(|tab| tab.return_to.as_ref())
+            && let Some((_, id, draft)) = tabs.iter().find(|(_, id, _)| *id == previous)
+        {
+            return Some(((*id).clone(), *draft));
+        }
         tabs.sort_unstable();
         let i = tabs.iter().position(|(_, id, _)| *id == current)?;
         let (_, id, draft) = tabs.get(i + 1).or_else(|| tabs.get(i.checked_sub(1)?))?;
         Some(((*id).clone(), *draft))
+    }
+
+    pub(crate) fn select_after_close(&mut self, next: Option<(String, bool)>) {
+        match next {
+            Some((id, true)) => self.select_draft(&id),
+            Some((id, false)) => self.select(id),
+            None => self.select(String::new()),
+        }
     }
 
     pub fn all_agents_hidden(&self) -> bool {
@@ -129,7 +145,7 @@ impl Model {
                 .entry(self.prefs.tab_group().to_owned())
                 .or_default();
             if tabs.entries.is_empty() {
-                tabs.add(&self.prefs.settings.chat);
+                tabs.add(&self.prefs.settings.chat, None);
             }
             if self.online
                 && self.choice().is_none()
@@ -172,11 +188,12 @@ impl Model {
         if self.pending.contains("") || !self.prefs.can_compose() {
             return;
         }
+        let previous = self.compose_key();
+        let return_to = (!previous.is_empty()).then(|| previous.to_owned());
         self.draft_tabs
             .entry(self.prefs.tab_group().to_owned())
             .or_default()
-            .add(&self.prefs.settings.chat);
-        self.reveal_tab = true;
+            .add(&self.prefs.settings.chat, return_to);
         self.select(String::new());
     }
 
@@ -203,41 +220,33 @@ impl Model {
         if !self.prefs.selected.is_empty() || self.pending.contains("") {
             return;
         }
+        let next = self.tab_after_close(self.compose_key());
         if let Some(tabs) = self.draft_tabs.get_mut(self.prefs.tab_group())
             && let Some(DraftTab { id, .. }) = tabs.pop_current()
         {
-            self.reveal_tab = true;
             self.options.remove(&id);
             self.choices.remove(&id);
             self.home_drafts.remove(&id);
             self.drafts.remove(&id);
             self.skill_aliases.remove(&id);
             self.files.remove(&id);
-            if tabs.entries.is_empty()
-                && let Some(session) = self
-                    .summaries
-                    .values()
-                    .filter(|s| {
-                        self.prefs.includes_tab(s) && s.status != helmr_protocol::Status::Closed
-                    })
-                    .max_by_key(|s| s.updated_at)
-            {
-                self.select(session.id.clone());
-                return;
-            }
-            self.select(String::new());
+            self.select_after_close(next);
         }
     }
 
     // A create request locks the current draft through acknowledgement or recovery.
     pub fn bind_draft(&mut self, session: &str) {
-        let Some(tab) = self
-            .draft_tabs
-            .get_mut(self.prefs.tab_group())
-            .and_then(DraftTabs::pop_current)
-        else {
+        let Some(tabs) = self.draft_tabs.get_mut(self.prefs.tab_group()) else {
             return;
         };
+        let Some(tab) = tabs.pop_current() else {
+            return;
+        };
+        for other in &mut tabs.entries {
+            if other.return_to.as_ref() == Some(&tab.id) {
+                other.return_to = Some(session.to_owned());
+            }
+        }
         self.tab_order.insert(session.to_owned(), tab.order);
         let key = tab.id;
         self.options.remove(&key);
