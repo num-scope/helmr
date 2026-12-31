@@ -26,6 +26,9 @@
   ],
   "任务进度": [
     {"key": "execution", "label": "完整对话"},
+    {"key": "mods", "label": "Mods · 完整面板", "bot": "result", "press": ["Mods"], "mini": true, "w": 1664, "h": 960},
+    {"key": "mods-live", "label": "Mods · 执行中", "status": "working", "press": ["Mods"]},
+    {"key": "mods-compact", "label": "Mods · 小窗口", "bot": "result", "messages": "mods", "press": ["Mods"], "w": 760, "h": 536},
     {"key": "plan", "label": "执行计划与思考", "status": "working"},
     {"key": "planfold", "label": "折叠执行计划", "status": "working", "expand": ["-item/demo/2"], "messages": "plan"},
     {"key": "thoughtfold", "label": "收起思考摘要", "status": "working", "expand": ["-item/demo/3"], "messages": "plan"},

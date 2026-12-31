@@ -364,7 +364,12 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
             let mut timeline = state::Timeline::default();
             timeline.seq = task.seq;
             timeline.synced = true;
-            let mut item = m.timelines["demo"].items.last().unwrap().clone();
+            let mut item = m.timelines["demo"]
+                .items
+                .iter()
+                .rfind(|item| item.kind == helmr_protocol::Kind::Assistant)
+                .unwrap()
+                .clone();
             item.session.clone_from(&task.id);
             item.id = "result".into();
             item.text =
@@ -622,6 +627,37 @@ fn final_reply_collapses_failed_steps_on_both_sides_of_a_steer() {
             expected,
             "{label}"
         );
+    }
+}
+
+#[test]
+fn mods_waits_for_a_reply_in_the_current_chat() {
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"items": [
+                {"kind":"user", "text":"first"},
+                {"kind":"assistant", "text":"working", "meta":{"phase":"commentary"}},
+                {"kind":"assistant", "text":"reply"},
+                {"kind":"user", "text":"next", "turn":"next"}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    for remaining in (0..=4).rev() {
+        for _ in 0..3 {
+            ctx.frame(&mut surface, &mut app);
+        }
+        let visible = ctx
+            .accessibility()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some("Mods"));
+        assert_eq!(visible, remaining >= 3, "{remaining} items");
+        let m = app.desktop.model.as_mut().unwrap();
+        m.timelines.get_mut("demo").unwrap().items.pop();
     }
 }
 

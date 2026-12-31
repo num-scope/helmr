@@ -11,6 +11,16 @@ messages.logs.at(-1).text = repeat(380, i => "test index::batch_" + pad(i + 1) +
 messages.truncated[1].text += repeat(450, i => '\n+  { "input": "test-' + pad(i) + '", "timeout": 240 },').join("");
 messages.toolpic.at(-1).blocks[0].data = readFileSync(new URL("Atlas/latency.png", import.meta.url), "base64");
 messages.dense = repeat(10, n => messages.hover.map(item => ({ ...item, turn: n + "-" + item.turn }))).flat();
+// Anchor the delegated review to the first reply and keep tool results paired in the next turn.
+const intro = messages.hover.slice(0, 2);
+const modSteps = structuredClone(messages.steps);
+const duration = { search: 126, read: 41, listFiles: 18 };
+for (const item of modSteps) {
+  if (item.meta?.call_id) item.meta.call_id = String(Number(item.meta.call_id) + intro.length);
+  if (item.kind === "tool_call") item.meta.duration_ms ??= duration[item.meta.activity];
+}
+messages.mods = [...intro, ...modSteps];
+messages["mods-live"] = [...intro, ...messages.plan];
 const longDraft = repeat(26, i => `第 ${i + 1} 组输入 · 搜索间隔 ${90 + i * 10} ms`).join("\n");
 
 export const groups = catalog;
