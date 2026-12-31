@@ -1175,18 +1175,22 @@ fn table(
         ui.column().w(total).gap(0).children(|ui| {
             for (i, row) in rows.iter().enumerate() {
                 if i > 0 {
-                    ui.separator();
+                    let line = if i == 1 {
+                        t.border
+                    } else {
+                        t.border.alpha(0.45)
+                    };
+                    ui.row().w_fill().h(1).bg(line).children(|_| {});
                 }
                 ui.row()
                     .w_fill()
                     .gap(0)
                     .items_center()
-                    .bg(if i == 0 {
-                        t.muted.alpha(0.7)
+                    .py(if i == 0 {
+                        space::XS
                     } else {
-                        t.background.alpha(0.)
+                        space::SM + space::XXS
                     })
-                    .py(if i == 0 { space::XS } else { space::SM })
                     .children(|ui| {
                         for (index, cell) in row.iter().take(cols).enumerate() {
                             let align = match alignments[index] {
@@ -1194,13 +1198,18 @@ fn table(
                                 Alignment::Right => Align::End,
                                 _ => Align::Start,
                             };
-                            ui.column().w(widths[index]).px(space::MD).children(|ui| {
-                                if cell.is_empty() {
-                                    ui.text(" ").type_style(style);
-                                } else {
-                                    rich(ui, cell, style, i == 0, align, media);
-                                }
-                            });
+                            let left = if index == 0 { 0 } else { space::SM };
+                            ui.column()
+                                .w(widths[index])
+                                .pl(left)
+                                .pr(space::SM)
+                                .children(|ui| {
+                                    if cell.is_empty() {
+                                        ui.text(" ").type_style(style);
+                                    } else {
+                                        rich(ui, cell, style, i == 0, align, media);
+                                    }
+                                });
                         }
                         if i == 0 && crate::icon(ui, Icon::Copy, tr!("copy-table")) {
                             let tsv = rows
@@ -1220,7 +1229,11 @@ fn table(
                         }
                     });
             }
-            ui.row().w_fill().h(1).bg(t.border).children(|_| {});
+            ui.row()
+                .w_fill()
+                .h(1)
+                .bg(t.border.alpha(0.45))
+                .children(|_| {});
         });
     });
 }
