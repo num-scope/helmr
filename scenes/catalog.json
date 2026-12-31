@@ -171,6 +171,7 @@
   ],
   "语言与智能体": [
     {"key": "followup", "label": "任务进行时发送消息", "preferences": true, "w": 858, "h": 580},
+    {"key": "shortcuts", "label": "输入与发送快捷键", "preferences": true, "w": 858, "h": 580, "press": ["快捷键"]},
     {"key": "language", "label": "界面语言", "preferences": true, "w": 858, "h": 580, "press": ["语言"]},
     {"key": "motion", "label": "减少动态效果", "preferences": true, "w": 858, "h": 580, "press": ["外观", "开启"]},
     {"key": "proxy", "label": "自定义网络代理", "preferences": true, "w": 858, "h": 580, "press": ["网络", "代理模式", "自定义", "身份验证"]},

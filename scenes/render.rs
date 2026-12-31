@@ -453,6 +453,97 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
 }
 
 #[test]
+fn composer_sends_on_the_first_enter_after_composition() {
+    use cpui::{Key, Shortcut};
+
+    for enter in [Shortcut::new(Key::Enter), Shortcut::command(Key::Enter)] {
+        let mut app = Preview {
+            desktop: desktop(&json!({}), false),
+            preferences: false,
+        };
+        let m = app.desktop.model.as_mut().unwrap();
+        m.focus = true;
+        m.client.accept_sends = true;
+        m.prefs.settings.command_enter = enter == Shortcut::command(Key::Enter);
+        let mut ctx = cpui::Context::new(theme(false, 0));
+        let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+        for _ in 0..3 {
+            ctx.frame(&mut surface, &mut app);
+        }
+
+        ctx.input.text.push('你');
+        ctx.input.preedit = "hao".into();
+        ctx.frame(&mut surface, &mut app);
+        ctx.input.push_shortcut(Shortcut::new(Key::Enter));
+        ctx.frame(&mut surface, &mut app);
+        let m = app.desktop.model.as_ref().unwrap();
+        assert!(m.client.message.take().is_none());
+        assert_eq!(m.drafts["demo"], "你");
+
+        ctx.input.preedit.clear();
+        ctx.input.text.push('好');
+        ctx.input.push_shortcut(enter);
+        ctx.frame(&mut surface, &mut app);
+        let m = app.desktop.model.as_ref().unwrap();
+        assert!(matches!(
+            m.client.message.take(),
+            Some(helmr_protocol::Command::Send { text, mode, .. }) if text == "你好" && mode == "start"
+        ));
+    }
+}
+
+#[test]
+fn follow_up_shortcuts_work_independently_of_the_send_button() {
+    use cpui::{Key, Shortcut};
+
+    let enter = Shortcut::new(Key::Enter);
+    let command = Shortcut::command(Key::Enter);
+    for (scene, shortcut, expected) in [
+        (json!({"status":"working"}), command, "steer"),
+        (json!({"status":"working", "steer":true}), enter, "queue"),
+        (
+            json!({"status":"working", "steer_key":"mod-shift-enter"}),
+            command.shift(),
+            "steer",
+        ),
+        (
+            json!({"status":"working", "agent":"claude"}),
+            command,
+            "queue",
+        ),
+        (json!({"status":"blocked"}), command, "queue"),
+    ] {
+        let mut app = Preview {
+            desktop: desktop(&scene, false),
+            preferences: false,
+        };
+        let m = app.desktop.model.as_mut().unwrap();
+        m.focus = true;
+        m.client.accept_sends = true;
+        if let Some(key) = scene["steer_key"].as_str() {
+            m.prefs
+                .settings
+                .keys
+                .insert(actions::SEND_OR_STEER, key.into());
+        }
+        let mut ctx = cpui::Context::new(theme(false, 0));
+        let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+        for _ in 0..3 {
+            ctx.frame(&mut surface, &mut app);
+        }
+        ctx.input.text.push_str("检查测试");
+        ctx.input.push_shortcut(shortcut);
+        ctx.frame(&mut surface, &mut app);
+        let m = app.desktop.model.as_ref().unwrap();
+        let Some(helmr_protocol::Command::Send { mode, text, .. }) = m.client.message.take() else {
+            panic!("{scene} {shortcut:?} did not send");
+        };
+        assert_eq!(mode, expected, "{scene} {shortcut:?}");
+        assert_eq!(text, "检查测试");
+    }
+}
+
+#[test]
 fn composer_recall_preserves_draft_and_selection() {
     use cpui::{Key, Shortcut};
 
