@@ -588,8 +588,15 @@ impl Chat {
             Kind::User => doc.take_composer_quote(text),
             _ => None,
         };
+        let animate = item.kind == Kind::Assistant && ui.theme().motion > 0. && ui.window_focused();
         let cached = self.cache.entry(key).or_insert_with(|| {
-            let mut body = Document::parse(text, dark, !streaming);
+            let mut body = Document::default();
+            body.update_at(
+                text,
+                dark,
+                !streaming,
+                (streaming && animate).then(|| ui.elapsed()),
+            );
             super::CachedDocument {
                 seq: item.updated_seq,
                 dark,
@@ -605,11 +612,7 @@ impl Chat {
             if streaming && cached.dark == dark && !delay.is_zero() {
                 ui.request_repaint_after(delay);
             } else {
-                let fade = streaming
-                    && item.kind == Kind::Assistant
-                    && ui.theme().motion > 0.
-                    && ui.window_focused()
-                    && cached.dark == dark;
+                let fade = animate && cached.body.streaming() && cached.dark == dark;
                 cached
                     .body
                     .update_at(text, dark, !streaming, fade.then(|| ui.elapsed()));

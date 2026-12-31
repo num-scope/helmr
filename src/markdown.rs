@@ -86,7 +86,7 @@ struct Stream {
     arrivals: Vec<(usize, Duration)>,
 }
 
-const TEXT_FADE: Duration = Duration::from_millis(160);
+const TEXT_FADE: Duration = Duration::from_millis(680);
 
 fn syntax(lang: &str, source: &str, dark: bool) -> Vec<Span> {
     if matches!(lang, "diff" | "patch") {
@@ -172,20 +172,18 @@ impl Document {
         fade_at: Option<Duration>,
     ) {
         // Only reuse complete top-level blocks. Definitions may change earlier links.
-        let stream = self
-            .stream
-            .take()
-            .filter(|s| !highlight && text.starts_with(&s.text));
+        let initial = self.stream.is_none() && self.blocks.is_empty();
+        let stream = self.stream.take().filter(|s| text.starts_with(&s.text));
         let (start, keep) = stream
             .as_ref()
-            .filter(|_| !text.contains("]:"))
+            .filter(|_| !highlight && !text.contains("]:"))
             .map_or((0, 0), |s| s.checkpoint);
         self.blocks.truncate(keep);
         let (mut previous, mut arrivals) = stream.map(|s| (s.text, s.arrivals)).unwrap_or_default();
         // Source offsets survive reparsing when Markdown delimiters close.
         if let Some(now) = fade_at {
             arrivals.retain(|&(_, at)| now.saturating_sub(at) < TEXT_FADE);
-            if !previous.is_empty() && text.len() > previous.len() {
+            if (initial || !previous.is_empty()) && text.len() > previous.len() {
                 arrivals.push((previous.len(), now));
             }
         } else {
@@ -1017,8 +1015,8 @@ fn styled<'a>(
                     {
                         let age = now.saturating_sub(at);
                         if age < TEXT_FADE {
-                            let remaining = 1. - age.as_secs_f32() / TEXT_FADE.as_secs_f32();
-                            r.text_color(theme.foreground.alpha(1. - 0.72 * remaining * remaining));
+                            let progress = age.as_secs_f32() / TEXT_FADE.as_secs_f32();
+                            r.text_color(theme.foreground.alpha(progress));
                             fading = true;
                         }
                     }
