@@ -10,11 +10,11 @@ mod review;
 mod steps;
 mod tasks;
 mod turns;
-use super::{I, Model, brand, icon};
+use super::{I, Model, actions, brand, icon};
 use crate::design::{self as d, Typography, radius, space};
 use crate::markdown::{Document, literal};
 use crate::state::SendMode;
-use cpui::{Key, Response, Ui};
+use cpui::{Key, Response, Shortcut, Ui};
 use helmr_protocol::{Item, Kind, State, Status};
 use std::collections::{HashMap, HashSet};
 pub(crate) use steps::first_reply_seq;
@@ -605,10 +605,7 @@ impl Chat {
             m.queue_drafts.remove(&key);
         }
         let queue_draft = m.queue_drafts.contains(&key);
-        let steer = queue
-            && !queue_draft
-            && m.prefs.settings.steer_followups
-            && m.steer_turn(&key).is_some();
+        let can_steer = queue && m.steer_turn(&key).is_some();
         let queued = m.timelines.get(&key).map_or(0, |t| t.queue.len());
         let full = queue && queued >= helmr_protocol::MAX_QUEUED;
         let hidden = fresh && m.all_agents_hidden() && m.choice().is_none();
@@ -665,56 +662,74 @@ impl Chat {
         let ime = !ui.input().preedit.is_empty();
         let typing = self.composing || ime;
         self.composing = ime;
-        // A committed candidate and its Enter key can arrive in the same frame.
-        if typing
-            && !modal
+        // The IME consumes its confirmation key. A separate Enter can arrive in the
+        // same frame as the commit, before the textarea applies the committed text.
+        let enter = !modal
+            && !ime
             && self
                 .input
                 .as_ref()
-                .is_some_and(|r| ui.key_pressed_on(r, Key::Enter))
-        {
-            ui.take_key(Key::Enter);
-        }
-        // Shift may be released before the frame handles Enter. Leave the key to the textarea.
-        let shortcuts = &ui.input().shortcuts;
-        let shift_enter = shortcuts
-            .iter()
-            .any(|k| k.mods.shift && k.key == Key::Enter.into());
-        let option_enter = shortcuts
-            .iter()
-            .any(|k| k.mods.alt && k.key == Key::Enter.into());
-        let handle_keys = !modal && !typing && !shift_enter;
+                .is_some_and(|r| ui.key_pressed_on(r, Key::Enter));
+        let modified = if enter {
+            // Prefer the modifiers at key-down, even if released before this frame.
+            let input = ui.input();
+            let mut fallback = if input.command {
+                Shortcut::command(Key::Enter)
+            } else {
+                Shortcut::new(Key::Enter)
+            };
+            fallback.mods.shift = input.shift;
+            let key = input
+                .shortcuts
+                .iter()
+                .copied()
+                .find(|k| k.key == Key::Enter.into())
+                .unwrap_or(fallback);
+            (key != Shortcut::new(Key::Enter)).then_some(key)
+        } else {
+            None
+        };
+        let handle_keys = !modal && !typing && modified.is_none();
         let disabled = (fresh || delegating || queue_draft) && m.pending.contains(&key);
         if handle_keys && !disabled {
             self.recall_keys(ui, m);
         }
-        let accept = handle_keys
-            && !option_enter
-            && self.input.as_ref().is_some_and(|r| self.menu.keys(ui, r));
+        let accept = handle_keys && self.input.as_ref().is_some_and(|r| self.menu.keys(ui, r));
         let text = self.composer_text(m);
         let resume = !delegating && commands::argument(text, "/resume").is_some();
         let bot_command = commands::argument(text, "/bot").is_some();
         let local = resume || bot_command || commands::argument(text, "/automation").is_some();
-        let force_queue = option_enter && queue && !local;
+        let binding = modified.and_then(|key| {
+            actions::COMPOSER_KEYS
+                .into_iter()
+                .find(|&i| actions::shortcut(&m.prefs.settings, i) == Some(key))
+        });
+        let send_key = match binding {
+            Some(actions::SEND_OR_STEER) => true,
+            Some(actions::QUEUE_ONLY) => queue && !local,
+            Some(actions::NEW_LINE) => false,
+            _ if modified.is_some() => {
+                // Don't turn a removed shortcut into a newline.
+                ui.take_key(Key::Enter);
+                false
+            }
+            _ => !m.prefs.settings.command_enter,
+        };
+        let entered = enter && send_key && (!working || queue || local) && ui.take_key(Key::Enter);
+        let wants_steer = if entered {
+            binding == Some(actions::SEND_OR_STEER)
+        } else {
+            m.prefs.settings.steer_followups && !queue_draft
+        };
         let mode = if !working || local {
             SendMode::Start
-        } else if steer && !force_queue {
+        } else if wants_steer && can_steer {
             SendMode::Steer
         } else {
             SendMode::Queue
         };
         let steering =
             mode == SendMode::Steer && m.timelines.get(&key).is_some_and(|v| v.steering());
-        let entered = handle_keys
-            && !ui.input().shift
-            && (!working || queue || local)
-            && (force_queue
-                || (!option_enter && (!m.prefs.settings.command_enter || ui.input().command)))
-            && self
-                .input
-                .as_ref()
-                .is_some_and(|r| ui.key_pressed_on(r, Key::Enter))
-            && ui.take_key(Key::Enter);
         if working
             && !modal
             && !typing
@@ -754,7 +769,7 @@ impl Chat {
                         && m.bots.iter().any(|bot| !bot.paused);
                     let placeholder = if delegating {
                         tr!("dispatch-placeholder")
-                    } else if steer {
+                    } else if mode == SendMode::Steer {
                         tr!("steer-placeholder")
                     } else if full {
                         tr!("queue-full-placeholder")
@@ -940,20 +955,23 @@ impl Chat {
                             } else if mode == SendMode::Queue {
                                 if full {
                                     tr!("queue-full-placeholder")
-                                } else if m.prefs.settings.steer_followups
-                                    && !force_queue
-                                    && !queue_draft
-                                {
+                                } else if wants_steer {
                                     tr!("steer-fallback")
                                 } else {
                                     tr!("queue-action")
                                 }
-                            } else if !m.prefs.settings.command_enter {
-                                tr!("enter-hint")
-                            } else if cfg!(target_os = "macos") {
-                                tr!("command-enter-hint")
                             } else {
-                                tr!("ctrl-enter-hint")
+                                let settings = &m.prefs.settings;
+                                let send = if settings.command_enter {
+                                    actions::key_label(settings, actions::SEND_OR_STEER)
+                                } else {
+                                    "Enter".to_owned()
+                                };
+                                &tr!(
+                                    "enter-hint",
+                                    send = send,
+                                    newline = actions::key_label(settings, actions::NEW_LINE)
+                                )
                             };
                             let pressed = composer_button(
                                 ui,

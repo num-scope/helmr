@@ -577,22 +577,6 @@ fn general(ui: &mut Ui, m: &mut Model) {
     heading(ui, tr!("chat"));
     block(ui, |ui| {
         ui.with_theme(segmented_theme(ui.theme()), |ui| {
-            row(ui, tr!("send-message"), |ui| {
-                ui.segmented(&mut m.prefs.settings.command_enter)
-                    .small()
-                    .children(|g| {
-                        g.item(false, "Enter");
-                        g.item(
-                            true,
-                            if cfg!(target_os = "macos") {
-                                "⌘ Enter"
-                            } else {
-                                "Ctrl Enter"
-                            },
-                        );
-                    });
-            });
-            ui.separator();
             let detail = if m.prefs.settings.steer_followups {
                 tr!("steer-description")
             } else {
@@ -979,33 +963,57 @@ fn hint(ui: &mut Ui, text: &str) {
 
 impl Panel {
     fn shortcuts(&mut self, ui: &mut Ui, m: &mut Model) {
-        use crate::actions::{BINDINGS, key};
+        use crate::actions::{BINDINGS, COMPOSER_KEYS, key, key_label};
         let s = &mut m.prefs.settings;
         if let Some(index) = self.recording
             && ui.input().preedit.is_empty()
         {
             for sc in ui.input().shortcuts.clone() {
-                let KeyCode::Char(letter) = sc.key else {
-                    continue;
-                };
-                if !letter.is_ascii_alphanumeric() {
-                    continue;
-                }
-                let shortcut = Shortcut::command(letter);
-                let name = letter.to_ascii_uppercase();
-                let value = if sc == shortcut.shift() && !"VXZWQ".contains(name) {
-                    format!("⇧{name}")
-                } else if sc == shortcut && "NFBK".contains(name) {
-                    name.to_string()
+                let value = if COMPOSER_KEYS.contains(&index) {
+                    if sc.key == Key::Enter.into() {
+                        ui.take_key(Key::Enter);
+                    }
+                    if sc.key != Key::Enter.into()
+                        || sc == Shortcut::new(Key::Enter)
+                        || (cfg!(target_os = "macos") && sc.mods.ctrl)
+                    {
+                        let keys = if cfg!(target_os = "macos") {
+                            "⌘ / ⌥ / Shift"
+                        } else {
+                            "Ctrl / Alt / Shift"
+                        };
+                        self.conflict = tr!("composer-shortcut-hint", keys = keys);
+                        continue;
+                    }
+                    sc.to_text().unwrap()
                 } else {
-                    self.conflict = tr!("shortcut-hint").into();
-                    continue;
+                    let KeyCode::Char(letter) = sc.key else {
+                        continue;
+                    };
+                    if !letter.is_ascii_alphanumeric() {
+                        continue;
+                    }
+                    let shortcut = Shortcut::command(letter);
+                    let name = letter.to_ascii_uppercase();
+                    if sc == shortcut.shift() && !"VXZWQ".contains(name) {
+                        format!("⇧{name}")
+                    } else if sc == shortcut && "NFBK".contains(name) {
+                        name.to_string()
+                    } else {
+                        let keys = if cfg!(target_os = "macos") {
+                            "⌘⇧"
+                        } else {
+                            "Ctrl + Shift"
+                        };
+                        self.conflict = tr!("shortcut-hint", keys = keys);
+                        continue;
+                    }
                 };
                 if let Some(other) = (0..BINDINGS.len()).find(|&i| i != index && key(s, i) == value)
                 {
                     self.conflict = tr!(
                         "shortcut-conflict",
-                        value = value,
+                        value = key_label(s, other),
                         action = crate::actions::binding_label(s, other)
                     );
                 } else {
@@ -1020,20 +1028,39 @@ impl Panel {
                 break;
             }
         }
-        for (group_index, (title, indices)) in [
+        for (title, indices) in [
+            (tr!("input-and-sending"), &COMPOSER_KEYS[..]),
             (tr!("navigation-and-windows"), &[1usize, 2, 3][..]),
             (tr!("chats-and-bots"), &[0, 8][..]),
             (tr!("project"), &[4, 5, 6, 7][..]),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if group_index == 0 {
+        ] {
+            let composer = indices == COMPOSER_KEYS;
+            let width = match (composer, cfg!(target_os = "macos")) {
+                (true, true) => 120,
+                (true, false) => 148,
+                (false, true) => 86,
+                (false, false) => 108,
+            };
+            if composer {
                 ui.text(title).font_semibold().type_style(d::CONTROL);
             } else {
                 heading(ui, title);
             }
             block(ui, |ui| {
+                if composer {
+                    row(ui, tr!("enter-key"), |ui| {
+                        ui.with_theme(segmented_theme(ui.theme()), |ui| {
+                            ui.segmented(&mut s.command_enter)
+                                .small()
+                                .aria_label(tr!("enter-key"))
+                                .children(|g| {
+                                    g.item(false, tr!("send-or-queue"));
+                                    g.item(true, tr!("new-line"));
+                                });
+                        });
+                    });
+                    ui.separator();
+                }
                 for (position, &i) in indices.iter().enumerate() {
                     if position != 0 {
                         ui.separator();
@@ -1046,7 +1073,13 @@ impl Panel {
                     row(ui, &crate::actions::binding_label(s, i), |ui| {
                         for &i in keys {
                             if self.recording == Some(i) {
-                                if ui.button(tr!("press-new-keys")).small().primary().clicked() {
+                                if ui
+                                    .button(tr!("press-new-keys"))
+                                    .small()
+                                    .primary()
+                                    .when(composer, |b| b.w(width))
+                                    .clicked()
+                                {
                                     self.recording = None;
                                 }
                             } else {
@@ -1062,10 +1095,10 @@ impl Panel {
                                     }
                                 }
                                 if ui
-                                    .button(format!("⌘ {}", key(s, i)))
+                                    .button(key_label(s, i))
                                     .outline()
                                     .small()
-                                    .w(86)
+                                    .w(width)
                                     .clicked()
                                 {
                                     self.recording = Some(i);
@@ -1091,10 +1124,11 @@ impl Panel {
                 .button(tr!("restore-defaults"))
                 .small()
                 .outline()
-                .disabled(s.keys.is_empty() && self.recording.is_none())
+                .disabled(s.keys.is_empty() && !s.command_enter && self.recording.is_none())
                 .clicked()
             {
                 s.keys.clear();
+                s.command_enter = false;
                 self.recording = None;
                 self.conflict.clear();
             }

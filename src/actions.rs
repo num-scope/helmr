@@ -132,7 +132,13 @@ pub fn project_menu(ui: &mut Ui, path: &str, prefs: &Prefs) {
 }
 
 type Binding = (fn() -> &'static str, &'static str);
-pub const BINDINGS: [Binding; 10] = [
+// Indices are saved in Settings.keys. Append new bindings to keep existing overrides valid.
+pub const SEND_OR_STEER: usize = 10;
+pub const NEW_LINE: usize = 11;
+pub const QUEUE_ONLY: usize = 12;
+pub const COMPOSER_KEYS: [usize; 3] = [SEND_OR_STEER, NEW_LINE, QUEUE_ONLY];
+
+pub const BINDINGS: [Binding; 13] = [
     (|| tr!("new-chat"), "N"),
     (|| tr!("search"), "F"),
     (|| tr!("toggle-sidebar"), "B"),
@@ -152,6 +158,9 @@ pub const BINDINGS: [Binding; 10] = [
     (|| tr!("git-worktrees"), "⇧G"),
     (|| tr!("open-bots-sidebar"), "⇧J"),
     (|| tr!("search"), "K"),
+    (|| tr!("send-or-steer"), "mod-enter"),
+    (|| tr!("new-line"), "shift-enter"),
+    (|| tr!("queue-only"), "alt-enter"),
 ];
 
 pub fn binding_label(s: &crate::workspace::Settings, index: usize) -> String {
@@ -166,12 +175,22 @@ pub fn key(s: &crate::workspace::Settings, i: usize) -> &str {
     s.keys.get(&i).map(String::as_str).unwrap_or(BINDINGS[i].1)
 }
 
+pub fn key_label(s: &crate::workspace::Settings, i: usize) -> String {
+    if cfg!(target_os = "macos") && !COMPOSER_KEYS.contains(&i) {
+        return format!("⌘ {}", key(s, i));
+    }
+    shortcut(s, i).map_or_else(String::new, |sc| sc.to_string().replace('↩', " Enter"))
+}
+
 pub fn search_shortcut(s: &crate::workspace::Settings) -> Option<Shortcut> {
     shortcut(s, 9).or_else(|| shortcut(s, 1))
 }
 
-fn shortcut(s: &crate::workspace::Settings, i: usize) -> Option<Shortcut> {
+pub fn shortcut(s: &crate::workspace::Settings, i: usize) -> Option<Shortcut> {
     let value = key(s, i);
+    if COMPOSER_KEYS.contains(&i) {
+        return Shortcut::parse(value);
+    }
     let letter = value.chars().last().filter(char::is_ascii_alphanumeric)?;
     let shortcut = Shortcut::command(letter.to_ascii_lowercase());
     Some(if value.starts_with('⇧') {
