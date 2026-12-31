@@ -1274,3 +1274,50 @@ fn chats_keep_drafts_across_views_and_group_different_days() {
         View::Chats
     );
 }
+
+#[test]
+fn agent_view_survives_opening_and_closing_tabs() {
+    use workspace::View;
+    let mut app = Preview {
+        desktop: desktop(&json!({"bot":"draft"}), false),
+        preferences: false,
+    };
+    let m = app.desktop.model.as_mut().unwrap();
+    m.draft_tabs.clear();
+    m.summaries.get_mut("other0").unwrap().bot_id = Some("review".into());
+    app.desktop.nav.select_view(m, View::Agents);
+    m.select("other1".into());
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    ctx.frame(&mut surface, &mut app);
+
+    ctx.input.push_shortcut(cpui::Shortcut::command('n'));
+    ctx.frame(&mut surface, &mut app);
+    let m = app.desktop.model.as_mut().unwrap();
+    assert_eq!(m.prefs.settings.view, View::Agents);
+    assert!(m.current_draft().is_some());
+    m.discard_draft();
+    ctx.frame(&mut surface, &mut app);
+
+    // Return to the older tab even though another session was updated more recently.
+    let m = app.desktop.model.as_ref().unwrap();
+    assert_eq!(m.prefs.selected, "other1");
+    assert_eq!(m.prefs.settings.view, View::Agents);
+    for next in ["other0", "demo", ""] {
+        let m = app.desktop.model.as_ref().unwrap();
+        let mut closed = m.summaries[&m.prefs.selected].clone();
+        closed.status = Status::Closed;
+        closed.seq += 1;
+        m.client
+            .replies
+            .send(client::Update::Event(
+                "session.changed".into(),
+                json!({"summary":closed}),
+            ))
+            .unwrap();
+        ctx.frame(&mut surface, &mut app);
+        let m = app.desktop.model.as_ref().unwrap();
+        assert_eq!(m.prefs.selected, next);
+        assert_eq!(m.prefs.settings.view, View::Agents);
+    }
+}
