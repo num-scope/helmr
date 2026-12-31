@@ -29,15 +29,16 @@
     {"key": "mods", "label": "Mods · 完整面板", "bot": "result", "press": ["Mods"], "mini": true, "w": 1664, "h": 960},
     {"key": "mods-live", "label": "Mods · 执行中", "status": "working", "press": ["Mods"]},
     {"key": "mods-compact", "label": "Mods · 小窗口", "bot": "result", "messages": "mods", "press": ["Mods"], "w": 760, "h": 536},
-    {"key": "plan", "label": "执行计划与思考", "status": "working"},
-    {"key": "planfold", "label": "折叠执行计划", "status": "working", "expand": ["-item/demo/2"], "messages": "plan"},
-    {"key": "thoughtfold", "label": "收起思考摘要", "status": "working", "expand": ["-item/demo/3"], "messages": "plan"},
-    {"key": "bothfold", "label": "只保留状态", "status": "working", "expand": ["-item/demo/2", "-item/demo/3"], "messages": "plan"},
-    {"key": "busy", "label": "收起全部步骤", "status": "working", "expand": ["-steps/demo/2"], "messages": "plan"},
+    {"key": "plan", "label": "执行计划与思考", "status": "working", "expand": ["item/demo/3"]},
+    {"key": "planfold", "label": "折叠执行计划", "status": "working", "expand": ["item/demo/3", "-item/demo/2"], "messages": "plan"},
+    {"key": "thoughtfold", "label": "收起思考摘要", "status": "working", "expand": ["steps/demo/2", "-item/demo/3"], "messages": "plan"},
+    {"key": "bothfold", "label": "只保留状态", "status": "working", "expand": ["steps/demo/2", "-item/demo/2", "-item/demo/3"], "messages": "plan"},
+    {"key": "busy", "label": "正在思考", "status": "working", "messages": "pi"},
     {"key": "stream", "label": "流式回复", "status": "working"},
     {"key": "queue", "label": "排队与逐条引导", "status": "working", "queue": [{"id": "q1", "text": "测试通过后，把文档中的时间也改成 240 ms。"}, {"id": "q2", "text": "先确认一下中文输入法的组合输入会不会触发搜索。"}], "draft": "再检查一下粘贴多行文本的情况。", "messages": "plan"},
     {"key": "steer", "label": "引导当前任务", "steer": true, "status": "working", "draft": "先保留现有接口，只修改搜索逻辑。", "messages": "plan"},
-    {"key": "elapsed", "label": "总耗时与步骤数", "expand": ["steps/demo/2"]}
+    {"key": "elapsed", "label": "处理用时与步骤", "expand": ["steps/demo/2"]},
+    {"key": "batches", "label": "按进度分组的命令", "press": ["展开 · 用时 52 秒", "展开 · 已运行 2 条命令"]}
   ],
   "交互确认": [
     {"key": "decision", "label": "完整对话"},
@@ -80,7 +81,7 @@
   ],
   "命令与工具": [
     {"key": "command", "label": "命令与输出", "expand": ["steps/demo/2", "item/demo/2"]},
-    {"key": "logs", "label": "长日志滚动", "expand": ["item/demo/2"], "status": "working"},
+    {"key": "logs", "label": "长日志滚动", "expand": ["steps/demo/2", "item/demo/2"], "status": "working"},
     {"key": "mcp", "label": "MCP 工具调用", "expand": ["steps/demo/2", "item/demo/2"]},
     {"key": "tools", "label": "其他工具类型", "expand": ["steps/demo/2", "item/demo/4"]}
   ],

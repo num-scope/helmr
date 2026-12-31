@@ -673,6 +673,57 @@ fn inline_links_show_the_original_address_under_the_pointer() {
 }
 
 #[test]
+fn live_tools_share_a_collapsed_status_until_reply_text_arrives() {
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"status":"working", "items":[
+                {"kind":"user", "text":"check"},
+                {"kind":"assistant", "meta":{"phase":"commentary"}, "text":"Checking…"},
+                {"kind":"tool_call", "meta":{"activity":"search", "title":"search detail"}},
+                {"kind":"tool_call", "meta":{"activity":"read", "path":"app.rs", "title":"read detail"}},
+                {"kind":"tool_call", "id":"cmd", "meta":{"type":"commandExecution"}, "text":"cargo check"},
+                {"kind":"tool_result", "meta":{"call_id":"cmd"}, "text":"ok"},
+                {"kind":"tool_call", "state":"streaming", "meta":{"activity":"read", "path":"app.rs", "title":"read detail"}},
+                {"kind":"assistant", "state":"streaming"}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    for (text, title) in [
+        ("", tr!("activity-reading").to_owned()),
+        (
+            "answer",
+            [
+                tr!("summary-files", count = 1),
+                tr!("summary-commands", count = 1),
+                tr!("summary-searches", count = 1),
+            ]
+            .join(" · "),
+        ),
+    ] {
+        let m = app.desktop.model.as_mut().unwrap();
+        let items = &mut m.timelines.get_mut("demo").unwrap().items;
+        let (reply, steps) = items.split_last_mut().unwrap();
+        if !text.is_empty() {
+            steps.last_mut().unwrap().state = helmr_protocol::State::Done;
+        }
+        reply.text = text.to_owned();
+        reply.updated_seq += 1;
+        for _ in 0..3 {
+            ctx.frame(&mut surface, &mut app);
+        }
+        let tree = ctx.accessibility();
+        let expected = format!("{} · {title}", tr!("expand"));
+        let mut labels = tree.nodes.iter().filter_map(|(_, node)| node.label());
+        assert!(labels.clone().any(|l| l == expected), "{expected}");
+        assert!(!labels.any(|l| l.contains("search detail") || l.contains("read detail")));
+    }
+}
+
+#[test]
 fn final_reply_collapses_failed_steps_on_both_sides_of_a_steer() {
     let mut app = Preview {
         desktop: desktop(

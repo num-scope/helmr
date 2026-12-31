@@ -22,6 +22,17 @@
     {"kind": "tool_call", "text": "cat src/search.rs", "meta": {"title": "读取 search.rs", "type": "commandExecution", "activity": "read"}},
     {"kind": "progress", "meta": {"activity": "thinking"}, "state": "streaming"}
   ],
+  "batches": [
+    {"kind": "user", "text": "检查搜索框的防抖逻辑，跑一下相关测试。"},
+    {"kind": "assistant", "text": "我会先检查搜索入口和测试用例。", "meta": {"phase": "commentary"}, "elapsed": 52},
+    {"kind": "tool_call", "text": "rg DEBOUNCE_MS src", "meta": {"type": "commandExecution"}},
+    {"kind": "tool_call", "text": "rg search tests", "meta": {"type": "commandExecution"}},
+    {"kind": "assistant", "text": "等待时间是 **240 毫秒**。接下来检查连续输入和清空搜索框两种情况。", "meta": {"phase": "commentary"}},
+    {"kind": "tool_call", "text": "cargo test rapid_input", "meta": {"type": "commandExecution"}},
+    {"kind": "tool_result", "text": "test search::rapid_input ... ok", "meta": {"call_id": "6"}},
+    {"kind": "tool_call", "text": "cargo test empty_query", "meta": {"type": "commandExecution"}},
+    {"kind": "assistant", "text": "两项测试都通过了。连续输入只会发出最后一次请求，清空搜索框会立即取消等待。"}
+  ],
   "elapsed": [
     {"kind": "user", "text": "把搜索防抖从 120 ms 调到 240 ms，补上边界测试。"},
     {"kind": "plan", "text": "执行计划", "meta": {"plan": [{"step": "检查搜索入口和现有测试", "status": "completed"}, {"step": "调整防抖时间，保留即时清空", "status": "completed"}, {"step": "验证快速输入和空查询", "status": "completed"}]}, "elapsed": 82},
