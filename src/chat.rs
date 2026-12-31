@@ -1003,7 +1003,7 @@ impl Chat {
         let can_quote = !open_elsewhere && !modal && !m.pending.contains(key);
         self.media
             .selection
-            .begin(ui, key, &m.prefs.settings.ui_font, can_quote);
+            .begin(ui, key, &m.prefs.settings, can_quote);
         self.media.can_delegate = m.online
             && !open_elsewhere
             && m.bots_enabled

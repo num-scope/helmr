@@ -4,7 +4,8 @@ use cpui::{Align, IconName, Id, Key, Place, Rect, Side, Ui};
 
 #[derive(Default)]
 pub(crate) struct Selection {
-    font: String,
+    ui_font: String,
+    chat_font: String,
     pub(crate) enabled: bool,
     pub(crate) picked: Option<String>,
     session: String,
@@ -20,11 +21,18 @@ struct Popup {
 }
 
 impl Selection {
-    pub(crate) fn begin(&mut self, ui: &Ui, key: &str, font: &str, can_quote: bool) {
+    pub(crate) fn begin(
+        &mut self,
+        ui: &Ui,
+        key: &str,
+        settings: &crate::workspace::Settings,
+        can_quote: bool,
+    ) {
         let input = ui.input();
         if !can_quote
             || self.session != key
-            || self.font != font
+            || self.ui_font != settings.ui_font
+            || self.chat_font != settings.chat_font
             || input.secondary
             || input.scroll != 0.
             || input.scroll_x != 0.
@@ -39,7 +47,8 @@ impl Selection {
             self.drag = None;
             self.popup = None;
             key.clone_into(&mut self.session);
-            font.clone_into(&mut self.font);
+            self.ui_font.clone_from(&settings.ui_font);
+            self.chat_font.clone_from(&settings.chat_font);
         }
     }
 }
@@ -111,8 +120,7 @@ impl Label {
             let end = (x - rect.x, y - rect.y);
             let line = self.style.line as f32;
             if (end.0 - start.0).hypot(end.1 - start.1) >= 3.
-                && let Some(text) =
-                    self.selected(ui, &selection.font, rect, (runs, plain), start, end)
+                && let Some(text) = self.selected(ui, selection, rect, (runs, plain), start, end)
                 && !text.trim().is_empty()
             {
                 let x = ((start.0 + end.0) / 2.).clamp(0., rect.w);
@@ -165,7 +173,7 @@ impl Label {
     fn selected(
         self,
         ui: &Ui,
-        font: &str,
+        selection: &Selection,
         rect: Rect,
         (runs, plain): (&[Span], &str),
         start: (f32, f32),
@@ -187,7 +195,8 @@ impl Label {
                     });
             }
         }
-        let mut surface = cpui::Offscreen::with_fonts(6., 6., ui.scale_factor(), &d::fonts(font))
+        let fonts = d::fonts(&selection.ui_font, &selection.chat_font);
+        let mut surface = cpui::Offscreen::with_fonts(6., 6., ui.scale_factor(), &fonts)
             .ok()?
             .with_threads(1);
         let fallback = if runs.is_empty() {

@@ -919,9 +919,21 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
             switch(ui, &mut s.full_width, tr!("full-width"));
         });
         ui.separator();
-        row(ui, tr!("interface-font"), |ui| {
-            fonts.show(ui, &mut s.ui_font);
-        });
+        fonts.row(
+            ui,
+            tr!("interface-font"),
+            tr!("reset-interface-font"),
+            &mut s.ui_font,
+            |choice| d::fonts(choice, &s.chat_font),
+        );
+        ui.separator();
+        fonts.row(
+            ui,
+            tr!("chat-font"),
+            tr!("reset-chat-font"),
+            &mut s.chat_font,
+            |choice| d::fonts(&s.ui_font, choice),
+        );
         ui.separator();
         row(ui, tr!("chat-font-size"), |ui| {
             if icon(ui, I::Minus, tr!("decrease-font-size")) {

@@ -83,25 +83,28 @@ pub const TURN_SPACING: i32 = 16;
 pub const TURN_WIDTH: i32 = 38;
 pub const TURN_PREVIEW_WIDTH: i32 = 336;
 
-// The first extra stack keeps conversation text on the system face.
+// Reserve the first custom stack for conversation text.
 pub const CHAT_FONT: cpui::FontKind = cpui::FontKind::Custom(0);
 
-pub fn fonts(name: &str) -> cpui::FontSet {
+pub fn fonts(ui_font: &str, chat_font: &str) -> cpui::FontSet {
     let mut fonts = cpui::FontSet::default();
-    if !name.is_empty() {
-        fonts.ui.push(cpui::FontSpec::Name(name.into()));
+    let mut chat = Vec::new();
+    if !chat_font.is_empty() {
+        chat.push(cpui::FontSpec::Name(chat_font.into()));
+    }
+    chat.push(cpui::FontSpec::Generic(cpui::GenericFamily::SystemUi));
+    if !ui_font.is_empty() {
+        fonts.ui.push(cpui::FontSpec::Name(ui_font.into()));
         // SystemUi resolves to one face, so supply the platform's Chinese face
         // before CPUI falls through to the selected interface font.
-        fonts.add(cpui::FontStack::proportional(vec![
-            cpui::FontSpec::Generic(cpui::GenericFamily::SystemUi),
-            #[cfg(target_os = "macos")]
-            cpui::FontSpec::Name("PingFang SC".into()),
-            #[cfg(target_os = "windows")]
-            cpui::FontSpec::Name("Microsoft YaHei".into()),
-            #[cfg(target_os = "linux")]
-            cpui::FontSpec::Name("Noto Sans CJK SC".into()),
-        ]));
+        #[cfg(target_os = "macos")]
+        chat.push(cpui::FontSpec::Name("PingFang SC".into()));
+        #[cfg(target_os = "windows")]
+        chat.push(cpui::FontSpec::Name("Microsoft YaHei".into()));
+        #[cfg(target_os = "linux")]
+        chat.push(cpui::FontSpec::Name("Noto Sans CJK SC".into()));
     }
+    fonts.add(cpui::FontStack::proportional(chat));
     fonts
 }
 

@@ -80,7 +80,7 @@ fn main() -> Result<(), cpui::Error> {
     };
     let options = Options::new("Helmr")
         .size(1240, 800)
-        .fonts(d::fonts(&prefs.settings.ui_font))
+        .fonts(d::fonts(&prefs.settings.ui_font, &prefs.settings.chat_font))
         .zoom(prefs.settings.zoom.clamp(85, 125) as f32 / 100.)
         .min_size(740, 500)
         .integrated_title_bar(true)
