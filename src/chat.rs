@@ -1,6 +1,7 @@
 pub(crate) mod commands;
 pub(crate) mod completion;
 mod controls;
+mod mods;
 pub(crate) mod questions;
 mod quotes;
 mod recall;
@@ -1242,6 +1243,22 @@ impl Chat {
                 active.map(String::as_str),
                 modal,
             );
+            let jump = session.and_then(|session| {
+                mods::Panel {
+                    session,
+                    prefs: &m.prefs,
+                    bots: &m.bots,
+                }
+                .show(ui, &rows, &mut m.expanded, modal)
+            });
+            if let Some(row) = jump {
+                if let steps::Row::Task(task) = &rows[row] {
+                    event = Some(tasks::Event::Open(task.id.clone()));
+                } else {
+                    ui.set_top_row(&list, row, 0.);
+                    ui.request_repaint();
+                }
+            }
             let mut history = false;
             if let Some(before) = view.before
                 && m.online

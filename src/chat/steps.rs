@@ -61,7 +61,60 @@ pub(super) struct Step<'a> {
     change: Option<&'a Item>,
 }
 
+impl Step<'_> {
+    pub(super) fn glyph(&self) -> I {
+        let i = self.item;
+        let activity = i.meta["activity"].as_str().unwrap_or_default();
+        let ty = i.meta["type"].as_str().unwrap_or_default();
+        match i.kind {
+            Kind::Plan => I::Checklist,
+            Kind::Diff => I::FileDiff,
+            Kind::Progress => I::Sparkle,
+            Kind::Question | Kind::Approval => I::Shield,
+            _ => match activity {
+                "read" => I::FileText,
+                "search" | "grep" | "find" => I::Search,
+                "listFiles" | "ls" => I::Folder,
+                "edit" | "write" | "delete" | "move" => I::FileDiff,
+                "execute" | "bash" => I::Terminal,
+                _ => match ty {
+                    "commandExecution" => I::Terminal,
+                    "webSearch" => I::Globe,
+                    "mcpToolCall" | "dynamicToolCall" => I::Wrench,
+                    "imageView" | "imageGeneration" => I::Image,
+                    _ => I::Layers,
+                },
+            },
+        }
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.item.state == State::Failed || self.result.is_some_and(|r| r.state == State::Failed)
+    }
+
+    fn fold_key(&self, kind: &str) -> String {
+        format!("{kind}/{}/{}", self.item.session, self.item.id)
+    }
+}
+
 impl Row<'_> {
+    pub(super) fn reveal(&self, step: &Step<'_>, expanded: &mut HashSet<String>) {
+        let Self::Steps(group) = self else { return };
+        let mut open = |key: String| {
+            expanded.remove(&format!("-{key}"));
+            expanded.insert(key);
+        };
+        open(group[0].fold_key("steps"));
+        if exploration(step.item)
+            && let Some(chunk) = group
+                .chunk_by(|a, b| exploration(a.item) && exploration(b.item))
+                .find(|chunk| chunk.len() > 1 && chunk.iter().any(|s| s.item.id == step.item.id))
+        {
+            open(chunk[0].fold_key("explore"));
+        }
+        open(step.fold_key("item"));
+    }
+
     pub fn key(&self) -> (u8, &str) {
         match self {
             Self::Message { item, .. } => (0, &item.id),
@@ -90,16 +143,18 @@ fn is_commentary(item: &Item) -> bool {
         && !item.meta["questions"].is_array()
 }
 
+pub(super) fn is_reply(item: &Item) -> bool {
+    item.kind == Kind::Assistant
+        && !is_commentary(item)
+        && (!item.text.trim().is_empty()
+            || !item.blocks.is_empty()
+            || item.meta["questions"].is_array())
+}
+
 pub(crate) fn first_reply_seq(view: &crate::state::Timeline) -> Option<u64> {
     view.items
         .iter()
-        .find(|item| {
-            item.kind == Kind::Assistant
-                && !is_commentary(item)
-                && (!item.text.trim().is_empty()
-                    || !item.blocks.is_empty()
-                    || item.meta["questions"].is_array())
-        })
+        .find(|item| is_reply(item))
         .map(|item| item.created_seq)
 }
 
@@ -403,7 +458,7 @@ impl Chat {
             && following
                 .iter()
                 .all(|row| matches!(row, Row::Task(_) | Row::PendingChange(_)));
-        let key = format!("steps/{}/{}", first.session, first.id);
+        let key = group[0].fold_key("steps");
         let failures = group
             .iter()
             .filter(|s| s.item.state == State::Failed)
@@ -515,7 +570,7 @@ impl Chat {
                         ui.key(&step.item.id, |ui| self.step(ui, step, user, size, live));
                         continue;
                     }
-                    let key = format!("explore/{}/{}", first.session, group[0].item.id);
+                    let key = group[0].fold_key("explore");
                     let label = StepLabel {
                         title: &tr!("file-activity-count", count = group.len()),
                         state: State::Done,
@@ -578,26 +633,7 @@ impl Chat {
         let output = step.result.map_or("", |r| r.text.as_str());
         let activity = i.meta["activity"].as_str().unwrap_or_default();
         let ty = i.meta["type"].as_str().unwrap_or_default();
-        let glyph = match i.kind {
-            Kind::Plan => I::Checklist,
-            Kind::Diff => I::FileDiff,
-            Kind::Progress => I::Sparkle,
-            Kind::Question | Kind::Approval => I::Shield,
-            _ => match activity {
-                "read" => I::FileText,
-                "search" | "grep" | "find" => I::Search,
-                "listFiles" | "ls" => I::Folder,
-                "edit" | "write" | "delete" | "move" => I::FileDiff,
-                "execute" | "bash" => I::Terminal,
-                _ => match ty {
-                    "commandExecution" => I::Terminal,
-                    "webSearch" => I::Globe,
-                    "mcpToolCall" | "dynamicToolCall" => I::Wrench,
-                    "imageView" | "imageGeneration" => I::Image,
-                    _ => I::Layers,
-                },
-            },
-        };
+        let glyph = step.glyph();
         if i.kind == Kind::Progress {
             if busy {
                 title = tr!("thinking").into();
@@ -685,7 +721,7 @@ impl Chat {
                 });
             return;
         }
-        let key = format!("item/{}/{}", i.session, i.id);
+        let key = step.fold_key("item");
         let show = busy && matches!(i.kind, Kind::Progress | Kind::Plan);
         let label = StepLabel {
             title: &title,

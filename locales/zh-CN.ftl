@@ -449,6 +449,17 @@ current-reading-position = 当前阅读位置
 view-question-and-reply = 查看提问和回复
 
 ## Chat
+mods-tooltip = Mods · 执行面板
+mods-waiting = 等待确认
+mods-tasks = 派发任务
+mods-checklist = 执行计划
+mods-plan = 查看完整计划
+mods-tool = 工具调用
+mods-tools = 工具调用
+mods-tools-failed = { $failures } 次失败
+mods-latest-call = 定位最近一次工具调用
+mods-failed-call = 定位最近一次失败的工具调用
+mods-close = 关闭 Mods
 reconnect = 重新连接
 dismiss = 关闭提示
 what-would-you-like-to-do = 今天想做什么？
