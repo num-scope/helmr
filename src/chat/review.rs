@@ -377,7 +377,8 @@ pub(super) fn card(
                     }
                 });
             }
-            if total > 3
+            let show_toggle = total > 3;
+            if show_toggle
                 && ui
                     .button(if limit == total {
                         tr!("collapse-file-list").into()
@@ -393,6 +394,8 @@ pub(super) fn card(
             }
             if review.truncated {
                 ui.text(tr!("changes-truncated"))
+                    // Match the small button's label inset.
+                    .when(show_toggle, |text| text.ml(t.spacing * 1.25))
                     .type_style(d::CAPTION)
                     .text_color(t.warning);
             }
