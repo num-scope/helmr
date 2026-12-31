@@ -953,6 +953,100 @@ fn render() {
 }
 
 #[test]
+fn restored_chat_reconciles_cached_selection_and_follows_the_latest_status() {
+    use helmr_protocol::{Command, Response, Session};
+    use workspace::View;
+
+    let mut app = Preview {
+        desktop: desktop(&json!({}), false),
+        preferences: false,
+    };
+    let m = app.desktop.model.as_mut().unwrap();
+    let chat = Summary {
+        chat: true,
+        cwd: "/tmp/Helmr/2026-12-29".into(),
+        ..m.summaries["demo"].clone()
+    };
+    // A previous desktop cached the selected chat under Spaces.
+    m.prefs.folder.clone_from(&chat.cwd);
+    m.client
+        .replies
+        .send(client::Update::Event(
+            "session.changed".into(),
+            json!({"summary":chat}),
+        ))
+        .unwrap();
+    m.poll();
+    assert_eq!(m.prefs.settings.view, View::Chats);
+    assert_eq!(m.prefs.workspace.last[""], chat.id);
+    assert!(m.prefs.includes_tab(&chat));
+    assert!(m.prefs.workspace.get(&chat.cwd).is_none());
+
+    m.bots_enabled = true;
+    m.prefs.settings.show_bots = true;
+    m.bots.push(bot::Preset {
+        id: "review".into(),
+        name: "Reviewer".into(),
+        provider: "codex".into(),
+        group: "team".into(),
+        ..Default::default()
+    });
+    m.prefs.workspace.collapsed_bot_groups.insert("team".into());
+    let task = m.summaries.get_mut("other0").unwrap();
+    task.bot_id = Some("review".into());
+    let task = task.clone();
+    let mut timeline = state::Timeline::default();
+    timeline.seq = task.seq;
+    m.timelines.insert(task.id.clone(), timeline);
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    for (target, expected) in [(task, View::Bots), (chat, View::Chats)] {
+        let m = app.desktop.model.as_mut().unwrap();
+        app.desktop.nav.select_view(m, View::Agents);
+        let op_id = "open".to_string();
+        m.native.opening = Some(op_id.clone());
+        let cmd = Command::OpenThread {
+            op_id,
+            handle: "saved".into(),
+            model: None,
+            model_source: None,
+            permission_mode: None,
+        };
+        // A stale failure must not trigger another resume after the session is idle.
+        let opening = Session {
+            summary: Summary {
+                seq: 1,
+                status: Status::Failed,
+                ..target.clone()
+            },
+            created_at: 0,
+            capabilities: m.capabilities["codex"].clone(),
+        };
+        m.client
+            .replies
+            .send(client::Update::Reply(
+                Box::new(cmd),
+                Response {
+                    id: Value::Null,
+                    ok: true,
+                    result: Some(json!(opening)),
+                    error: None,
+                },
+            ))
+            .unwrap();
+        m.poll();
+        assert!(m.error.is_empty(), "{}", m.error);
+        ctx.frame(&mut surface, &mut app);
+        let m = app.desktop.model.as_ref().unwrap();
+        assert_eq!(m.prefs.selected, target.id);
+        assert_eq!(m.prefs.settings.view, expected);
+        assert!(!m.prefs.workspace.collapsed_bot_groups.contains("team"));
+        assert_eq!(m.summaries[&target.id].status, Status::Idle);
+        assert!(m.timelines[&target.id].synced);
+    }
+}
+
+#[test]
 fn chats_keep_drafts_across_views_and_group_different_days() {
     use workspace::View;
     let mut app = Preview {
