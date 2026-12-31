@@ -125,7 +125,7 @@ impl Model {
         let after = self
             .quotes
             .get(&source)
-            .map(|(id, _)| id.clone())
+            .map(|(source, _)| source.item.clone())
             .or_else(|| {
                 self.timelines
                     .get(&source)?

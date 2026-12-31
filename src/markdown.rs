@@ -589,6 +589,30 @@ impl Document {
         Some(quote)
     }
 
+    pub(crate) fn contains_quote(text: &str, user: bool, quote: &str) -> bool {
+        fn matches(blocks: &[Block], quote: &str) -> bool {
+            let contains = |runs: &[Span]| {
+                runs.iter()
+                    .map(Span::display)
+                    .collect::<String>()
+                    .contains(quote)
+            };
+            blocks.iter().any(|block| match block {
+                Block::Para { runs, .. } => contains(runs),
+                Block::Code { source, .. } => source.contains(quote),
+                Block::List(items) => items.iter().any(|i| matches(&i.blocks, quote)),
+                Block::Quote(_, children) => matches(children, quote),
+                Block::Table(rows, _) => rows.iter().flatten().any(|cell| contains(cell)),
+                _ => false,
+            })
+        }
+        let mut doc = Self::parse(text, false, false);
+        if user {
+            doc.take_composer_quote(text);
+        }
+        matches(&doc.blocks, quote)
+    }
+
     pub fn render(&self, ui: &mut Ui, body_size: i32, media: &mut Media) {
         if !self.blocks.is_empty() {
             Self::render_blocks(ui, &self.blocks, body_size, media, self.streaming(), false);
@@ -943,52 +967,82 @@ impl Span {
 fn styled<'a>(
     ui: &mut Ui,
     runs: &'a [Span],
-    style: d::TypeStyle,
-    strong: bool,
-    mono: bool,
-    align: Align,
-    fill: bool,
+    label: selection::Label,
+    mark: Option<&std::ops::Range<usize>>,
 ) -> (Option<&'a Span>, cpui::Response) {
+    let selection::Label {
+        style,
+        strong,
+        mono,
+        align,
+        fill,
+    } = label;
     let theme = ui.theme();
     let now = ui.elapsed();
     let mut fading = false;
     let text = ui
         .rich_text(|t| {
+            let mut offset = 0;
             for run in runs {
                 let value = run.display();
-                let mut r = if let Some(icon) = run.icon {
-                    t.link(format_args!("{icon}\u{a0}{value}"), run)
-                } else if run.link.is_some() || run.image {
-                    t.link(value.as_ref(), run)
-                } else if run.code {
-                    t.code(&run.text)
-                } else {
-                    t.text(&run.text)
-                };
-                if mono || (run.code && run.link.is_some()) {
-                    r = r.mono();
-                }
-                if strong || run.bold {
-                    r = r.font_bold();
-                }
-                if run.italic {
-                    r = r.italic();
-                }
-                if run.strike {
-                    r = r.line_through();
-                }
-                if let Some(color) = run.color {
-                    r.text_color(color);
-                } else if theme.motion > 0.
-                    && let Some(at) = run.appeared
-                {
-                    let age = now.saturating_sub(at);
-                    if age < TEXT_FADE {
-                        let remaining = 1. - age.as_secs_f32() / TEXT_FADE.as_secs_f32();
-                        r.text_color(theme.foreground.alpha(1. - 0.72 * remaining * remaining));
-                        fading = true;
+                let mut draw = |s: &str, highlighted: bool| {
+                    let mut r = if let Some(icon) = run.icon {
+                        t.link(format_args!("{icon}\u{a0}{s}"), run)
+                    } else if run.link.is_some() || run.image {
+                        t.link(s, run)
+                    } else if run.code {
+                        t.code(s)
+                    } else {
+                        t.text(s)
+                    };
+                    if highlighted {
+                        r = r.bg(theme.accent.alpha(0.30));
                     }
+                    if mono || (run.code && run.link.is_some()) {
+                        r = r.mono();
+                    }
+                    if strong || run.bold {
+                        r = r.font_bold();
+                    }
+                    if run.italic {
+                        r = r.italic();
+                    }
+                    if run.strike {
+                        r = r.line_through();
+                    }
+                    if let Some(color) = run.color {
+                        r.text_color(color);
+                    } else if theme.motion > 0.
+                        && let Some(at) = run.appeared
+                    {
+                        let age = now.saturating_sub(at);
+                        if age < TEXT_FADE {
+                            let remaining = 1. - age.as_secs_f32() / TEXT_FADE.as_secs_f32();
+                            r.text_color(theme.foreground.alpha(1. - 0.72 * remaining * remaining));
+                            fading = true;
+                        }
+                    }
+                };
+                let end = offset + value.len();
+                if let Some(range) = mark.filter(|r| r.start < end && r.end > offset) {
+                    // Keep inline code padding and link icons on a single run.
+                    if run.code || run.icon.is_some() {
+                        draw(&value, true);
+                    } else {
+                        let start = range.start.saturating_sub(offset);
+                        let stop = range.end.min(end) - offset;
+                        if start > 0 {
+                            draw(&value[..start], false);
+                        }
+                        draw(&value[start..stop], true);
+                        if stop < value.len() {
+                            draw(&value[stop..], false);
+                        }
+                    }
+                } else {
+                    draw(&value, false);
                 }
+                offset = end;
             }
         })
         .text_size(style.size)

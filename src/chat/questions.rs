@@ -314,7 +314,7 @@ fn pairs<'a>(item: &'a Item, text: &'a str) -> Option<Pairs<'a>> {
 #[derive(Default)]
 pub(super) struct Replies<'a> {
     pub status: HashMap<&'a str, &'static str>,
-    pub messages: HashMap<&'a str, Pairs<'a>>,
+    pub messages: HashMap<&'a str, (&'a str, Pairs<'a>)>,
 }
 
 pub(super) fn replies(view: &crate::state::Timeline) -> Replies<'_> {
@@ -343,8 +343,9 @@ pub(super) fn replies(view: &crate::state::Timeline) -> Replies<'_> {
             } else {
                 tr!("sending")
             };
-            replies.status.insert(&cards.remove(index).id, status);
-            replies.messages.insert(&item.id, answers);
+            let card = cards.remove(index);
+            replies.status.insert(&card.id, status);
+            replies.messages.insert(&item.id, (&card.id, answers));
         }
     }
     for queued in &view.queue {
@@ -365,20 +366,29 @@ pub(super) fn replies(view: &crate::state::Timeline) -> Replies<'_> {
     replies
 }
 
-pub(super) fn sent(ui: &mut Ui, parts: &Pairs<'_>, size: i32, media: &mut crate::media::Media) {
+pub(super) fn sent<'a>(
+    ui: &mut Ui,
+    parts: &Pairs<'a>,
+    size: i32,
+    media: &mut crate::media::Media,
+) -> Option<&'a str> {
     let dark = ui.theme().is_dark();
+    let mut clicked = None;
     for (i, &(prompt, answer)) in parts.iter().enumerate() {
         ui.key(i, |ui| {
             if i > 0 {
                 ui.row().h(space::XS).children(|_| {});
             }
-            sent_quote(ui, prompt);
+            if sent_quote(ui, prompt) {
+                clicked = Some(prompt);
+            }
             let body = ui.local((answer, dark), || {
                 std::rc::Rc::new(Document::parse(answer, dark, true))
             });
             body.render(ui, size, media);
         });
     }
+    clicked
 }
 
 pub(super) fn inline(
@@ -387,6 +397,7 @@ pub(super) fn inline(
     item: &Item,
     mode: Option<SendMode>,
     status: Option<&str>,
+    highlighted: Option<&str>,
 ) -> Option<tasks::Event> {
     if let Some(status) = status {
         let prompts = item.meta["questions"]
@@ -401,6 +412,16 @@ pub(super) fn inline(
             .items_center()
             .children(|ui| {
                 ui.text(status).type_style(d::CAPTION).muted();
+                if let Some(prompt) = highlighted {
+                    let color = ui.theme().accent.alpha(0.30);
+                    ui.rich_text::<()>(|t| {
+                        t.text(prompt).bg(color);
+                    })
+                    .text_size(d::LABEL.size)
+                    .line_height(d::LABEL.line)
+                    .w_fill();
+                    return;
+                }
                 let preview = ui
                     .text(prompts.lines().next().unwrap_or_default())
                     .w_fill()

@@ -381,8 +381,10 @@ impl Chat {
                 cached.dark = dark;
             }
         }
-        if let Some(quote) = &cached.quote {
-            super::sent_quote(ui, quote);
+        if let Some(quote) = &cached.quote
+            && super::sent_quote(ui, quote)
+        {
+            self.jump = Some(super::quotes::Jump::reply(item, quote));
         }
         cached.body.render(ui, size, &mut self.media);
     }

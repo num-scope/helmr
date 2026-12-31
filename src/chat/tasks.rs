@@ -46,7 +46,12 @@ impl Event {
     }
 }
 
-pub(super) fn context(ui: &mut Ui, m: &mut Model, issue: Option<&str>) {
+pub(super) fn context(
+    ui: &mut Ui,
+    m: &mut Model,
+    issue: Option<&str>,
+    jump: &mut Option<quotes::Jump>,
+) {
     let t = ui.theme();
     if let Some(issue) = issue {
         ui.text(issue)
@@ -55,14 +60,18 @@ pub(super) fn context(ui: &mut Ui, m: &mut Model, issue: Option<&str>) {
             .text_color(t.warning);
     }
     let key = &m.prefs.selected;
-    if let Some((_, quote)) = m.quotes.get(key)
-        && quote_row(ui, quote, false, |ui| {
+    if let Some((source, quote)) = m.quotes.get(key) {
+        let (clicked, remove) = quote_row(ui, quote, false, |ui| {
             !m.pending.contains(key) && icon(ui, I::Close, tr!("remove-quote"))
-        })
-    {
-        m.quotes.remove(key);
-        m.focus = true;
-        ui.request_repaint();
+        });
+        if remove {
+            m.quotes.remove(key);
+            m.focus = true;
+            ui.request_repaint();
+        } else if clicked {
+            *jump = Some(quotes::Jump::direct(key, source.clone(), quote));
+            ui.request_repaint();
+        }
     }
 }
 
@@ -224,8 +233,14 @@ pub(super) fn card(
                         .selectable();
                 }
                 let ready = online && !task.open_elsewhere && !pending.contains(&task.id);
-                event =
-                    questions::inline(ui, answers, item, ready.then_some(SendMode::Start), None);
+                event = questions::inline(
+                    ui,
+                    answers,
+                    item,
+                    ready.then_some(SendMode::Start),
+                    None,
+                    None,
+                );
             } else if let Some(text) = reply {
                 let mut preview = text.chars().take(200).collect::<String>();
                 if preview.len() < text.len() {

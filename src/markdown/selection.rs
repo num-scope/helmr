@@ -1,7 +1,9 @@
 use super::{Span, styled};
 use crate::design::{self as d, Typography, radius};
+use crate::state::QuoteSource;
 use cpui::{Align, IconName, Id, Key, Place, Rect, Side, Ui};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -9,7 +11,11 @@ pub(crate) struct Selection {
     ui_font: String,
     chat_font: String,
     pub(crate) enabled: bool,
-    pub(crate) picked: Option<String>,
+    pub(crate) picked: Option<(String, (usize, usize))>,
+    paragraph: usize,
+    matching: bool,
+    flash: Option<Flash>,
+    pub(crate) reveal_y: Option<f32>,
     session: String,
     drag: Option<(Id, (f32, f32))>,
     popup: Option<Popup>,
@@ -18,11 +24,77 @@ pub(crate) struct Selection {
 struct Popup {
     id: Id,
     text: String,
+    position: (usize, usize),
     anchor: Rect,
     panel: Rect,
 }
 
+struct Flash {
+    source: QuoteSource,
+    text: String,
+    until: Duration,
+    reveal: Reveal,
+}
+
+enum Reveal {
+    Row,
+    Paragraph,
+    Done,
+}
+
 impl Selection {
+    pub(crate) fn reveal(&mut self, ui: &mut Ui, source: QuoteSource, text: String) {
+        let duration = Duration::from_secs(2);
+        self.flash = Some(Flash {
+            source,
+            text,
+            until: ui.elapsed() + duration,
+            reveal: Reveal::Row,
+        });
+        self.popup = None;
+        ui.request_repaint_after(duration);
+    }
+
+    pub(crate) fn message(&mut self, id: &str) {
+        self.paragraph = 0;
+        self.matching = self.flash.as_ref().is_some_and(|f| f.source.item == id);
+    }
+
+    pub(crate) fn prompt(&self) -> Option<&str> {
+        let flash = self.flash.as_ref()?;
+        (self.matching && flash.source.position.is_none()).then_some(flash.text.as_str())
+    }
+
+    fn highlight(&mut self, runs: &[Span], plain: &str) -> Option<Range<usize>> {
+        let index = self.paragraph;
+        self.paragraph += 1;
+        if !self.matching {
+            return None;
+        }
+        let flash = self.flash.as_mut()?;
+        if flash.source.position.is_some_and(|(p, _)| p != index) {
+            return None;
+        }
+        let rendered;
+        let text = if runs.is_empty() {
+            plain
+        } else {
+            rendered = runs.iter().map(Span::display).collect::<String>();
+            &rendered
+        };
+        let start = flash
+            .source
+            .position
+            .map(|(_, offset)| offset)
+            .filter(|&offset| {
+                text.get(offset..)
+                    .is_some_and(|s| s.starts_with(&flash.text))
+            })
+            .or_else(|| text.find(&flash.text))?;
+        flash.source.position = Some((index, start));
+        Some(start..start + flash.text.len())
+    }
+
     pub(crate) fn begin(
         &mut self,
         ui: &Ui,
@@ -31,6 +103,9 @@ impl Selection {
         can_quote: bool,
     ) {
         let input = ui.input();
+        if self.session != key || self.flash.as_ref().is_some_and(|f| ui.elapsed() >= f.until) {
+            self.flash = None;
+        }
         if !can_quote
             || self.session != key
             || self.ui_font != settings.ui_font
@@ -67,12 +142,14 @@ pub(super) struct Label {
 #[derive(Clone)]
 enum Hit {
     Link(String),
-    Quote(String),
+    Quote(String, usize),
+    Line(f32),
 }
 
 enum Probe {
     Link((f32, f32)),
     Drag((f32, f32), (f32, f32)),
+    Line(usize),
 }
 
 impl Label {
@@ -94,15 +171,7 @@ impl Label {
                     .response(),
             );
         }
-        styled(
-            ui,
-            runs,
-            self.style,
-            self.strong,
-            self.mono,
-            self.align,
-            self.fill,
-        )
+        styled(ui, runs, self, None)
     }
 
     pub(super) fn show<'a>(
@@ -112,15 +181,56 @@ impl Label {
         plain: &str,
         selection: &mut Selection,
     ) -> Option<&'a Span> {
-        let (link, response) = self.draw(ui, runs, plain);
+        let paragraph = selection.paragraph;
+        let mark = selection.highlight(runs, plain);
+        let (link, response) = if let Some(range) = &mark {
+            if runs.is_empty() {
+                let span = Span {
+                    text: plain.into(),
+                    ..Default::default()
+                };
+                (None, styled(ui, &[span], self, Some(range)).1)
+            } else {
+                styled(ui, runs, self, Some(range))
+            }
+        } else {
+            self.draw(ui, runs, plain)
+        };
+        let id = response.id();
+        let rect = response.rect();
+        if let Some(range) = mark
+            && let Some(flash) = &mut selection.flash
+            && !matches!(flash.reveal, Reveal::Done)
+        {
+            // The first response can still refer to the layout before set_top_row.
+            if matches!(flash.reveal, Reveal::Row) {
+                flash.reveal = Reveal::Paragraph;
+            } else if rect.h > 0. {
+                flash.reveal = Reveal::Done;
+                let mut y = rect.y;
+                let first = range.start + flash.text.chars().next().map_or(0, char::len_utf8);
+                if range.start > 0
+                    && rect.h > 4. * self.style.line as f32
+                    && let Some(Hit::Line(offset)) = self.replay(
+                        (ui.theme(), ui.scale_factor()),
+                        selection,
+                        rect,
+                        (runs, plain),
+                        Probe::Line(first),
+                    )
+                {
+                    y += offset;
+                }
+                selection.reveal_y = Some(y);
+            }
+            ui.request_repaint();
+        }
         if response.hovered() && !ui.input().down && !self.mono {
             self.link_tooltip(ui, selection, &response, runs);
         }
         if !selection.enabled {
             return link;
         }
-        let id = response.id();
-        let rect = response.rect();
         let input = ui.input();
         if response.pressed()
             && input.pressed
@@ -136,7 +246,7 @@ impl Label {
             let end = (x - rect.x, y - rect.y);
             let line = self.style.line as f32;
             if (end.0 - start.0).hypot(end.1 - start.1) >= 3.
-                && let Some(Hit::Quote(text)) = self.replay(
+                && let Some(Hit::Quote(text, offset)) = self.replay(
                     (ui.theme(), ui.scale_factor()),
                     selection,
                     rect,
@@ -150,6 +260,7 @@ impl Label {
                 selection.popup = Some(Popup {
                     id,
                     text,
+                    position: (paragraph, offset),
                     anchor: Rect::new(x, y, 0., line),
                     panel: Rect::default(),
                 });
@@ -183,7 +294,7 @@ impl Label {
                 });
             popup.panel = panel.rect();
             if clicked {
-                selection.picked = selection.popup.take().map(|p| p.text);
+                selection.picked = selection.popup.take().map(|p| (p.text, p.position));
             }
         }
         link
@@ -251,6 +362,7 @@ impl Label {
             rect: Rect,
             start: (f32, f32),
             target: Option<String>,
+            height: f32,
         }
         impl cpui::App for Paragraph {
             fn ui(&mut self, ui: &mut Ui) {
@@ -262,7 +374,8 @@ impl Label {
                     .h(self.rect.h)
                     .font(d::CHAT_FONT)
                     .children(|ui| {
-                        let (link, _) = self.label.draw(ui, &self.runs, &self.plain);
+                        let (link, response) = self.label.draw(ui, &self.runs, &self.plain);
+                        self.height = response.rect().h;
                         if let Some(span) = link {
                             self.target = span.link.clone();
                         }
@@ -285,10 +398,33 @@ impl Label {
             rect,
             start: match probe {
                 Probe::Link(point) | Probe::Drag(point, _) => point,
+                Probe::Line(_) => (0., 0.),
             },
             target: None,
+            height: 0.,
         };
         let mut ctx = cpui::Context::new(theme);
+        if let Probe::Line(mut offset) = probe {
+            // Measure through the first quoted character at the current wrap width.
+            if runs.is_empty() {
+                app.plain.truncate(offset);
+            } else {
+                for (i, run) in runs.iter().enumerate() {
+                    let len = run.display().len();
+                    if offset <= len {
+                        app.runs.truncate(i + 1);
+                        if !run.image {
+                            app.runs[i].text.truncate(offset);
+                        }
+                        break;
+                    }
+                    offset -= len;
+                }
+            }
+            ctx.frame(&mut surface, &mut app);
+            ctx.frame(&mut surface, &mut app);
+            return Some(Hit::Line((app.height - self.style.line as f32).max(0.)));
+        }
         ctx.input.pointer = Some((2., 2.));
         ctx.frame(&mut surface, &mut app);
         ctx.input.pressed = true;
@@ -303,12 +439,28 @@ impl Label {
         ctx.input.pointer = Some((2. + end.0 - start.0, 2. + end.1 - start.1));
         ctx.input.keys.push(Key::Copy);
         let mut text = ctx.frame(&mut surface, &mut app).clipboard?;
+        // Extend the same drag to the beginning to disambiguate repeated text.
+        ctx.input.pointer = Some((-rect.w, -rect.h));
+        ctx.input.keys.push(Key::Copy);
+        let mut prefix = ctx
+            .frame(&mut surface, &mut app)
+            .clipboard
+            .unwrap_or_default();
         // Keep the display font's private glyphs out of quoted messages.
         for icon in runs.iter().filter_map(|s| s.icon) {
-            if text.contains(icon) {
-                text = text.replace(&format!("{icon}\u{a0}"), "").replace(icon, "");
+            for s in [&mut text, &mut prefix] {
+                if s.contains(icon) {
+                    *s = s.replace(&format!("{icon}\u{a0}"), "").replace(icon, "");
+                }
             }
         }
-        Some(Hit::Quote(text))
+        let line = self.style.line as f32;
+        let backwards = ((end.1 / line).floor(), end.0) < ((start.1 / line).floor(), start.0);
+        let offset = if backwards {
+            prefix.len().saturating_sub(text.len())
+        } else {
+            prefix.len()
+        };
+        Some(Hit::Quote(text, offset))
     }
 }

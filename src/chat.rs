@@ -2,6 +2,7 @@ pub(crate) mod commands;
 pub(crate) mod completion;
 mod controls;
 pub(crate) mod questions;
+mod quotes;
 mod recall;
 pub(crate) mod resume;
 mod review;
@@ -36,6 +37,7 @@ struct CachedDocument {
 #[derive(Default)]
 pub struct Chat {
     cache: HashMap<(String, String), CachedDocument>,
+    jump: Option<quotes::Jump>,
     pub(super) media: crate::media::Media,
     input: Option<Response>,
     editor: String,
@@ -52,7 +54,7 @@ fn quote_row(
     quote: &str,
     expanded: bool,
     action: impl FnOnce(&mut Ui) -> bool,
-) -> bool {
+) -> (bool, bool) {
     let accent = ui.theme().accent;
     ui.row()
         .w_fill()
@@ -74,29 +76,56 @@ fn quote_row(
             let label = ui.text(text).type_style(d::LABEL).w_fill().muted();
             let preview = if expanded { label } else { label.truncate() }
                 .selectable()
+                .aria_description(tr!("jump-to-quote"))
                 .response();
-            if !expanded && preview.hovered() {
-                ui.tooltip(&preview, quote.chars().take(320).collect::<String>());
+            if preview.hovered() {
+                let hint = tr!("jump-to-quote");
+                if expanded {
+                    ui.tooltip(&preview, hint);
+                } else {
+                    ui.tooltip(
+                        &preview,
+                        format!("{}\n{hint}", quote.chars().take(320).collect::<String>()),
+                    );
+                }
             }
-            action(ui)
+            // Dragging across the preview should still select text without navigating.
+            let pointer = ui.pointer();
+            let pressed = ui.input().pressed && preview.pressed();
+            let start = ui.local_mut(
+                ("quote-press", preview.id()),
+                || None,
+                |start| {
+                    if pressed {
+                        *start = pointer;
+                    }
+                    *start
+                },
+            );
+            let dragged = start
+                .zip(pointer)
+                .is_some_and(|((x, y), (a, b))| (x - a).hypot(y - b) >= 3.);
+            (crate::click(ui, &preview) && !dragged, action(ui))
         })
 }
 
-fn sent_quote(ui: &mut Ui, quote: &str) {
+fn sent_quote(ui: &mut Ui, quote: &str) -> bool {
     let expanded = ui.local("quote-expanded", || false);
     let font = cpui::Font::new(d::CHAT_FONT, d::LABEL.size as f32);
     let width = ui.available_width() - (QUOTE_BAR_WIDTH + space::SM) as f32;
     let clipped = quote.contains('\n') || ui.font_system().measure(font, quote) > width;
-    if quote_row(ui, quote, expanded, |ui| {
+    let (jump, toggle) = quote_row(ui, quote, expanded, |ui| {
         if expanded {
             icon(ui, I::ChevronUp, tr!("collapse-quote"))
         } else {
             clipped && icon(ui, I::ChevronDown, tr!("expand-quote"))
         }
-    }) {
+    });
+    if toggle {
         ui.local_mut("quote-expanded", || false, |v| *v = !expanded);
         ui.request_repaint();
     }
+    jump
 }
 
 fn composer_button(
@@ -692,7 +721,7 @@ impl Chat {
                 .children_with_response(|ui| {
                     self.media.draft(ui, m, modal);
                     if delegating || m.quotes.contains_key(&key) {
-                        tasks::context(ui, m, model_error.filter(|_| delegating));
+                        tasks::context(ui, m, model_error.filter(|_| delegating), &mut self.jump);
                     }
                     let quoted = m.quotes.contains_key(&key);
                     let has_input = m.files.get(&m.file_key()).is_some_and(|f| !f.is_empty());
@@ -1099,6 +1128,7 @@ impl Chat {
                                                         },
                                                     );
                                                 }
+                                                self.media.selection.message(&item.id);
                                                 self.media.selection.enabled = can_quote
                                                     && matches!(
                                                         item.kind,
@@ -1120,10 +1150,14 @@ impl Chat {
                                                     event = Some(click);
                                                 }
                                                 self.media.selection.enabled = false;
-                                                if let Some(text) =
+                                                if let Some((text, position)) =
                                                     self.media.selection.picked.take()
                                                 {
-                                                    quote = Some((item.id.clone(), text));
+                                                    let source = crate::state::QuoteSource {
+                                                        item: item.id.clone(),
+                                                        position: Some(position),
+                                                    };
+                                                    quote = Some((source, text));
                                                 }
                                                 if item.kind == Kind::Assistant
                                                     && item.state == State::Done
@@ -1137,10 +1171,12 @@ impl Chat {
                                                             .status
                                                             .get(item.id.as_str())
                                                             .copied(),
+                                                        self.media.selection.prompt(),
                                                     )
                                                 {
                                                     event = Some(reply);
                                                 }
+                                                self.media.selection.message("");
                                             }
                                             steps::Row::Stopped(_) => {
                                                 ui.text(tr!("stopped"))
@@ -1252,7 +1288,14 @@ impl Chat {
             m.prefs.read.insert(key.into(), seq);
             m.prefs.save();
         }
-        if history {
+        if let Some(y) = self.media.selection.reveal_y.take()
+            && let Some(viewport) = ui.scroll_viewport(&list)
+        {
+            let offset = ui.scroll_offset(&list) + y - viewport.y - viewport.h * 0.35;
+            ui.set_scroll_offset(&list, offset.max(0.));
+        }
+        let loading_quote = self.locate_quote(ui, m, &rows, &list);
+        if history || loading_quote {
             m.history();
         }
         m.watch_tasks(visible);
@@ -1314,8 +1357,17 @@ impl Chat {
                             .py(space::SM)
                             .gap(space::XS)
                             .children_with_response(|ui| {
-                                if let Some(parts) = replies.messages.get(item.id.as_str()) {
-                                    questions::sent(ui, parts, body_size, &mut self.media);
+                                if let Some((card, parts)) = replies.messages.get(item.id.as_str())
+                                {
+                                    if let Some(prompt) =
+                                        questions::sent(ui, parts, body_size, &mut self.media)
+                                    {
+                                        self.jump = Some(quotes::Jump::direct(
+                                            &item.session,
+                                            (*card).into(),
+                                            prompt,
+                                        ));
+                                    }
                                 } else {
                                     self.document(ui, item, body_size);
                                 }

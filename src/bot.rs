@@ -279,8 +279,8 @@ impl Panel {
             self.push(ui, Page::Confirm);
         } else if launch == Launch::Use && !m.prefs.selected.is_empty() {
             let key = m.prefs.selected.clone();
-            if let Some(quote) = self.quote.take() {
-                m.quotes.insert(key.clone(), quote);
+            if let Some((id, text)) = self.quote.take() {
+                m.quotes.insert(key.clone(), (id.as_str().into(), text));
             }
             let target = crate::state::Delegation { bot };
             let cwd = target.cwd(&m.prefs.folder).to_owned();

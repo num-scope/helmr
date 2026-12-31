@@ -20,6 +20,22 @@ enum SendSource {
     InlineAnswer(String),
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct QuoteSource {
+    pub item: String,
+    // Selectable paragraph and byte offset in its rendered text, independent of line wraps.
+    pub position: Option<(usize, usize)>,
+}
+
+impl From<&str> for QuoteSource {
+    fn from(item: &str) -> Self {
+        Self {
+            item: item.into(),
+            position: None,
+        }
+    }
+}
+
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
@@ -53,6 +69,8 @@ pub struct Prefs {
     pub(crate) task_links: HashMap<String, TaskLink>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub(crate) model_changes: HashMap<String, HashMap<String, crate::models::SelectionChange>>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) quote_sources: HashMap<String, HashMap<String, QuoteSource>>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub(crate) deliveries: HashMap<String, delegation::Delivery>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -188,7 +206,7 @@ pub struct Model {
     pub providers: Vec<String>,
     pub agents: crate::settings::agents::Detection,
     pub drafts: HashMap<String, String>,
-    pub(crate) quotes: HashMap<String, (String, String)>,
+    pub(crate) quotes: HashMap<String, (QuoteSource, String)>,
     pub skill_aliases: HashMap<String, crate::chat::completion::SkillAliases>,
     pub files: HashMap<String, Vec<String>>,
     pub answers: crate::chat::questions::Answers,
@@ -715,6 +733,7 @@ impl Model {
         self.answers.clear(session, None);
         self.pending_changes.remove(session);
         let had_changes = self.prefs.model_changes.remove(session).is_some();
+        let had_quotes = self.prefs.quote_sources.remove(session).is_some();
         self.pending.remove(session);
         self.delegates.remove(session);
         self.quotes.remove(session);
@@ -736,6 +755,7 @@ impl Model {
         };
         if self.summaries.remove(session).is_none() && !active {
             if had_changes
+                || had_quotes
                 || running
                 || deliveries != self.prefs.deliveries.len()
                 || before != self.prefs.task_links.len()
@@ -1252,12 +1272,17 @@ impl Model {
                                         }
                                         SendSource::Composer { text, compact } => (text, compact),
                                     };
-                                    if !compact
+                                    let started = !compact
                                         && receipt["queued"] != true
-                                        && receipt["steering"] != true
-                                    {
+                                        && receipt["steering"] != true;
+                                    if started {
                                         self.options.remove(&key);
-                                        if let Some(id) = receipt["item_id"].as_str()
+                                    }
+                                    self.files.remove(&key);
+                                    let quote = self.quotes.remove(&key);
+                                    if let Some(id) = receipt["item_id"].as_str() {
+                                        let mut changed = false;
+                                        if started
                                             && let Some(change) = self.pending_changes.remove(&key)
                                         {
                                             self.prefs
@@ -1265,11 +1290,20 @@ impl Model {
                                                 .entry(key.clone())
                                                 .or_default()
                                                 .insert(id.to_owned(), change);
+                                            changed = true;
+                                        }
+                                        if let Some((source, _)) = quote {
+                                            self.prefs
+                                                .quote_sources
+                                                .entry(key.clone())
+                                                .or_default()
+                                                .insert(id.to_owned(), source);
+                                            changed = true;
+                                        }
+                                        if changed {
                                             self.prefs.save();
                                         }
                                     }
-                                    self.files.remove(&key);
-                                    self.quotes.remove(&key);
                                     if self.drafts.get(&key) == Some(&text) {
                                         self.drafts.remove(&key);
                                         self.skill_aliases.remove(&key);
