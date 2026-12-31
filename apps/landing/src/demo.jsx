@@ -14,7 +14,7 @@ import { Conversation } from "./conversation.jsx";
 const examples = Object.fromEntries(featured.map(s => [s.key, s]));
 const models = {
   Codex: ["GPT-5.4", "GPT-5.4 mini"],
-  Claude: ["Claude Sonnet 4.6", "Claude Opus 4.6"],
+  "Claude Code": ["Claude Sonnet", "Claude Opus", "Claude Haiku", "Claude Fable"],
   Pi: ["Claude Sonnet 4.6", "GPT-5.4"],
   Grok: ["Grok Build"],
 };
@@ -34,14 +34,15 @@ function session(id, project, agent = "Codex") {
   if (sample) turns.at(-1).sample = sample;
   return {
     id, project, agent, model: models[agent][0], title: titles[id] ?? t.newChatTitle,
-    draft: "", effort: "High", permission: t.acceptEdits, turns,
+    draft: "", effort: "High", permission: agent === "Claude Code" ? t.onRequest : t.acceptEdits, turns,
     status: sample?.status ?? (id === "report" ? "completed" : "idle"), queue: sample?.queue?.map(q => q.text) ?? [],
   };
 }
 
 function Mark({ chat, model = false }) {
+  const icon = chat.agent === "Claude Code" ? "claude" : chat.agent.toLowerCase();
   const src = model && chat.agent === "Codex" ? openai :
-    !model && !chat.turns.length ? "/assets/helmr.svg" : `/assets/${chat.agent.toLowerCase()}.webp`;
+    !model && !chat.turns.length ? "/assets/helmr.svg" : `/assets/${icon}.webp`;
   return <img class="agent" alt={chat.agent} src={src}/>;
 }
 function Status({ status }) {
@@ -135,13 +136,19 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
         <Picker label={t.files} options={files} choose={insert}><Paperclip/></Picker>
         <Picker label={t.model} value={chat.model}
           options={Object.entries(models).flatMap(([agent, list]) => list.map(m => agent + " · " + m))}
-          choose={name => { const [agent, model] = name.split(" · "); update({ agent, model }); }}>
+          choose={name => {
+            const [agent, model] = name.split(" · ");
+            const permission = agent === chat.agent ? chat.permission : agent === "Claude Code" ? t.onRequest : t.acceptEdits;
+            update({ agent, model, permission });
+          }}>
           <Mark chat={chat} model/>
         </Picker>
         <Picker label={t.effort} value={chat.effort} options={["Low", "Medium", "High", "Extra High"]}
           choose={effort => update({ effort })}><Zap/></Picker>
         {chat.agent !== "Pi" && <Picker label={t.permissions} value={chat.permission}
-          options={[t.readOnly, t.acceptEdits, t.fullAccess]} choose={permission => update({ permission })}>
+          options={chat.agent === "Claude Code"
+            ? [t.onRequest, t.readOnly, t.plan, t.acceptEdits, t.autoApprove, t.denyPrompts, t.fullAccess, t.useConfig]
+            : [t.readOnly, t.acceptEdits, t.fullAccess]} choose={permission => update({ permission })}>
           {chat.permission === t.acceptEdits ? <Pencil/> : <ShieldCheck/>}
         </Picker>}
         <div class="spacer"/>
