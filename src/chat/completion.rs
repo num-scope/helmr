@@ -221,6 +221,15 @@ impl Model {
         }
         if !token.files {
             let source = agent_source(self).ok_or(tr!("select-a-model-first"))?;
+            // Read-only Claude sessions disable slash commands, including project skills.
+            if matches!(&source, CompletionSource::Agent { provider, .. } if provider == "claude")
+                && self.delegate_target().is_none()
+                && self
+                    .composer_settings(self.composer_model())
+                    .is_some_and(|s| s.permission_mode.as_deref() == Some("read-only"))
+            {
+                return Err("");
+            }
             self.fetch_candidates(source, opened);
             return Ok((self.completions.commands.as_ref().unwrap(), false));
         }
@@ -964,6 +973,7 @@ fn fuzzy_files_and_selected_skills_keep_their_original_values() {
     assert_eq!(files[0].hits, [4, 7, 8, 10]);
     for (agent, invocation) in [
         ("codex", "$audit"),
+        ("claude", "/audit"),
         ("pi", "/skill:audit"),
         ("grok", "/audit"),
     ] {

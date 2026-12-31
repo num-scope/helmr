@@ -112,6 +112,8 @@ fn label(value: &str) -> &str {
         "auto-review" => tr!("auto"),
         "danger-full-access" => tr!("full-access"),
         "on-request" => tr!("on-request"),
+        "plan" => tr!("plan"),
+        "dont-ask" => tr!("claude-dont-ask"),
         "always-approve" => tr!("always-approve"),
         "auto" => tr!("auto-approve"),
         _ => value,
@@ -147,9 +149,14 @@ fn picker(
 
 fn permission_info<'a>(provider: &str, mode: &'a str) -> (I, &'a str, &'static str) {
     let (icon, description) = match mode {
-        "read-only" if provider == "pi" => {
+        "read-only" if matches!(provider, "pi" | "claude") => {
             return (I::Eye, tr!("read-only"), tr!("pi-read-only-hint"));
         }
+        "plan" => (I::Checklist, tr!("claude-plan-hint")),
+        "dont-ask" => (I::Shield, tr!("claude-dont-ask-hint")),
+        "workspace-write" if provider == "claude" => (I::Edit, tr!("claude-edits-hint")),
+        "auto" if provider == "claude" => (I::ShieldCheck, tr!("claude-auto-hint")),
+        "danger-full-access" if provider == "claude" => (I::Unlock, tr!("claude-bypass-hint")),
         "on-request" if provider == "pi" => (I::UserCheck, tr!("pi-on-request-hint")),
         "danger-full-access" if provider == "pi" => (I::Unlock, tr!("pi-full-access-hint")),
         "pi-native" => (I::Shield, tr!("pi-native-hint")),
@@ -271,7 +278,7 @@ impl Controls {
         } else {
             name.into()
         };
-        let mark = logo(current.as_ref().map_or(name, |o| &o.id), dark);
+        let mark = logo(&provider, current.as_ref().map_or(name, |o| &o.id), dark);
         let trigger = d::composer_button(ui, short, mark, |btn| {
             btn.aria_label(tr!("current-model", name = name))
                 .disabled(!can_change || bound)
@@ -581,6 +588,10 @@ impl Controls {
                             .font_semibold();
                         ui.text(if danger == "pi-native" {
                             tr!("pi-native-confirmation")
+                        } else if provider == "claude" && danger == "auto" {
+                            tr!("claude-auto-confirmation")
+                        } else if provider == "claude" && danger == "native" {
+                            tr!("claude-native-confirmation")
                         } else if danger == "auto" {
                             tr!("grok-auto-confirmation")
                         } else if danger == "always-approve" {
@@ -614,10 +625,10 @@ impl Controls {
                                 && m.prefs.settings.chat.permission(provider, modes).as_ref()
                                     != Some(&next));
                         if changed
-                            && matches!(
+                            && (matches!(
                                 next.as_str(),
                                 "danger-full-access" | "always-approve" | "auto" | "pi-native"
-                            )
+                            ) || (provider == "claude" && next == "native"))
                         {
                             self.confirm = Some((key.clone(), next));
                         } else {
@@ -890,7 +901,11 @@ fn model_row(
                     .gap(space::SM)
                     .children(|ui| {
                         let theme = ui.theme();
-                        agent::draw(ui, logo(&model.id, theme.is_dark()), theme.muted_foreground);
+                        agent::draw(
+                            ui,
+                            logo(agent, &model.id, theme.is_dark()),
+                            theme.muted_foreground,
+                        );
                         ui.text(&model.name)
                             .w_fill()
                             .truncate()

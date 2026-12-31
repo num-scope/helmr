@@ -851,7 +851,7 @@ impl Chat {
                 .into();
             }
         }
-        if ty == "pi" {
+        if matches!(ty, "pi" | "claude") {
             let path = i.meta["path"].as_str().unwrap_or_default();
             let action = match activity {
                 "read" => tr!("read"),
@@ -1045,8 +1045,10 @@ impl Chat {
                             || (ty.is_empty() && i.kind == Kind::ToolCall)
                         {
                             Code::Command
-                        } else if matches!(ty, "pi" | "acp" | "mcpToolCall" | "dynamicToolCall")
-                            && i.meta["call_id"].is_string()
+                        } else if matches!(
+                            ty,
+                            "pi" | "claude" | "acp" | "mcpToolCall" | "dynamicToolCall"
+                        ) && i.meta["call_id"].is_string()
                         {
                             Code::Arguments
                         } else {

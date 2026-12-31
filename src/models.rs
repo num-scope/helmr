@@ -48,8 +48,8 @@ impl ChatDefaults {
     }
 
     pub fn permission(&self, provider: &str, modes: &[String]) -> Option<String> {
-        // Pi's native tools can write and run commands without asking.
-        let default = if provider == "pi" {
+        // Native settings may permit edits and commands without asking.
+        let default = if matches!(provider, "pi" | "claude") {
             "on-request"
         } else {
             "native"
@@ -383,7 +383,10 @@ fn matches_choice(choice: &Preset, model: &ModelOption) -> bool {
     }
 }
 
-pub fn logo(model: &str, dark: bool) -> cpui::IconSource {
+pub fn logo(provider: &str, model: &str, dark: bool) -> cpui::IconSource {
+    if provider == "claude" {
+        return agent::icon(provider, dark);
+    }
     let id = model
         .rsplit('/')
         .next()
@@ -492,7 +495,7 @@ pub fn list(ui: &mut Ui, catalog: Option<&Catalog>, choice: &mut Preset, search:
                 ),
                 |ui| {
                     ui.menu_item(&model.name)
-                        .icon(logo(&model.id, dark))
+                        .icon(logo(&choice.provider, &model.id, dark))
                         .checked(active)
                         .aria_description(&model.id)
                         .clicked()

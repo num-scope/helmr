@@ -306,7 +306,7 @@ impl Form {
                     &bot.model,
                     bot.model_source.as_ref(),
                 ),
-                crate::models::logo(&bot.model, t.is_dark()),
+                crate::models::logo(&bot.provider, &bot.model, t.is_dark()),
             )
         } else if bot.provider.is_empty() {
             (tr!("select-an-agent-first").to_owned(), I::Layers.into())

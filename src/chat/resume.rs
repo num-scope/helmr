@@ -172,7 +172,7 @@ impl Model {
     pub(super) fn can_browse_history(&self) -> bool {
         self.completions.native_history
             && matches!(completion::agent_source(self), Some(CompletionSource::Agent{provider,..})
-            if matches!(provider.as_str(),"codex"|"pi"|"grok") && self.capabilities.get(&provider).is_some_and(|c|c.resume))
+            if self.capabilities.get(&provider).is_some_and(|c|c.resume))
     }
 
     pub(super) fn open_history(&mut self, ui: &mut Ui, query: String) {
@@ -241,9 +241,8 @@ impl Model {
             ui.close_dialog(DIALOG);
             return true;
         }
-        let codex = p.provider == "codex";
         let root = self.prefs.workspace.root(&p.folder);
-        let repo = codex
+        let repo = matches!(p.provider.as_str(), "codex" | "claude")
             && self
                 .prefs
                 .workspace

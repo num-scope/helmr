@@ -5,8 +5,9 @@ use helmr_protocol::Command;
 use serde::Deserialize;
 use std::collections::HashMap;
 
-pub(crate) const GUIDES: [(&str, &str); 3] = [
+pub(crate) const GUIDES: [(&str, &str); 4] = [
     ("codex", "https://developers.openai.com/codex/cli/"),
+    ("claude", "https://code.claude.com/docs/en/quickstart"),
     ("pi", "https://pi.dev/"),
     ("grok", "https://docs.grok.com/build/overview"),
 ];
@@ -144,6 +145,9 @@ fn agent_row(ui: &mut Ui, m: &mut Model, id: &'static str, guide: &str) {
     let label = provider_name(id);
     let info = m.agents.details.get(id).cloned().unwrap_or_default();
     let installed = m.providers.iter().any(|agent| agent == id);
+    // A compatible Core includes every supported driver, even if the CLI is missing.
+    let needs_core =
+        !installed && !m.agents.details.is_empty() && !m.agents.details.contains_key(id);
     let expanded = m.agents.editing.as_ref().is_some_and(|edit| edit.0 == id);
     ui.row()
         .w_fill()
@@ -161,7 +165,9 @@ fn agent_row(ui: &mut Ui, m: &mut Model, id: &'static str, guide: &str) {
                             .type_style(d::CAPTION);
                     }
                 });
-                let subtitle = if installed {
+                let subtitle = if needs_core {
+                    tr!("agent-needs-core")
+                } else if installed {
                     info.path.as_deref().unwrap_or(tr!("agent-detected"))
                 } else if info.custom.is_some() {
                     tr!("agent-missing-override")
@@ -190,7 +196,8 @@ fn agent_row(ui: &mut Ui, m: &mut Model, id: &'static str, guide: &str) {
             {
                 crate::media::Media::default().follow(ui, guide);
             }
-            if m.agents.supported == Some(true)
+            if !needs_core
+                && m.agents.supported == Some(true)
                 && ui
                     .button(tr!("agent-path-for", agent = label))
                     .small()
