@@ -55,7 +55,7 @@ pub(super) mod client {
                     .send(Update::Reply(Box::new(command), reply))
                     .is_ok();
             }
-            if matches!(command, Command::Send { .. }) {
+            if matches!(command, Command::Send { .. } | Command::CancelQueued { .. }) {
                 self.message.replace(Some(command));
                 return self.accept_sends;
             }
@@ -496,6 +496,82 @@ fn composer_recall_preserves_draft_and_selection() {
     ctx.input.push_shortcut(Shortcut::new('c').ctrl());
     ctx.frame(&mut surface, &mut app);
     assert!(app.desktop.model.as_ref().unwrap().drafts["demo"].is_empty());
+}
+
+#[test]
+fn editing_a_queue_entry_waits_for_withdrawal_and_sends_a_new_follow_up() {
+    use helmr_protocol::{Command, Response};
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"status":"working","steer":true,"queue":[
+                {"id":"first","text":"检查搜索","attachments":["/tmp/search.txt"]},
+                {"id":"second","text":"更新文档"}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let m = app.desktop.model.as_mut().unwrap();
+    m.client.accept_sends = true;
+    m.drafts.insert("demo".into(), "草稿".into());
+    m.edit_queued(m.timelines["demo"].queue[0].clone());
+    assert!(m.client.message.take().is_none());
+    assert_eq!(m.drafts.remove("demo").unwrap(), "草稿");
+
+    for ok in [false, true] {
+        m.edit_queued(m.timelines["demo"].queue[0].clone());
+        let cmd = m.client.message.take().unwrap();
+        assert!(matches!(&cmd, Command::CancelQueued { item_id, .. } if item_id == "first"));
+        assert!(!m.has_content("demo"));
+        if ok {
+            m.client
+                .replies
+                .send(client::Update::Event(
+                    "queue.removed".into(),
+                    json!({"session":"demo","seq":1001,"item_id":"first"}),
+                ))
+                .unwrap();
+        }
+        m.client
+            .replies
+            .send(client::Update::Reply(
+                Box::new(cmd),
+                Response {
+                    id: Value::Null,
+                    ok,
+                    result: ok.then(|| json!({"item_id":"first"})),
+                    error: None,
+                },
+            ))
+            .unwrap();
+        m.poll();
+        assert_eq!(m.has_content("demo"), ok);
+        assert!(m.pending.is_empty());
+    }
+    assert_eq!(m.timelines["demo"].queue[0].id, "second");
+    assert_eq!(m.drafts["demo"], "检查搜索");
+    assert_eq!(m.files["demo"], ["/tmp/search.txt"]);
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    for _ in 0..3 {
+        ctx.frame(&mut surface, &mut app);
+    }
+    ctx.input.text.push_str("结果");
+    ctx.frame(&mut surface, &mut app);
+    ctx.input
+        .push_shortcut(cpui::Shortcut::new(cpui::Key::Enter));
+    ctx.frame(&mut surface, &mut app);
+    let cmd = app
+        .desktop
+        .model
+        .as_ref()
+        .unwrap()
+        .client
+        .message
+        .take()
+        .unwrap();
+    assert!(matches!(cmd, Command::Send { mode, text, attachments, .. }
+        if mode == "queue" && text == "检查搜索结果" && attachments == ["/tmp/search.txt"]));
 }
 
 #[test]
