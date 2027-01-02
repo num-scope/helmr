@@ -49,7 +49,7 @@ impl ChatDefaults {
 
     pub fn permission(&self, provider: &str, modes: &[String]) -> Option<String> {
         // Native settings may permit edits and commands without asking.
-        let default = if matches!(provider, "pi" | "claude") {
+        let default = if matches!(provider, "pi" | "claude" | "antigravity") {
             "on-request"
         } else {
             "native"
@@ -403,7 +403,11 @@ pub fn logo(provider: &str, model: &str, dark: bool) -> cpui::IconSource {
         ["claude", "deepseek", "minimax", "grok", "qwen"]
             .into_iter()
             .find(|name| id.starts_with(name))
-            .unwrap_or("")
+            .unwrap_or(if provider == "antigravity" {
+                provider
+            } else {
+                ""
+            })
     };
     agent::icon(family, dark)
 }

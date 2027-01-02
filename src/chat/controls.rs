@@ -152,6 +152,9 @@ fn permission_info<'a>(provider: &str, mode: &'a str) -> (I, &'a str, &'static s
         "read-only" if matches!(provider, "pi" | "claude") => {
             return (I::Eye, tr!("read-only"), tr!("pi-read-only-hint"));
         }
+        "plan" if provider == "antigravity" => (I::Checklist, tr!("antigravity-plan-hint")),
+        "workspace-write" if provider == "antigravity" => (I::Edit, tr!("antigravity-edits-hint")),
+        "auto" if provider == "antigravity" => (I::ShieldCheck, tr!("antigravity-auto-hint")),
         "plan" => (I::Checklist, tr!("claude-plan-hint")),
         "dont-ask" => (I::Shield, tr!("claude-dont-ask-hint")),
         "workspace-write" if provider == "claude" => (I::Edit, tr!("claude-edits-hint")),
@@ -592,6 +595,10 @@ impl Controls {
                             tr!("claude-auto-confirmation")
                         } else if provider == "claude" && danger == "native" {
                             tr!("claude-native-confirmation")
+                        } else if provider == "antigravity" && danger == "auto" {
+                            tr!("antigravity-auto-confirmation")
+                        } else if provider == "antigravity" && danger == "native" {
+                            tr!("antigravity-native-confirmation")
                         } else if danger == "auto" {
                             tr!("grok-auto-confirmation")
                         } else if danger == "always-approve" {
@@ -628,7 +635,8 @@ impl Controls {
                             && (matches!(
                                 next.as_str(),
                                 "danger-full-access" | "always-approve" | "auto" | "pi-native"
-                            ) || (provider == "claude" && next == "native"))
+                            ) || (matches!(provider, "claude" | "antigravity")
+                                && next == "native"))
                         {
                             self.confirm = Some((key.clone(), next));
                         } else {
@@ -765,8 +773,10 @@ impl Controls {
             {
                 continue;
             }
-            let matches_agent =
-                agent.contains(&query) || provider_name(agent).to_lowercase().contains(&query);
+            let matches_agent = agent.contains(&query)
+                || provider_name(agent).to_lowercase().contains(&query)
+                || (agent == "antigravity"
+                    && ("反重力".contains(&query) || "agy".contains(&query)));
             let Some(catalog) = m.catalog(agent, &m.prefs.folder) else {
                 show_mock |= agent == "fake"
                     && !favorites

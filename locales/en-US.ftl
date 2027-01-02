@@ -350,6 +350,9 @@ auto-review-hint = Allow workspace edits. Codex reviews other permissions.
 full-access-hint = Unrestricted files, network and commands
 on-request-hint = Ask when a tool requests permission
 grok-auto-hint = Grok assesses risk and asks when needed
+antigravity-plan-hint = Plan the task before taking action
+antigravity-edits-hint = Automatically approve workspace file edits
+antigravity-auto-hint = Allow edits and safe commands. Ask about risky actions.
 always-approve-hint = Approve all tool calls without asking
 use-configuration-hint = Use agent settings, which may grant full access
 host-permissions-hint = Use agent permissions on the execution host
@@ -372,6 +375,8 @@ permissions = Permissions
 allow-mode = Allow { $mode }?
 pi-native-confirmation = Pi may reuse previous tools and load extensions or MCP servers. It may edit files or run commands without asking.
 grok-auto-confirmation = Grok assesses tool use and asks for confirmation when needed.
+antigravity-auto-confirmation = Antigravity can edit files and run safe commands automatically. This mode requires a supported account and terminal sandbox.
+antigravity-native-confirmation = Antigravity will use the host’s mode and permission rules, which may allow edits and commands without asking.
 claude-auto-confirmation = Claude Code can approve edits and commands automatically. Availability depends on the model and your organization’s settings.
 claude-native-confirmation = Claude Code will use the host’s permission settings, which may allow edits and commands without asking.
 always-approve-confirmation = All tool calls will be approved automatically.
@@ -1140,7 +1145,7 @@ worktree-drafts = Handle unsent drafts in this worktree first.
 
 ## Agent settings
 agent-settings = Agents
-agent-search-terms = cli agents codex claude code anthropic pi grok version command executable binary path install detect
+agent-search-terms = cli agents codex claude code anthropic antigravity agy google gemini pi grok version command executable binary path install detect
 agent-settings-hint = Switches affect model selection for new chats only. Install and sign in to each agent in a terminal on this host.
 agent-upgrade-hint = Update Core on this host to see versions and configure paths.
 checking-agents = Checking agents

@@ -21,6 +21,7 @@ pub fn icon(provider: &str, dark: bool) -> IconSource {
         "minimax" => logo!("light-minimax-color.png"),
         "qwen" => logo!("light-qwen-color.png"),
         "codex" => logo!("codex.png"),
+        "antigravity" => logo!("antigravity.png"),
         "grok" if dark => logo!("grok-dark.png"),
         "grok" => logo!("grok-light.png"),
         "pi" if dark => logo!("pi-dark.png"),

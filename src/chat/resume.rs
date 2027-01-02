@@ -242,7 +242,7 @@ impl Model {
             return true;
         }
         let root = self.prefs.workspace.root(&p.folder);
-        let repo = matches!(p.provider.as_str(), "codex" | "claude")
+        let repo = matches!(p.provider.as_str(), "codex" | "claude" | "antigravity")
             && self
                 .prefs
                 .workspace

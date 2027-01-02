@@ -338,6 +338,9 @@ auto-review-hint = 可修改工作区，由 Codex 审核额外权限
 full-access-hint = 文件和网络访问不受限，命令免审批
 on-request-hint = 工具请求权限时，由你确认
 grok-auto-hint = 由 Grok 评估风险，必要时询问你
+antigravity-plan-hint = 先规划任务，再执行操作
+antigravity-edits-hint = 自动批准工作区内的文件编辑
+antigravity-auto-hint = 自动批准编辑和安全命令，高风险操作需审批
 always-approve-hint = 批准所有工具调用，不再询问
 use-configuration-hint = 沿用智能体配置，可能包含完全访问
 host-permissions-hint = 使用执行主机上的智能体权限配置
@@ -360,6 +363,8 @@ permissions = 权限控制
 allow-mode = 允许{ $mode }？
 pi-native-confirmation = Pi 可能沿用历史工具并加载扩展或 MCP，修改文件和执行命令时可能不再询问。
 grok-auto-confirmation = 由 Grok 自动判断工具调用风险，并在需要时请求确认。
+antigravity-auto-confirmation = Antigravity 可自动编辑文件和执行安全命令。此模式需要账号和主机沙箱支持。
+antigravity-native-confirmation = Antigravity 将沿用执行主机上的模式和权限规则，可能无需确认即可修改文件或执行命令。
 claude-auto-confirmation = Claude Code 可自动批准文件修改和命令执行。此模式是否可用取决于模型和组织设置。
 claude-native-confirmation = Claude Code 将沿用执行主机上的权限设置，可能无需确认即可修改文件或执行命令。
 always-approve-confirmation = 所有工具调用都会自动获批。
@@ -1077,7 +1082,7 @@ worktree-drafts = 此工作树有未发送的草稿，请先处理草稿。
 
 ## Agent settings
 agent-settings = 智能体
-agent-search-terms = 智能体 cli agent codex claude code anthropic pi grok 版本 命令 路径 程序 安装 检测
+agent-search-terms = 智能体 cli agent codex claude code anthropic antigravity 反重力 agy google gemini pi grok 版本 命令 路径 程序 安装 检测
 agent-settings-hint = 开关只影响新对话的模型选择。请在对应主机的终端中安装并登录智能体。
 agent-upgrade-hint = 更新此主机的 Core 后即可查看版本和配置路径。
 checking-agents = 正在检测智能体

@@ -5,9 +5,13 @@ use helmr_protocol::Command;
 use serde::Deserialize;
 use std::collections::HashMap;
 
-pub(crate) const GUIDES: [(&str, &str); 4] = [
+pub(crate) const GUIDES: [(&str, &str); 5] = [
     ("codex", "https://developers.openai.com/codex/cli/"),
     ("claude", "https://code.claude.com/docs/en/quickstart"),
+    (
+        "antigravity",
+        "https://antigravity.google/docs/ide/extensions/acp/",
+    ),
     ("pi", "https://pi.dev/"),
     ("grok", "https://docs.grok.com/build/overview"),
 ];

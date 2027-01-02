@@ -168,6 +168,7 @@ fn provider_name(id: &str) -> &str {
     match id {
         "codex" => "Codex",
         "claude" | "claude-code" => "Claude Code",
+        "antigravity" => "Antigravity",
         "pi" => "Pi",
         "grok" => "Grok",
         "fake" => "Fake",
