@@ -349,6 +349,7 @@ fn chat_panel(
                                 }
                                 if ui.button(tr!("start-personal-chat")).ghost().clicked() {
                                     nav.select_view(m, workspace::View::Chats);
+                                    m.open_chats();
                                 }
                             }
                         });
@@ -530,7 +531,7 @@ impl Desktop {
                 self.nav.quick.open(ui);
             }
             if actions::pressed(ui, m, 0) {
-                m.new_chat();
+                m.new_sidebar_chat();
             }
             if actions::pressed(ui, m, 2) {
                 m.prefs.collapsed = !m.prefs.collapsed;

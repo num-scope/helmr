@@ -138,11 +138,13 @@ impl Rail {
             .gap(space::XS)
             .children(|ui| {
                 let label = filters[self.filter];
-                let trigger = sidebar::Selector::Filter.button(
-                    ui,
-                    label,
-                    Some(&tr!("filter-bots-filter", filter = label)),
-                );
+                let trigger = ui.row().w_fill().children(|ui| {
+                    sidebar::Selector::Filter.button(
+                        ui,
+                        label,
+                        Some(&tr!("filter-bots-filter", filter = label)),
+                    )
+                });
                 ui.dropdown_menu(&trigger).children(|ui| {
                     for (index, label) in filters.iter().enumerate() {
                         if index == 1 {
@@ -159,6 +161,13 @@ impl Rail {
                         }
                     }
                 });
+                if icon(ui, I::Layers, tr!("browse-bot-templates")) {
+                    selected = Some(Intent::Templates);
+                }
+                if crate::sized_icon_button(ui, I::Plus, tr!("new-bot"), space::XL, None).clicked()
+                {
+                    selected = Some(Intent::Edit(Preset::default()));
+                }
             });
         let mut ordered: Vec<_> = m
             .bots

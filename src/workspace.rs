@@ -183,6 +183,17 @@ impl Workspace {
         self.all_spaces || project.space == self.active_space
     }
 
+    fn preferred_checkout(&self) -> Option<&str> {
+        let project = self
+            .last_project
+            .get(&self.active_space)
+            .and_then(|path| self.get(path))
+            .filter(|p| p.space == self.active_space)
+            .or_else(|| self.root_projects().find(|p| self.includes(p)))?;
+        let root = &project.folder;
+        Some(self.last_tree.get(root).unwrap_or(root))
+    }
+
     // Keep the original project records so a Git scan can undo the grouping
     // without losing an imported folder's color, pin or space.
     pub fn root_projects(&self) -> impl Iterator<Item = &Project> {
@@ -322,6 +333,15 @@ impl Prefs {
         self.in_chat || !self.folder.is_empty()
     }
 
+    // The sidebar can show a different group from the open tabs.
+    pub(crate) fn sidebar_chat_group(&self) -> Option<&str> {
+        match (self.collapsed, self.settings.view) {
+            (false, View::Chats) => Some(""),
+            (false, View::Spaces) if self.in_chat => self.workspace.preferred_checkout(),
+            _ => self.can_compose().then(|| self.tab_group()),
+        }
+    }
+
     pub fn includes_tab(&self, s: &Summary) -> bool {
         if self.in_chat {
             s.chat
@@ -374,6 +394,20 @@ impl Model {
                 .insert(w.active_space.clone(), self.prefs.folder.clone());
         }
     }
+
+    pub(crate) fn new_sidebar_chat(&mut self) {
+        if self.pending.contains("") {
+            return;
+        }
+        match self.prefs.sidebar_chat_group() {
+            None => return,
+            Some("") => self.prefs.in_chat = true,
+            Some(folder) if self.prefs.in_chat => self.remember_folder(folder.to_owned()),
+            Some(_) => {}
+        }
+        self.new_chat();
+    }
+
     pub fn open_chats(&mut self) {
         if self.pending.contains("") || self.prefs.in_chat {
             return;
@@ -468,14 +502,8 @@ impl Model {
             self.prefs.save();
             return;
         }
-        let last = w
-            .last_project
-            .get(&w.active_space)
-            .and_then(|path| w.get(path))
-            .filter(|s| s.space == w.active_space);
-        if let Some(s) = last.or_else(|| w.root_projects().find(|s| w.includes(s))) {
-            let folder = s.folder.clone();
-            self.open_project(folder);
+        if let Some(folder) = w.preferred_checkout().map(str::to_owned) {
+            self.open_checkout(folder);
         } else {
             self.remember_folder(String::new());
             self.select(String::new());

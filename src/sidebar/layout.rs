@@ -74,26 +74,6 @@ impl Navigation {
         });
     }
 
-    pub(super) fn view_actions(&mut self, ui: &mut Ui, m: &mut Model) {
-        match m.prefs.settings.view {
-            View::Bots
-                if m.online
-                    && m.bots_enabled
-                    && m.prefs.settings.show_bots
-                    && !m.bots.is_empty() =>
-            {
-                if icon(ui, I::Layers, tr!("browse-bot-templates")) {
-                    m.bot_pick = Some(crate::bot::Intent::Templates);
-                }
-                if crate::sized_icon_button(ui, I::Plus, tr!("new-bot"), space::XL, None).clicked()
-                {
-                    m.bot_pick = Some(crate::bot::Intent::Edit(Default::default()));
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn view_menu(&mut self, ui: &mut Ui, m: &mut Model, compact: bool) {
         let view = m.prefs.settings.view;
         let label = if compact { "" } else { view.name() };
@@ -154,7 +134,7 @@ impl Navigation {
         let narrow = ui.available_width() < 230.;
         let compact = rail || narrow;
         let actions = if rail {
-            ui.column().w_fill().gap(space::XS)
+            ui.column().fill().gap(space::XS)
         } else {
             ui.row()
                 .w_fill()
@@ -164,14 +144,20 @@ impl Navigation {
         actions.items_center().children(|ui| {
             let can_start = view != View::Agents || has_agents;
             if rail {
-                if view != View::Spaces && can_start && new_chat_button(ui, m) {
-                    m.new_chat();
-                }
                 self.search_control(ui, m);
+                for item in [View::Spaces, View::Chats, View::Bots] {
+                    let current = view == item;
+                    if page(ui, item, current, item.name()) && !current {
+                        self.select_view(m, item);
+                    }
+                }
+                if view != View::Spaces && can_start && new_chat_button(ui, m) {
+                    m.new_sidebar_chat();
+                }
             } else {
                 self.view_menu(ui, m, narrow);
-                ui.spacer();
             }
+            ui.spacer();
             if blocked != 0 {
                 let mut warn = ui.theme();
                 warn.foreground = ink(ui, 0);
@@ -213,16 +199,43 @@ impl Navigation {
             if !rail {
                 self.search_control(ui, m);
                 if can_start && self.compose_actions(ui, m) {
-                    m.new_chat();
-                }
-            } else {
-                for item in [View::Spaces, View::Chats, View::Bots] {
-                    let current = view == item;
-                    if page(ui, item, current, item.name()) && !current {
-                        self.select_view(m, item);
-                    }
+                    m.new_sidebar_chat();
                 }
             }
         });
+    }
+}
+
+#[test]
+fn activity_buttons_accept_clicks_on_the_icon_and_padding() {
+    struct Button(View, bool);
+    impl cpui::App for Button {
+        fn ui(&mut self, ui: &mut Ui) {
+            self.1 |= page(ui, self.0, false, self.0.name());
+        }
+    }
+
+    let size = d::ROW as f32;
+    let center = size / 2.;
+    let edge = size - 2.;
+    let mut screen = cpui::Offscreen::new(size, size, 1.).unwrap();
+    for view in [View::Spaces, View::Chats, View::Bots] {
+        let mut app = Button(view, false);
+        let mut ctx = cpui::Context::new(crate::theme(false, 0));
+        ctx.frame(&mut screen, &mut app);
+        for point in [
+            (center, center),
+            (2., center),
+            (edge, center),
+            (center, 2.),
+            (center, edge),
+        ] {
+            ctx.input.pointer = Some(point);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            ctx.frame(&mut screen, &mut app);
+            (ctx.input.released, ctx.input.down) = (true, false);
+            ctx.frame(&mut screen, &mut app);
+            assert!(std::mem::take(&mut app.1), "{view:?} at {point:?}");
+        }
     }
 }

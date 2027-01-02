@@ -295,7 +295,7 @@ impl Selector {
     }
 }
 
-// View icons share a 16 px grid with the other sidebar controls.
+// These 16 px icons sit over buttons and must let pointer events pass through.
 fn view_icon(ui: &mut Ui, view: View) {
     let mut path = Path::new();
     match view {
@@ -305,7 +305,7 @@ fn view_icon(ui: &mut Ui, view: View) {
             }
         }
         View::Chats => {
-            ui.icon(I::MessageSquare).size(d::ICON);
+            d::overlay_icon(ui, I::MessageSquare, d::ICON, ui.theme().foreground);
             return;
         }
         View::Agents => {
@@ -314,9 +314,12 @@ fn view_icon(ui: &mut Ui, view: View) {
             }
         }
         View::Bots => {
-            let mark = d::Glyph::Bot.tinted(ui, ui.theme().foreground);
-            ui.image(&mark).size(d::ICON, d::ICON);
-            return;
+            // Match the outline of assets/bot.svg on the passive canvas.
+            path.rounded_rect(cpui::Rect::new(2.5, 4.5, 11., 9.), 2.5);
+            path.move_to(8., 4.5).line_to(8., 1.5).line_to(6., 1.5);
+            for x in [1., 5.75, 10.25, 15.] {
+                path.move_to(x, 8.).line_to(x, 10.);
+            }
         }
     }
     ui.canvas(d::ICON, d::ICON)
@@ -344,19 +347,19 @@ pub(crate) fn empty_view_icon(ui: &mut Ui, view: View) {
 
 fn new_chat_button(ui: &mut Ui, m: &Model) -> bool {
     let key = crate::actions::key(&m.prefs.settings, 0);
-    let empty = !m.prefs.can_compose();
-    let hint = if m.prefs.in_chat {
+    let group = m.prefs.sidebar_chat_group();
+    let hint = if group == Some("") {
         tr!("new-personal-chat-shortcut", key = key)
     } else {
         tr!("new-chat-shortcut", key = key)
     };
-    let label = if empty {
+    let label = if group.is_none() {
         tr!("select-a-project-first")
     } else {
         hint.as_str()
     };
     ui.row()
-        .disabled(empty)
+        .disabled(group.is_none())
         .children(|ui| d::Glyph::Compose.button(ui, label))
 }
 
@@ -834,12 +837,11 @@ impl Navigation {
                 .drag_window()
                 .justify_end()
                 .items_center()
-                .children(|ui| {
-                    self.view_actions(ui, m);
-                    self.sidebar_controls(ui, m);
-                });
+                .children(|ui| self.sidebar_controls(ui, m));
             if rail {
-                ui.row().fill().gap(space::MD).children(|ui| {
+                // Center the 1 px separator without changing the width of the view panel.
+                let gap = (space::MD - 1) as f32 / 2.;
+                ui.row().fill().gap(gap).children(|ui| {
                     ui.column()
                         .w(d::ROW)
                         .h_fill()
@@ -848,10 +850,10 @@ impl Navigation {
                         .items_center()
                         .children(|ui| {
                             self.pages(ui, m, blocked, has_agents);
-                            ui.spacer();
                             self.machines.selector(ui, m, peers);
-                            settings.sidebar_button(ui);
+                            settings.sidebar_buttons(ui, &m.prefs.settings.proxy);
                         });
+                    ui.vertical_separator();
                     ui.column()
                         .fill()
                         .children(|ui| self.view_panel(ui, m, peers));
@@ -867,7 +869,7 @@ impl Navigation {
                     .children(|ui| {
                         self.machines.selector(ui, m, peers);
                         ui.spacer();
-                        settings.sidebar_button(ui);
+                        settings.sidebar_buttons(ui, &m.prefs.settings.proxy);
                     });
             }
         });
@@ -936,24 +938,12 @@ impl Navigation {
     }
 
     pub(crate) fn select_view(&mut self, m: &mut Model, view: View) {
-        if m.pending.contains("") && matches!(view, View::Spaces | View::Chats) {
-            return;
-        }
+        // Browsing another list must leave the active session and its draft alone.
         if view == View::Agents && m.prefs.settings.view != View::Agents {
             self.before_agents = m.prefs.settings.view;
-        } else if view == View::Chats {
-            m.open_chats();
-        } else if view == View::Spaces && m.prefs.in_chat {
-            let w = &m.prefs.workspace;
-            let scope = if w.all_spaces {
-                Scope::All
-            } else {
-                Scope::Space(w.active_space.clone())
-            };
-            m.switch_space(scope);
         }
         m.work.visible = false;
-        m.work.welcome_closed = false;
+        m.work.welcome_closed = !m.compose_key().is_empty();
         m.prefs.settings.view = view;
         self.reveal_selection();
         m.prefs.collapsed = false;

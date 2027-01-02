@@ -119,62 +119,24 @@ fn shortcut(ui: &mut Ui, name: &str, host: Option<&str>, icon: impl FnOnce(&mut 
     })
 }
 
-fn heading(ui: &mut Ui, count: usize) {
-    ui.row()
-        .w_fill()
-        .h(d::SMALL_CONTROL)
-        .pl(d::SIDEBAR_ICON_INSET)
-        .gap(space::SM)
-        .items_center()
-        .children(|ui| {
-            ui.text(tr!("sidebar-projects"))
-                .type_style(d::CAPTION)
-                .font_medium()
-                .muted();
-            ui.text(count)
-                .aria_label(tr!("project-count", count = count))
-                .type_style(d::CAPTION)
-                .muted();
-        });
-}
-
 pub(super) fn show(
     ui: &mut Ui,
     m: &Model,
     peers: &Peers,
-    current_count: usize,
     mut current_projects: impl FnMut(&mut Ui),
 ) -> Option<Jump> {
     let settings = &m.prefs.settings;
-    let multiple = !settings.hosts.is_empty();
-    let grouped = multiple && settings.group_by_host;
-    let flat = multiple && !grouped;
-    let mut jump = None;
-    if !multiple {
-        heading(ui, current_count);
+    if settings.hosts.is_empty() {
         current_projects(ui);
         return None;
     }
-    let hosts: Vec<_> = machines::hosts(m)
-        .map(|host| {
-            let current = host == m.prefs.host;
-            let model = if current { Some(m) } else { peers.get(host) };
-            let projects = model
-                .filter(|p| !current && p.online)
-                .map(|p| p.prefs.workspace.visible_projects())
-                .unwrap_or_default();
-            (host, current, model, projects)
-        })
-        .collect();
-    if flat {
-        heading(
-            ui,
-            current_count + hosts.iter().map(|h| h.3.len()).sum::<usize>(),
-        );
-    }
-    for (index, (host, current, model, projects)) in hosts.into_iter().enumerate() {
+    let grouped = settings.group_by_host;
+    let mut jump = None;
+    for (index, host) in machines::hosts(m).enumerate() {
+        let current = host == m.prefs.host;
+        let model = if current { Some(m) } else { peers.get(host) };
         ui.key(("host", host), |ui| {
-            if grouped || (flat && model.is_none_or(|p| !p.online)) {
+            if grouped || model.is_none_or(|p| !p.online) {
                 if index > 0 && grouped {
                     ui.row().h(space::MD).children(|_| {});
                 }
@@ -214,22 +176,12 @@ pub(super) fn show(
                     jump = Some(Jump::Host(host.into()));
                 }
             }
-            if grouped && (current || model.is_some_and(|p| p.online)) {
-                heading(
-                    ui,
-                    if current {
-                        current_count
-                    } else {
-                        projects.len()
-                    },
-                );
-            }
             if current {
                 current_projects(ui);
-            } else {
-                for project in projects {
+            } else if let Some(peer) = model.filter(|p| p.online) {
+                for project in peer.prefs.workspace.visible_projects() {
                     ui.key(&project.folder, |ui| {
-                        if shortcut(ui, project.name(), flat.then_some(host), |ui| {
+                        if shortcut(ui, project.name(), (!grouped).then_some(host), |ui| {
                             let tint = if settings.colors {
                                 color(project.color)
                             } else {
