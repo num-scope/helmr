@@ -38,13 +38,14 @@ impl Picker {
     pub(super) fn row(
         &mut self,
         ui: &mut Ui,
+        search: &mut super::Search,
         label: &str,
         reset: &str,
         saved: &mut String,
         fonts: impl FnOnce(&str) -> cpui::FontSet,
     ) {
         self.load(ui);
-        super::row(ui, label, |ui| {
+        search.row(ui, label, |ui| {
             if self.options.is_empty() {
                 d::spinner(ui, d::ICON, tr!("loading"));
                 return;

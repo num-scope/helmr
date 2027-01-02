@@ -1,4 +1,4 @@
-use super::{Ui, block, hint, row, switch};
+use super::{Search, Ui, block, hint, switch};
 use crate::proxy::{Mode, Settings};
 
 pub(super) struct Form {
@@ -14,10 +14,10 @@ impl Form {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, saved: &mut Settings) {
+    pub fn show(&mut self, ui: &mut Ui, saved: &mut Settings, search: &mut Search) {
         let draft = &mut self.draft;
         block(ui, |ui| {
-            row(ui, tr!("proxy-mode"), |ui| {
+            search.row(ui, tr!("proxy-mode"), |ui| {
                 ui.select(
                     &mut draft.mode,
                     &[
@@ -35,14 +35,14 @@ impl Form {
             }
             let width = (ui.available_width() * 0.62).min(320.);
             ui.separator();
-            row(ui, tr!("proxy-server"), |ui| {
+            search.row(ui, tr!("proxy-server"), |ui| {
                 ui.text_input(&mut draft.server)
                     .placeholder("http://127.0.0.1:7890")
                     .aria_label(tr!("proxy-server"))
                     .w(width);
             });
             ui.separator();
-            row(ui, tr!("proxy-auth"), |ui| {
+            search.row(ui, tr!("proxy-auth"), |ui| {
                 switch(ui, &mut draft.auth, tr!("proxy-auth"));
             });
             if !draft.auth {
@@ -50,13 +50,13 @@ impl Form {
                 return;
             }
             ui.separator();
-            row(ui, tr!("proxy-username"), |ui| {
+            search.row(ui, tr!("proxy-username"), |ui| {
                 ui.text_input(&mut draft.username)
                     .aria_label(tr!("proxy-username"))
                     .w(width);
             });
             ui.separator();
-            row(ui, tr!("proxy-password"), |ui| {
+            search.row(ui, tr!("proxy-password"), |ui| {
                 ui.text_input(&mut self.password)
                     .password()
                     .revealable()

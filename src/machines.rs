@@ -188,7 +188,13 @@ impl Panel {
         });
     }
 
-    pub fn manage(&mut self, ui: &mut Ui, m: &mut Model, peers: &Peers) {
+    pub fn manage(
+        &mut self,
+        ui: &mut Ui,
+        m: &mut Model,
+        peers: &Peers,
+        search: &mut settings::Search,
+    ) {
         let t = ui.theme();
         let mut switch = None;
         let in_settings = ui.window() == settings::window();
@@ -217,6 +223,7 @@ impl Panel {
                         .gap(space::MD)
                         .items_center()
                         .children(|ui| {
+                            search.mark(ui, &[name(h), &detail]);
                             ui.icon(glyph(h))
                                 .size(d::SEND_ICON)
                                 .text_color(t.muted_foreground);
@@ -309,6 +316,7 @@ impl Panel {
             .mt(if in_settings { space::MD } else { 0 })
             .justify_end()
             .children(|ui| {
+                search.mark(ui, &[tr!("add-host")]);
                 if ui
                     .button(tr!("add-host"))
                     .icon(I::Plus)
@@ -431,7 +439,7 @@ impl Panel {
     pub fn dialogs(&mut self, ui: &mut Ui, m: &mut Model, peers: &Peers) {
         ui.dialog(MANAGE)
             .title(tr!("manage-hosts"))
-            .children(|ui| self.manage(ui, m, peers));
+            .children(|ui| self.manage(ui, m, peers, &mut settings::Search::default()));
         if let Some(Some(host)) = ui
             .dialog(ADD)
             .title(tr!("add-host"))

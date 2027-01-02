@@ -4,7 +4,9 @@ use cpui::{Appearance, Color, Key, KeyCode, Options, Place, Shortcut, Theme, Ui,
 pub(crate) mod agents;
 mod fonts;
 mod network;
+mod search;
 mod sidebar;
+pub(crate) use search::Search;
 
 #[derive(Default, PartialEq, Eq, Hash, Clone, Copy)]
 enum Section {
@@ -58,9 +60,7 @@ impl Section {
             Self::Updates => {
                 tr!("updates-search-terms")
             }
-            Self::Appearance => {
-                tr!("appearance-search-terms")
-            }
+            Self::Appearance => return search::appearance_target(query).is_some(),
             Self::Keys => {
                 tr!("shortcuts-search-terms")
             }
@@ -121,38 +121,55 @@ pub(crate) fn block(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         .children(body);
 }
 
-fn row(ui: &mut Ui, title: &str, control: impl FnOnce(&mut Ui)) {
-    ui.row()
-        .w_fill()
-        .h(d::SETTINGS_ROW)
-        .gap(space::SM)
-        .items_center()
-        .children(|ui| {
-            ui.text(title).w_fill().type_style(d::CONTROL);
-            control(ui);
-        });
-}
-
-pub(crate) fn detail_row(ui: &mut Ui, title: &str, detail: &str, controls: impl FnOnce(&mut Ui)) {
-    let inset = if ui.window_size().1 < 500.0 {
-        space::XS
-    } else {
-        space::SM
-    };
-    ui.row()
-        .w_fill()
-        .py(inset)
-        .gap(space::MD)
-        .items_center()
-        .children(|ui| {
-            ui.column().w_fill().gap(space::XS).children(|ui| {
-                ui.text(title).type_style(d::CONTROL);
-                if !detail.is_empty() {
-                    ui.text(detail).w_fill().type_style(d::LABEL).muted();
-                }
+impl Search {
+    fn row(&mut self, ui: &mut Ui, title: &str, control: impl FnOnce(&mut Ui)) {
+        ui.row()
+            .w_fill()
+            .h(d::SETTINGS_ROW)
+            .gap(space::SM)
+            .items_center()
+            .children(|ui| {
+                self.mark(ui, &[title]);
+                ui.text(title).w_fill().type_style(d::CONTROL);
+                control(ui);
             });
-            controls(ui);
+    }
+
+    pub(crate) fn detail_row(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        detail: &str,
+        controls: impl FnOnce(&mut Ui),
+    ) {
+        let inset = if ui.window_size().1 < 500.0 {
+            space::XS
+        } else {
+            space::SM
+        };
+        ui.row()
+            .w_fill()
+            .py(inset)
+            .gap(space::MD)
+            .items_center()
+            .children(|ui| {
+                self.mark(ui, &[title, detail]);
+                ui.column().w_fill().gap(space::XS).children(|ui| {
+                    ui.text(title).type_style(d::CONTROL);
+                    if !detail.is_empty() {
+                        ui.text(detail).w_fill().type_style(d::LABEL).muted();
+                    }
+                });
+                controls(ui);
+            });
+    }
+
+    pub(crate) fn heading(&mut self, ui: &mut Ui, title: &str) {
+        ui.row().w_fill().mt(space::XL).children(|ui| {
+            self.mark(ui, &[title]);
+            ui.text(title).font_semibold().type_style(d::CONTROL);
         });
+    }
 }
 
 fn switch(ui: &mut Ui, on: &mut bool, label: &str) {
@@ -170,14 +187,11 @@ fn switch(ui: &mut Ui, on: &mut bool, label: &str) {
     });
 }
 
-pub(crate) fn heading(ui: &mut Ui, title: &str) {
-    ui.row().w_fill().pt(space::XL).children(|ui| {
-        ui.text(title).font_semibold().type_style(d::CONTROL);
-    });
-}
-
 impl Panel {
-    pub fn sidebar_button(&mut self, ui: &mut Ui) {
+    pub fn sidebar_buttons(&mut self, ui: &mut Ui, proxy: &crate::proxy::Settings) {
+        ui.key("desktop-update", |ui| {
+            self.updates.sidebar_button(ui, proxy)
+        });
         if !icon(ui, I::Gear, tr!("settings")) {
             return;
         }
@@ -446,6 +460,7 @@ impl Panel {
             if self.section != Section::Network {
                 self.network = None;
             }
+            let mut search = Search::new(ui, self.section, &self.query);
             ui.key(self.section, |ui| {
                 ui.scroll().fill().children(|ui| {
                     crate::motion::page(ui, "section")
@@ -472,12 +487,12 @@ impl Panel {
                                 ui.text(title).font_semibold().type_style(d::CONTROL);
                             }
                             match self.section {
-                                Section::General => general(ui, m),
+                                Section::General => general(ui, m, &mut search),
                                 Section::Network => {
                                     let proxy = &mut m.prefs.settings.proxy;
                                     self.network
                                         .get_or_insert_with(|| network::Form::new(proxy))
-                                        .show(ui, proxy);
+                                        .show(ui, proxy, &mut search);
                                 }
                                 Section::Updates => {
                                     let local = if m.prefs.host.is_empty() {
@@ -490,20 +505,23 @@ impl Panel {
                                         ui,
                                         version.as_deref(),
                                         &m.prefs.settings.proxy,
+                                        &mut search,
                                     );
                                 }
-                                Section::Appearance => appearance(ui, m, &mut self.fonts),
-                                Section::Keys => self.shortcuts(ui, m),
-                                Section::Alerts => alerts(ui, m, notifications),
-                                Section::Machines => nav.machines.manage(ui, m, peers),
+                                Section::Appearance => {
+                                    appearance(ui, m, &mut self.fonts, &mut search)
+                                }
+                                Section::Keys => self.shortcuts(ui, m, &mut search),
+                                Section::Alerts => alerts(ui, m, notifications, &mut search),
+                                Section::Machines => nav.machines.manage(ui, m, peers, &mut search),
                                 Section::Agents => {
                                     let entering = self.agent_host.as_ref() != Some(&m.prefs.host);
                                     if entering {
                                         self.agent_host = Some(m.prefs.host.clone());
                                     }
-                                    agents::show(ui, m, entering);
+                                    agents::show(ui, m, entering, &mut search);
                                 }
-                                Section::Bots => bots(ui, m),
+                                Section::Bots => bots(ui, m, &mut search),
                             }
                         });
                 });
@@ -512,8 +530,8 @@ impl Panel {
     }
 }
 
-fn bots(ui: &mut Ui, m: &mut Model) {
-    detail_row(
+fn bots(ui: &mut Ui, m: &mut Model, search: &mut Search) {
+    search.detail_row(
         ui,
         tr!("enable-host-bots"),
         tr!("disable-bots-hint"),
@@ -539,7 +557,7 @@ fn bots(ui: &mut Ui, m: &mut Model) {
         hint(ui, &m.bot_error);
     }
     if m.bots_enabled {
-        row(ui, tr!("show-bots-hint"), |ui| {
+        search.row(ui, tr!("show-bots-hint"), |ui| {
             switch(ui, &mut m.prefs.settings.show_bots, tr!("show-bots"));
         });
     }
@@ -569,13 +587,13 @@ pub(crate) fn segmented_theme(mut t: Theme) -> Theme {
     t
 }
 
-fn general(ui: &mut Ui, m: &mut Model) {
+fn general(ui: &mut Ui, m: &mut Model, search: &mut Search) {
     block(ui, |ui| {
-        row(ui, tr!("language"), |ui| {
+        search.row(ui, tr!("language"), |ui| {
             language_picker(ui, &mut m.prefs.settings.language);
         });
     });
-    heading(ui, tr!("chat"));
+    search.heading(ui, tr!("chat"));
     block(ui, |ui| {
         ui.with_theme(segmented_theme(ui.theme()), |ui| {
             let detail = if m.prefs.settings.steer_followups {
@@ -583,7 +601,7 @@ fn general(ui: &mut Ui, m: &mut Model) {
             } else {
                 tr!("queue-description")
             };
-            detail_row(ui, tr!("follow-up-behavior"), detail, |ui| {
+            search.detail_row(ui, tr!("follow-up-behavior"), detail, |ui| {
                 ui.segmented(&mut m.prefs.settings.steer_followups)
                     .small()
                     .children(|g| {
@@ -593,7 +611,7 @@ fn general(ui: &mut Ui, m: &mut Model) {
             });
         });
     });
-    heading(ui, tr!("chat-folder"));
+    search.heading(ui, tr!("chat-folder"));
     block(ui, |ui| {
         let before = m.prefs.chat_root.clone();
         let remote = !m.prefs.host.is_empty();
@@ -657,11 +675,11 @@ fn general(ui: &mut Ui, m: &mut Model) {
             m.prefs.save();
         }
     });
-    heading(ui, tr!("external-editor"));
+    search.heading(ui, tr!("external-editor"));
     let editor = &mut m.prefs.settings.editor;
     use crate::editor::Kind;
     block(ui, |ui| {
-        detail_row(ui, tr!("open-with"), tr!("editor-hint"), |ui| {
+        search.detail_row(ui, tr!("open-with"), tr!("editor-hint"), |ui| {
             ui.select(&mut editor.kind, &Kind::ALL.map(|kind| (kind, kind.name())))
                 .w(170)
                 .aria_label(tr!("external-editor"));
@@ -678,12 +696,36 @@ fn accent_pair(t: Theme) -> (Color, Color) {
     (Color::hex(light), Color::hex(dark))
 }
 
+// A standard button has a fixed height. Size the focus and hit area to the preview instead.
+fn preview_button(ui: &mut Ui, label: &str, description: &str, radius: i32) -> cpui::Response {
+    use cpui::{Key, Sizing};
+    let hit = ui
+        .canvas(Sizing::FILL, Sizing::FILL)
+        .rounded(radius)
+        .keys(&[Key::Enter, Key::Space])
+        .aria_role(cpui::accesskit::Role::Button)
+        .aria_label(label)
+        .aria_description(description)
+        .paint(|_| {});
+    if hit.hovered() {
+        ui.set_cursor(cpui::CursorIcon::Pointer);
+    }
+    hit
+}
+
+fn preview_clicked(ui: &Ui, hit: &cpui::Response) -> bool {
+    hit.clicked()
+        || ui.key_pressed_on(hit, cpui::Key::Enter)
+        || ui.key_pressed_on(hit, cpui::Key::Space)
+}
+
 fn theme_preview(
     ui: &mut Ui,
     label: &str,
     selected: bool,
     night: Option<bool>,
     height: i32,
+    search: &mut Search,
 ) -> bool {
     let t = ui.theme();
     let dark = night.unwrap_or_else(|| t.is_dark());
@@ -692,17 +734,23 @@ fn theme_preview(
     let ink = Color::hex(if dark { 0xf2f3f5 } else { 0x34363b });
     let (light, dark_accent) = accent_pair(t);
     let accent = if dark { dark_accent } else { light };
-    ui.column()
-        .w_fill()
-        .gap(space::XS)
-        .items_center()
-        .children(|ui| {
-            let (hit, frame) = ui.stack().w_fill().h(height).children_with_response(|ui| {
-                let hit = ui.button("").aria_label(label).w_fill().ghost().response();
+    ui.stack().w_fill().children(|ui| {
+        let description = if selected {
+            tr!("sidebar-selected")
+        } else {
+            ""
+        };
+        let hit = preview_button(ui, label, description, radius::ROW);
+        ui.column()
+            .w_fill()
+            .gap(space::XS)
+            .items_center()
+            .children(|ui| {
                 let focus = crate::motion::state(ui, "selected", selected);
                 let hover = crate::motion::state(ui, "hover", hit.hovered());
                 ui.column()
-                    .fill()
+                    .w_fill()
+                    .h(height)
                     .p(space::XS)
                     .rounded(radius::ROW)
                     .bg(t.accent.alpha(0.08 * focus))
@@ -800,36 +848,35 @@ fn theme_preview(
                                     });
                             });
                     });
-                hit.clicked()
-            });
-            let (_, r) = ui
-                .row()
-                .w_fill()
-                .h(d::SMALL_CONTROL)
-                .justify_center()
-                .items_center()
-                .gap(space::XS)
-                .children_with_response(|ui| {
-                    if selected {
-                        ui.icon(I::Check).size(d::STATUS_ICON).text_color(t.accent);
-                    }
-                    ui.text(label).type_style(d::LABEL).text_color(if selected {
-                        t.accent
-                    } else {
-                        t.muted_foreground
+                ui.row()
+                    .w_fill()
+                    .h(d::SMALL_CONTROL)
+                    .justify_center()
+                    .items_center()
+                    .gap(space::XS)
+                    .children(|ui| {
+                        if selected {
+                            ui.icon(I::Check).size(d::STATUS_ICON).text_color(t.accent);
+                        }
+                        ui.text(label).type_style(d::LABEL).text_color(if selected {
+                            t.accent
+                        } else {
+                            t.muted_foreground
+                        });
                     });
-                });
-            hit || crate::click(ui, &frame) || crate::click(ui, &r)
-        })
+            });
+        search.mark(ui, &[label]);
+        preview_clicked(ui, &hit)
+    })
 }
 
-fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
+fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker, search: &mut Search) {
     let width = (ui.available_width() - (2 * space::MD) as f32) / 3.;
     let height =
         ((width * 10. / 16.).round() as i32).clamp(d::THEME_PREVIEW_MIN, d::THEME_PREVIEW_MAX);
     ui.row()
         .w_fill()
-        .pt(space::MD)
+        .mt(space::MD)
         .gap(space::MD)
         .children(|ui| {
             for (mode, label) in [
@@ -837,7 +884,7 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
                 (Some(false), tr!("light")),
                 (Some(true), tr!("dark")),
             ] {
-                if theme_preview(ui, label, m.prefs.dark == mode, mode, height) {
+                if theme_preview(ui, label, m.prefs.dark == mode, mode, height, search) {
                     m.prefs.dark = mode;
                     ui.set_appearance(match mode {
                         Some(true) => Appearance::Dark,
@@ -846,10 +893,11 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
                     });
                 }
             }
+            search.mark(ui, &[tr!("theme-and-colors")]);
         });
     let s = &mut m.prefs.settings;
     block(ui, |ui| {
-        row(ui, tr!("accent-color"), |ui| {
+        search.row(ui, tr!("accent-color"), |ui| {
             for (i, &(name, light, dark)) in crate::accents().iter().enumerate() {
                 let t = ui.theme();
                 let focus = crate::motion::state(ui, ("accent", i), i == s.accent);
@@ -874,11 +922,11 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
             }
         });
         ui.separator();
-        row(ui, tr!("show-project-colors"), |ui| {
+        search.row(ui, tr!("show-project-colors"), |ui| {
             switch(ui, &mut s.colors, tr!("show-project-colors"));
         });
         ui.separator();
-        row(ui, tr!("reduce-motion"), |ui| {
+        search.row(ui, tr!("reduce-motion"), |ui| {
             ui.with_theme(segmented_theme(ui.theme()), |ui| {
                 ui.segmented(&mut s.reduce_motion)
                     .small()
@@ -891,15 +939,16 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
             });
         });
     });
-    sidebar::options(ui, s);
-    heading(ui, tr!("layout-and-text"));
+    sidebar::options(ui, s, search);
+    search.heading(ui, tr!("layout-and-text"));
     block(ui, |ui| {
-        row(ui, tr!("full-width"), |ui| {
+        search.row(ui, tr!("full-width"), |ui| {
             switch(ui, &mut s.full_width, tr!("full-width"));
         });
         ui.separator();
         fonts.row(
             ui,
+            search,
             tr!("interface-font"),
             tr!("reset-interface-font"),
             &mut s.ui_font,
@@ -908,13 +957,14 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
         ui.separator();
         fonts.row(
             ui,
+            search,
             tr!("chat-font"),
             tr!("reset-chat-font"),
             &mut s.chat_font,
             |choice| d::fonts(&s.ui_font, choice),
         );
         ui.separator();
-        row(ui, tr!("chat-font-size"), |ui| {
+        search.row(ui, tr!("chat-font-size"), |ui| {
             if icon(ui, I::Minus, tr!("decrease-font-size")) {
                 s.body_size = (s.body_size - 1).max(13);
             }
@@ -932,7 +982,7 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
             }
         });
         ui.separator();
-        row(ui, tr!("interface-zoom"), |ui| {
+        search.row(ui, tr!("interface-zoom"), |ui| {
             let start = s.zoom;
             if icon(ui, I::Minus, tr!("zoom-out")) {
                 s.zoom = s.zoom.saturating_sub(5).max(85);
@@ -957,7 +1007,7 @@ fn hint(ui: &mut Ui, text: &str) {
 }
 
 impl Panel {
-    fn shortcuts(&mut self, ui: &mut Ui, m: &mut Model) {
+    fn shortcuts(&mut self, ui: &mut Ui, m: &mut Model, search: &mut Search) {
         use crate::actions::{BINDINGS, COMPOSER_KEYS, key, key_label};
         let s = &mut m.prefs.settings;
         if let Some(index) = self.recording
@@ -1039,11 +1089,11 @@ impl Panel {
             if composer {
                 ui.text(title).font_semibold().type_style(d::CONTROL);
             } else {
-                heading(ui, title);
+                search.heading(ui, title);
             }
             block(ui, |ui| {
                 if composer {
-                    row(ui, tr!("enter-key"), |ui| {
+                    search.row(ui, tr!("enter-key"), |ui| {
                         ui.with_theme(segmented_theme(ui.theme()), |ui| {
                             ui.segmented(&mut s.command_enter)
                                 .small()
@@ -1065,7 +1115,7 @@ impl Panel {
                     } else {
                         std::slice::from_ref(&i)
                     };
-                    row(ui, &crate::actions::binding_label(s, i), |ui| {
+                    search.row(ui, &crate::actions::binding_label(s, i), |ui| {
                         for &i in keys {
                             if self.recording == Some(i) {
                                 if ui
@@ -1114,7 +1164,8 @@ impl Panel {
                 }
             });
         }
-        ui.row().w_fill().pt(space::LG).children(|ui| {
+        ui.row().w_fill().mt(space::LG).children(|ui| {
+            search.mark(ui, &[tr!("restore-defaults")]);
             if ui
                 .button(tr!("restore-defaults"))
                 .small()
@@ -1131,7 +1182,12 @@ impl Panel {
     }
 }
 
-fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::Center) {
+fn alerts(
+    ui: &mut Ui,
+    m: &mut Model,
+    notifications: &mut crate::notifications::Center,
+    search: &mut Search,
+) {
     use crate::notifications::Preview;
 
     let s = &mut m.prefs.settings;
@@ -1149,7 +1205,7 @@ fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::
             (tr!("bot-task-failed"), &mut s.notify_failed),
             (attention, &mut s.attention),
         ] {
-            row(ui, title, |ui| {
+            search.row(ui, title, |ui| {
                 switch(ui, value, title);
             });
         }
@@ -1157,10 +1213,11 @@ fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::
     let mut status = notifications.feedback(ui);
     ui.row()
         .w_fill()
-        .pt(space::LG)
+        .mt(space::LG)
         .items_center()
         .gap(space::SM)
         .children(|ui| {
+            search.mark(ui, &[tr!("preview-notification")]);
             if ui
                 .button(tr!("preview-notification"))
                 .small()
@@ -1190,7 +1247,7 @@ fn alerts(ui: &mut Ui, m: &mut Model, notifications: &mut crate::notifications::
         });
     if !matches!(status.preview, Preview::Idle) {
         block(ui, |ui| {
-            detail_row(
+            search.detail_row(
                 ui,
                 tr!("notification-preview"),
                 tr!("notification-example"),

@@ -4,6 +4,7 @@ use cpui::Ui;
 use ed25519_dalek::{Signature, VerifyingKey};
 use helmr_client::updates::{Component, Mode};
 use std::{
+    io::{Read, Write},
     path::Path,
     sync::{Arc, OnceLock, mpsc},
     time::{Duration, Instant, SystemTime},
@@ -26,6 +27,7 @@ struct SignedSource {
     key: VerifyingKey,
     agent: ureq::Agent,
     core: Arc<OnceLock<BundledCore>>,
+    wake: cpui::Waker,
 }
 
 #[derive(Clone, serde::Deserialize)]
@@ -117,16 +119,49 @@ impl UpdateSource for SignedSource {
     ) -> Result<(), Error> {
         let url = format!("{}/v{}/{}", self.base, asset.Version, asset.FileName);
         let mut response = self.agent.get(&url).call()?;
-        let mut reader = response.body_mut().with_config().limit(asset.Size).reader();
-        let mut output = std::fs::File::create(file)?;
-        if std::io::copy(&mut reader, &mut output)? != asset.Size {
+        let reader = response.body_mut().with_config().limit(asset.Size).reader();
+        let output = std::fs::File::create(file)?;
+        copy_package(reader, output, asset.Size, |percent| {
+            if let Some(tx) = &progress
+                && tx.send(percent).is_ok()
+            {
+                self.wake.wake();
+            }
+        })
+    }
+}
+
+fn copy_package(
+    mut reader: impl Read,
+    mut output: impl Write,
+    size: u64,
+    mut progress: impl FnMut(i16),
+) -> Result<(), Error> {
+    let mut buf = [0; 64 * 1024];
+    let mut received = 0;
+    let mut last = 0;
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
+        received += n as u64;
+        if received > size {
             return Err(Error::InvalidPackage("unexpected package size".into()));
         }
-        if let Some(tx) = progress {
-            let _ = tx.send(100);
+        output.write_all(&buf[..n])?;
+        let percent = (u128::from(received) * 100 / u128::from(size)) as i16;
+        if percent != last {
+            progress(percent);
+            last = percent;
         }
-        Ok(())
     }
+    if received != size {
+        return Err(Error::InvalidPackage("unexpected package size".into()));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -139,7 +174,8 @@ struct Package {
 
 fn prepare(
     selected: Option<Package>,
-    download: bool,
+    progress: mpsc::Sender<i16>,
+    wake: cpui::Waker,
     proxy: &crate::proxy::Settings,
 ) -> Result<Outcome, &'static str> {
     let key = PUBLIC_KEY
@@ -152,6 +188,7 @@ fn prepare(
         .trim_end_matches('/');
     let core = Arc::new(OnceLock::new());
     let source = SignedSource {
+        wake,
         core: core.clone(),
         base: base.to_owned(),
         agent: ureq::Agent::config_builder()
@@ -162,8 +199,9 @@ fn prepare(
         key,
     };
     let manager = UpdateManager::new(source, None, None).map_err(|_| tr!("enable-updates-hint"))?;
+    let download = selected.is_some();
     let (info, core) = if let Some(package) = selected {
-        // Download the exact signed offer shown in Settings, using the current proxy.
+        // Download the exact signed offer shown to the user, using the current proxy.
         (package.info, package.core)
     } else {
         let status = manager.check_for_updates().map_err(|e| match e {
@@ -178,7 +216,7 @@ fn prepare(
     };
     if download {
         manager
-            .download_updates(&info, None)
+            .download_updates(&info, Some(progress))
             .map_err(|_| tr!("download-failed"))?;
     }
     Ok(Outcome::Checked(Some(Package {
@@ -252,6 +290,8 @@ enum Outcome {
 
 struct Worker {
     action: Action,
+    progress: mpsc::Receiver<i16>,
+    percent: i16,
     result: mpsc::Receiver<Result<Outcome, &'static str>>,
 }
 
@@ -353,7 +393,10 @@ impl Updates {
             return;
         }
         let now = SystemTime::now();
-        if let Some(worker) = &self.worker {
+        if let Some(worker) = &mut self.worker {
+            if let Some(percent) = worker.progress.try_iter().last() {
+                worker.percent = percent;
+            }
             let result = match worker.result.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(_) => Err(tr!("update-interrupted")),
@@ -378,12 +421,16 @@ impl Updates {
                             ui.waker().wake();
                         } else if !new.downloaded && previous.is_none() {
                             self.reminder = None;
-                            if action != Action::Check {
+                            if action == Action::Automatic && self.mode == Mode::Notify {
                                 ui.toast(format!("Helmr {version} {}", tr!("app-available")));
                             }
                         }
                         if new.downloaded || previous != Some(true) {
                             self.package = package;
+                        }
+                        // Keep the offer available for a manual retry if auto-download fails.
+                        if action == Action::Automatic && self.mode == Mode::Auto {
+                            self.start(ui, Action::Download, proxy);
                         }
                     } else {
                         self.reminder = None;
@@ -401,7 +448,7 @@ impl Updates {
                 Ok(Outcome::Restarting) => {}
                 Err(message) => {
                     self.error = Some(message);
-                    if action.installing() {
+                    if action.installing() || action == Action::Download {
                         ui.toast(message);
                     }
                 }
@@ -443,23 +490,48 @@ impl Updates {
         } else {
             None
         };
-        let download =
-            action == Action::Download || action == Action::Automatic && self.mode == Mode::Auto;
         let (tx, result) = mpsc::channel();
-        self.worker = Some(Worker { action, result });
+        let (progress_tx, progress) = mpsc::channel();
+        self.worker = Some(Worker {
+            action,
+            progress,
+            percent: 0,
+            result,
+        });
         self.error = None;
         let proxy = proxy.clone();
         let wake = ui.waker();
+        if action == Action::Download {
+            wake.wake();
+        }
         std::thread::spawn(move || {
             let result = match package {
                 Some(p) if action.installing() => {
                     install(&p, &proxy, action == Action::InstallWithCore)
                 }
-                selected => prepare(selected, download, &proxy),
+                selected => prepare(selected, progress_tx, wake.clone(), &proxy),
             };
             let _ = tx.send(result);
             wake.wake();
         });
+    }
+}
+
+#[test]
+fn download_reports_bytes_written_and_rejects_incomplete_packages() {
+    let data = vec![7u8; 256 * 1024];
+    let mut output = Vec::new();
+    let mut progress = Vec::new();
+    copy_package(&data[..], &mut output, data.len() as u64, |p| {
+        progress.push(p)
+    })
+    .unwrap();
+    assert_eq!(output, data);
+    assert!(progress[0] > 0 && progress[0] < 100);
+    assert!(progress.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(progress.last(), Some(&100));
+    for size in [data.len() - 1, data.len() + 1] {
+        assert!(copy_package(&data[..], std::io::sink(), size as u64, |_| {}).is_err());
     }
 }
 
@@ -469,6 +541,7 @@ fn release_feed_is_bound_to_the_platform_and_content() {
     let key = SigningKey::from_bytes(&[41; 32]);
     let source = SignedSource {
         base: String::new(),
+        wake: cpui::Waker::new(|| {}),
         core: Default::default(),
         agent: ureq::Agent::new_with_defaults(),
         key: key.verifying_key(),

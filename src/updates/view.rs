@@ -2,11 +2,17 @@ use super::{
     Action, Component, DIALOG, ENDPOINT, Mode, PUBLIC_KEY, Ui, Updates, core::Action as CoreAction,
 };
 use crate::design::{self as d, Typography, space};
-use crate::settings::{block, detail_row as row, heading, segmented_theme};
+use crate::settings::{Search, block, segmented_theme};
 use std::time::{Duration, Instant, SystemTime};
 use time::{OffsetDateTime, UtcOffset};
 
-fn mode_row(ui: &mut Ui, component: Component, mode: &mut Mode, enabled: bool) {
+fn mode_row(
+    ui: &mut Ui,
+    component: Component,
+    mode: &mut Mode,
+    enabled: bool,
+    search: &mut Search,
+) {
     let old = *mode;
     let (label, detail) = match component {
         Component::Desktop => (
@@ -32,7 +38,7 @@ fn mode_row(ui: &mut Ui, component: Component, mode: &mut Mode, enabled: bool) {
         ),
     };
     let mut selected = if enabled { old } else { Mode::Off };
-    row(ui, label, detail, |ui| {
+    search.detail_row(ui, label, detail, |ui| {
         ui.with_theme(segmented_theme(ui.theme()), |ui| {
             ui.row().disabled(!enabled).children(|ui| {
                 ui.segmented(&mut selected)
@@ -91,7 +97,77 @@ fn notes(ui: &mut Ui, repo: &str) {
     }
 }
 
+fn download_label(percent: i16) -> String {
+    if percent == 100 {
+        tr!("verifying-download").to_owned()
+    } else {
+        tr!("app-download-progress", percent = percent)
+    }
+}
+
+fn download_progress(ui: &mut Ui, percent: i16) {
+    use cpui::{LineCap, Path, StrokeStyle};
+    use std::f32::consts::{FRAC_PI_2, TAU};
+
+    let label = download_label(percent);
+    let size = d::SMALL_CONTROL;
+    let response = ui
+        .canvas(size, size)
+        .aria_role(cpui::accesskit::Role::ProgressIndicator)
+        .aria_label(&label)
+        .aria_range(percent as f64, 0., 100.)
+        .paint(|p| {
+            let accent = p.theme().accent;
+            let center = (size as f32 / 2., size as f32 / 2.);
+            let stroke = 1.75;
+            let radius = (d::STATUS_ICON as f32 - stroke) / 2.;
+            p.circle(center, radius, stroke, accent.alpha(0.2));
+            if percent > 0 {
+                let mut arc = Path::new();
+                arc.arc(
+                    center,
+                    radius,
+                    -FRAC_PI_2,
+                    TAU * percent as f32 / 100. - FRAC_PI_2,
+                );
+                p.stroke_path(&arc, StrokeStyle::new(stroke).cap(LineCap::Round), accent);
+            }
+        });
+    ui.tooltip(&response, &label);
+}
+
 impl Updates {
+    pub(crate) fn sidebar_button(&mut self, ui: &mut Ui, proxy: &crate::proxy::Settings) {
+        let Some(package) = self.package.as_ref().filter(|p| !p.downloaded) else {
+            return;
+        };
+        if let Some(worker) = &self.worker
+            && worker.action == Action::Download
+        {
+            download_progress(ui, worker.percent);
+            return;
+        }
+        let label = tr!(
+            "download-app-update",
+            v = package.info.TargetFullRelease.Version.as_str()
+        );
+        let mut theme = d::icon_button_theme(ui.theme(), d::ICON);
+        theme.control_height = theme.control_height_sm;
+        theme.foreground = theme.accent;
+        let clicked = ui.with_theme(theme, |ui| {
+            ui.button(&label)
+                .icon(crate::I::Download)
+                .icon_only()
+                .ghost()
+                .tooltip(&label)
+                .disabled(self.worker.is_some())
+                .clicked()
+        });
+        if clicked {
+            self.start(ui, Action::Download, proxy);
+        }
+    }
+
     pub fn restart_dialog(&mut self, ui: &mut Ui, proxy: &crate::proxy::Settings, modal: bool) {
         if self.worker.as_ref().is_some_and(|w| w.action.installing()) {
             ui.open_dialog(DIALOG);
@@ -184,7 +260,13 @@ impl Updates {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, running: Option<&str>, proxy: &crate::proxy::Settings) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        running: Option<&str>,
+        proxy: &crate::proxy::Settings,
+        search: &mut Search,
+    ) {
         let app = PUBLIC_KEY.is_some() && ENDPOINT.is_some();
         let action = self.worker.as_ref().map(|w| w.action);
         let restarting = action.is_some_and(Action::installing);
@@ -201,10 +283,14 @@ impl Updates {
         } else {
             None
         };
-        let app_status = match action {
-            Some(Action::Install | Action::InstallWithCore) => tr!("preparing-to-restart"),
-            Some(Action::Download) => tr!("verifying-download"),
-            Some(Action::Check | Action::Automatic) => tr!("checking-for-app-updates"),
+        let progress;
+        let app_status = match &self.worker {
+            Some(w) if w.action.installing() => tr!("preparing-to-restart"),
+            Some(w) if w.action == Action::Download => {
+                progress = download_label(w.percent);
+                &progress
+            }
+            Some(_) => tr!("checking-for-app-updates"),
             None if !app => "",
             None => self.error.unwrap_or_else(|| {
                 if downloaded {
@@ -256,7 +342,7 @@ impl Updates {
 
         block(ui, |ui| {
             let previous = self.mode;
-            mode_row(ui, Component::Desktop, &mut self.mode, app);
+            mode_row(ui, Component::Desktop, &mut self.mode, app, search);
             if previous != self.mode
                 && self.worker.is_none()
                 && (previous == Mode::Off
@@ -266,9 +352,9 @@ impl Updates {
                 self.next = None;
             }
             ui.separator();
-            mode_row(ui, Component::Core, &mut self.core.mode, core);
+            mode_row(ui, Component::Core, &mut self.core.mode, core, search);
             ui.separator();
-            row(ui, tr!("check-for-updates"), &summary, |ui| {
+            search.detail_row(ui, tr!("check-for-updates"), &summary, |ui| {
                 if ui
                     .button(tr!("check-now"))
                     .outline()
@@ -287,9 +373,9 @@ impl Updates {
             });
         });
 
-        heading(ui, "Helmr");
+        search.heading(ui, "Helmr");
         block(ui, |ui| {
-            row(
+            search.detail_row(
                 ui,
                 concat!("Helmr ", env!("CARGO_PKG_VERSION")),
                 app_detail,
@@ -321,14 +407,14 @@ impl Updates {
             }
         });
 
-        heading(ui, "Helmr Core");
+        search.heading(ui, "Helmr Core");
         block(ui, |ui| {
             let title = if running.is_none() && std::env::var_os("HELMR_CORE").is_some() {
                 "Helmr Core".to_owned()
             } else {
                 format!("Helmr Core {}", self.core.version(running))
             };
-            row(ui, &title, &core_detail, |ui| {
+            search.detail_row(ui, &title, &core_detail, |ui| {
                 notes(ui, "helmr-core");
                 if core
                     && let Some(v) = self.core.available()

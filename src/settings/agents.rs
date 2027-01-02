@@ -68,7 +68,7 @@ impl Model {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, m: &mut Model, entering: bool) {
+pub(super) fn show(ui: &mut Ui, m: &mut Model, entering: bool, search: &mut super::Search) {
     if entering {
         m.agents.checked = false;
         m.agents.editing = None;
@@ -133,7 +133,7 @@ pub(super) fn show(ui: &mut Ui, m: &mut Model, entering: bool) {
             if index != 0 {
                 ui.separator();
             }
-            ui.key(id, |ui| agent_row(ui, m, id, url));
+            ui.key(id, |ui| agent_row(ui, m, id, url, search));
         }
     });
     if let Some(error) = m.agents.error {
@@ -145,7 +145,13 @@ pub(super) fn show(ui: &mut Ui, m: &mut Model, entering: bool) {
     hint(ui, tr!("agent-settings-hint"));
 }
 
-fn agent_row(ui: &mut Ui, m: &mut Model, id: &'static str, guide: &str) {
+fn agent_row(
+    ui: &mut Ui,
+    m: &mut Model,
+    id: &'static str,
+    guide: &str,
+    search: &mut super::Search,
+) {
     let label = provider_name(id);
     let info = m.agents.details.get(id).cloned().unwrap_or_default();
     let installed = m.providers.iter().any(|agent| agent == id);
@@ -159,6 +165,7 @@ fn agent_row(ui: &mut Ui, m: &mut Model, id: &'static str, guide: &str) {
         .items_center()
         .gap(space::SM)
         .children(|ui| {
+            search.mark(ui, &[id, label]);
             agent::mark(ui, id);
             ui.column().w_fill().gap(space::XXS).children(|ui| {
                 ui.row().items_center().gap(space::SM).children(|ui| {

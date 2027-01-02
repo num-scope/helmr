@@ -1,4 +1,4 @@
-use super::{Color, I, Typography, Ui, d, heading, radius, space};
+use super::{Color, I, Search, Typography, Ui, d, radius, space};
 use crate::workspace::Settings;
 use cpui::{Rect, Sizing};
 
@@ -21,10 +21,11 @@ impl Preview {
     }
 }
 
-pub(super) fn options(ui: &mut Ui, settings: &mut Settings) {
-    heading(ui, tr!("sidebar-title"));
+pub(super) fn options(ui: &mut Ui, settings: &mut Settings, search: &mut Search) {
+    search.heading(ui, tr!("sidebar-title"));
     pair(
         ui,
+        search,
         [Preview::Classic, Preview::Activity],
         &mut settings.activity_bar,
         true,
@@ -32,29 +33,31 @@ pub(super) fn options(ui: &mut Ui, settings: &mut Settings) {
     let multiple = !settings.hosts.is_empty();
     ui.column()
         .w_fill()
-        .pt(space::MD)
+        .mt(space::MD)
         .px(space::XXS)
         .gap(space::XXS)
         .children(|ui| {
+            search.mark(ui, &[tr!("sidebar-hosts")]);
             ui.text(tr!("sidebar-hosts"))
-                .type_style(d::LABEL)
+                .type_style(d::CONTROL)
                 .font_medium();
             if !multiple {
                 ui.text(tr!("sidebar-hosts-hint"))
-                    .type_style(d::CAPTION)
+                    .type_style(d::LABEL)
                     .w_fill()
                     .muted();
             }
         });
     pair(
         ui,
+        search,
         [Preview::Flat, Preview::Grouped],
         &mut settings.group_by_host,
         multiple,
     );
 }
 
-fn pair(ui: &mut Ui, choices: [Preview; 2], value: &mut bool, enabled: bool) {
+fn pair(ui: &mut Ui, search: &mut Search, choices: [Preview; 2], value: &mut bool, enabled: bool) {
     let width = (ui.available_width() - space::SM as f32) / 2.;
     let height = ((width - 20.) * 112. / 263.).round().clamp(62., 128.);
     ui.row()
@@ -66,42 +69,30 @@ fn pair(ui: &mut Ui, choices: [Preview; 2], value: &mut bool, enabled: bool) {
         .children(|ui| {
             for (index, choice) in choices.into_iter().enumerate() {
                 let selected = *value == (index == 1);
-                if ui.key(choice, |ui| card(ui, choice, height, selected)) && enabled {
+                if ui.key(choice, |ui| card(ui, choice, height, selected, search)) && enabled {
                     *value = index == 1;
                 }
             }
             if !enabled {
-                let dim = ui.theme().background.alpha(0.47);
+                let dim = ui.theme().background.alpha(0.25);
                 ui.column().absolute().inset(0).bg(dim).children(|_| {});
             }
         });
 }
 
-fn card(ui: &mut Ui, choice: Preview, height: f32, selected: bool) -> bool {
+fn card(ui: &mut Ui, choice: Preview, height: f32, selected: bool, search: &mut Search) -> bool {
     let (label, hint) = choice.text();
     let t = ui.theme();
-    let accent = Color::hex(if t.is_dark() { 0x498bff } else { 0x216bdd });
+    let accent = t.accent;
     let focus = crate::motion::state(ui, "selected", selected);
     let border = t.border.mix(accent, focus);
-    let (hit, frame) = ui
-        .stack()
+    ui.stack()
         .w_fill()
         .rounded(radius::PANEL)
         .bg(t.surface.mix(t.background, 0.30))
         .border(1. + focus, border)
         .hover(|s| s.border(1. + focus, border.mix(accent, 0.5)))
-        .children_with_response(|ui| {
-            let button = ui
-                .button("")
-                .ghost()
-                .w_fill()
-                .aria_label(label)
-                .aria_description(if selected {
-                    format!("{} · {hint}", tr!("sidebar-selected"))
-                } else {
-                    hint.to_owned()
-                })
-                .response();
+        .children(|ui| {
             ui.column()
                 .w_fill()
                 .p(d::SETTINGS_INSET)
@@ -117,7 +108,7 @@ fn card(ui: &mut Ui, choice: Preview, height: f32, selected: bool) -> bool {
                             if selected {
                                 ui.icon(I::Check).size(d::CAPTION.size).text_color(accent);
                             }
-                            ui.text(label).type_style(d::LABEL).font_medium();
+                            ui.text(label).type_style(d::CONTROL).font_medium();
                             if choice == Preview::Grouped {
                                 ui.row()
                                     .px(space::XS)
@@ -125,17 +116,22 @@ fn card(ui: &mut Ui, choice: Preview, height: f32, selected: bool) -> bool {
                                     .bg(t.muted)
                                     .children(|ui| {
                                         ui.text(tr!("selection-default"))
-                                            .text_size(11)
-                                            .line_height(16)
+                                            .type_style(d::CAPTION)
                                             .muted();
                                     });
                             }
                         });
-                    ui.text(hint).w_fill().type_style(d::CAPTION).muted();
+                    ui.text(hint).w_fill().type_style(d::LABEL).muted();
                 });
-            button.clicked()
-        });
-    hit || crate::click(ui, &frame)
+            let description = if selected {
+                format!("{} · {hint}", tr!("sidebar-selected"))
+            } else {
+                hint.to_owned()
+            };
+            let button = super::preview_button(ui, label, &description, radius::PANEL);
+            search.mark(ui, &[label]);
+            super::preview_clicked(ui, &button)
+        })
 }
 
 // Draw at the same proportions as a 263 × 112 pt preview, including at fractional zoom.
@@ -188,10 +184,11 @@ fn miniature(ui: &mut Ui, choice: Preview, height: f32) {
                 Preview::Classic | Preview::Activity => {
                     let rail = choice == Preview::Activity;
                     let (x, y) = if rail {
-                        for y in [9., 20.5, 32., 43.5, 55., 87.5, 99.] {
+                        rect(19., 5.5, 1., 101., 0., line);
+                        for y in [9., 20.5, 32., 43.5, 76., 87.5, 99.] {
                             rect(7., y, 7., 7., 2., line);
                         }
-                        rect(12.5, 19., 3., 3., 1.5, Color::hex(0xff9238));
+                        rect(12.5, 74.5, 3., 3., 1.5, Color::hex(0xff9238));
                         (24., 9.)
                     } else {
                         rect(6., 7., 36., 11., 2.5, edge);
@@ -208,12 +205,11 @@ fn miniature(ui: &mut Ui, choice: Preview, height: f32) {
                     }
                     rect(x, y, 5., 5., 1.5, text);
                     rect(x + 8., y + 1., 21., 3., 1.5, text);
-                    rect(x, y + 11., 14., 3., 1.5, line);
                     for (i, width) in [37., 32., 27., 29., 37., 30., 34., 27.]
                         .into_iter()
                         .enumerate()
                     {
-                        let top = y + 20. + 9. * i as f32;
+                        let top = y + 11. + 9. * i as f32;
                         if top > 100. {
                             break;
                         }
@@ -237,19 +233,16 @@ fn miniature(ui: &mut Ui, choice: Preview, height: f32) {
                     let grouped = choice == Preview::Grouped;
                     let colors = [0xed8f9b, 0x96b87b, 0xd2aa70, 0x64b6ec, 0xc5a0f1];
                     if grouped {
-                        for (y, w) in [(8., 19.), (62., 26.)] {
+                        for (y, w) in [(8., 19.), (54., 26.)] {
                             rect(6., y, 4., 4., 2., t.success);
                             rect(14., y + 0.5, w, 3., 1.5, text);
-                            rect(6., y + 10., 13., 3., 1.5, line);
                         }
-                    } else {
-                        rect(6., 9., 17., 3., 1.5, text);
                     }
                     for (i, color) in colors.into_iter().enumerate() {
                         let y = if grouped {
-                            [27., 36., 45., 81., 90.][i]
+                            [19., 29., 39., 65., 75.][i]
                         } else {
-                            20. + i as f32 * 12.
+                            9. + i as f32 * 12.
                         };
                         rect(9., y, 6., 5., 1., Color::hex(color));
                         rect(18., y + 1., [25., 34., 26., 30., 33.][i], 3., 1.5, line);

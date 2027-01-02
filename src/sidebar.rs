@@ -1259,7 +1259,7 @@ impl Navigation {
         };
         let mut jump = None;
         self.project_scroll.show(ui, |ui| {
-            jump = overview::show(ui, m, peers, projects.len(), current_projects);
+            jump = overview::show(ui, m, peers, current_projects);
         });
         if let Some(jump) = jump {
             jump.open(ui, m, peers);
@@ -1282,7 +1282,7 @@ impl Navigation {
             ..
         } = activity;
         if compose {
-            m.new_chat();
+            m.new_sidebar_chat();
             return None;
         }
         if let Some((folder, expanded)) = expand {
