@@ -21,6 +21,8 @@ mod dev;
 mod drafts;
 mod editor;
 use helmr_protocol::git;
+#[cfg(target_os = "macos")]
+mod ime;
 mod machines;
 mod markdown;
 mod media;
@@ -34,10 +36,11 @@ mod sidebar;
 mod state;
 mod updates;
 mod welcome;
+mod window;
 mod workspace;
 mod worktree;
 
-use cpui::{App, Appearance, Color, CursorIcon, IconName as I, Options, Response, Theme, Ui};
+use cpui::{App, Appearance, Color, CursorIcon, IconName as I, Response, Theme, Ui};
 use design::{self as d, Typography, radius, space};
 use helmr_protocol::{Status, Summary};
 use state::{Model, Prefs};
@@ -78,11 +81,11 @@ fn main() -> Result<(), cpui::Error> {
         Some(true) => Appearance::Dark,
         Some(false) => Appearance::Light,
     };
-    let options = Options::new("Helmr")
-        .size(1240, 800)
+    let window = window::MainWindow::load(helmr_protocol::home());
+    let options = window
+        .options()
         .fonts(d::fonts(&prefs.settings.ui_font, &prefs.settings.chat_font))
         .zoom(prefs.settings.zoom.clamp(85, 125) as f32 / 100.)
-        .min_size(740, 500)
         .integrated_title_bar(true)
         .themes(
             theme(false, prefs.settings.accent),
@@ -93,6 +96,7 @@ fn main() -> Result<(), cpui::Error> {
     cpui::run(
         options,
         Desktop {
+            window,
             initial: Some(prefs),
             ..Default::default()
         },
@@ -106,6 +110,7 @@ fn main() -> Result<(), cpui::Error> {
 struct Desktop {
     #[cfg(target_os = "macos")]
     cli_menu: cli_menu::Menu,
+    window: window::MainWindow,
     initial: Option<Prefs>,
     inactive: std::collections::HashMap<String, Model>,
     model: Option<Model>,
@@ -366,13 +371,21 @@ fn connect(ui: &mut Ui, prefs: Prefs) -> Model {
 }
 
 impl App for Desktop {
-    #[cfg(not(target_os = "linux"))]
     fn close_requested(&mut self, window: cpui::Window) -> bool {
+        if window == cpui::Window::MAIN {
+            self.window.save();
+        }
+        #[cfg(not(target_os = "linux"))]
         self.chat.media.close_player(window);
         true
     }
 
     fn ui(&mut self, ui: &mut Ui) {
+        #[cfg(target_os = "macos")]
+        ime::install();
+        if ui.window() == cpui::Window::MAIN {
+            self.window.track(ui);
+        }
         #[cfg(not(target_os = "linux"))]
         if self.chat.media.player_window(ui) {
             return;
