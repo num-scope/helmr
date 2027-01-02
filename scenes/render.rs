@@ -864,15 +864,16 @@ fn live_tools_share_a_collapsed_status_until_reply_text_arrives() {
 }
 
 #[test]
-fn final_reply_collapses_failed_steps_on_both_sides_of_a_steer() {
+fn final_reply_shows_elapsed_time_for_failed_steps_on_both_sides_of_a_steer() {
     let mut app = Preview {
         desktop: desktop(
             &json!({"items": [
-                {"kind":"tool_call", "text":"earlier", "state":"failed", "turn":"previous"},
+                {"kind":"tool_call", "text":"earlier", "state":"failed", "turn":"previous", "elapsed":2},
                 {"kind":"user", "text":"check"},
-                {"kind":"tool_call", "text":"first", "state":"failed"},
+                {"kind":"tool_call", "text":"first", "state":"failed", "elapsed":3},
                 {"kind":"user", "text":"also check tests", "meta":{"steer":true}},
-                {"kind":"tool_call", "text":"second", "state":"failed"},
+                {"kind":"tool_call", "id":"cmd", "text":"second", "elapsed":8},
+                {"kind":"tool_result", "meta":{"call_id":"cmd"}, "state":"failed"},
                 {"kind":"assistant", "text":"finished"}
             ]}),
             false,
@@ -885,16 +886,16 @@ fn final_reply_collapses_failed_steps_on_both_sides_of_a_steer() {
         ctx.frame(&mut surface, &mut app);
     }
     let tree = ctx.accessibility();
-    let title = tr!("steps-with-failures", count = 1, failures = 1);
     let labels = tree.nodes.iter().filter_map(|(_, node)| node.label());
-    for (action, expected) in [(tr!("expand"), 2), (tr!("collapse"), 1)] {
-        let label = format!("{action} · {title}");
-        assert_eq!(
-            labels.clone().filter(|l| *l == label).count(),
-            expected,
-            "{label}"
-        );
+    for seconds in [3, 8] {
+        let elapsed = tr!("elapsed-seconds", seconds = seconds);
+        let title = tr!("worked-elapsed", elapsed = elapsed);
+        let label = format!("{} · {title}", tr!("expand"));
+        assert!(labels.clone().any(|l| l == label), "{label}");
     }
+    let failure = tr!("steps-with-failures", count = 1, failures = 1);
+    let label = format!("{} · {failure}", tr!("collapse"));
+    assert!(labels.clone().any(|l| l == label), "{label}");
 }
 
 #[test]

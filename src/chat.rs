@@ -38,6 +38,7 @@ struct CachedDocument {
 #[derive(Default)]
 pub struct Chat {
     cache: HashMap<(String, String), CachedDocument>,
+    opening_step: bool,
     jump: Option<quotes::Jump>,
     pub(super) media: crate::media::Media,
     input: Option<Response>,
@@ -1254,7 +1255,7 @@ impl Chat {
                                                     .type_style(d::CAPTION);
                                             }
                                             steps::Row::Review(items) => {
-                                                review::card(
+                                                self.opening_step |= review::card(
                                                     ui,
                                                     items,
                                                     &mut m.expanded,
@@ -1280,6 +1281,11 @@ impl Chat {
                             });
                     })
             });
+            // An explicit disclosure should grow below the pointer, even at the
+            // bottom of the chat. Automatic disclosures still follow the reply.
+            if std::mem::take(&mut self.opening_step) && ui.is_scrolled_to_end(&list) {
+                ui.set_scroll_offset(&list, ui.scroll_offset(&list));
+            }
             let jump = !ui.is_scrolled_to_end(&list);
             ui.reveal("latest-button", jump).children(|ui, shown| {
                 let mut theme = ui.theme();

@@ -465,13 +465,14 @@ struct StepLabel<'a> {
     glyph: Option<I>,
 }
 
-fn fold<'u, 'a>(
-    ui: &'u mut Ui<'a>,
+fn fold(
+    ui: &mut Ui,
     user: &mut HashSet<String>,
     key: &str,
     auto: bool,
     label: StepLabel<'_>,
-) -> cpui::Reveal<'u, 'a> {
+    body: impl FnOnce(&mut Ui, &mut HashSet<String>),
+) -> bool {
     let StepLabel {
         title,
         state,
@@ -564,23 +565,35 @@ fn fold<'u, 'a>(
         }
         ui.request_repaint();
     }
-    ui.reveal(("expanded", key), open != trigger.clicked())
-        .restore_focus(&trigger)
+    let panel = ui
+        .reveal(("expanded", key), open != trigger.clicked())
+        .restore_focus(&trigger);
+    let animating = details(panel, key, |ui| body(ui, user));
+    (trigger.clicked() && !open) || (animating && user.contains(key))
 }
 
 // Follow the measured height during disclosure so the reply below moves with the
 // activity list. At rest the body sizes itself, including any new streamed output.
-fn details(panel: cpui::Reveal<'_, '_>, key: &str, body: impl FnOnce(&mut Ui)) {
-    panel.children(|ui, shown| {
-        let id = ("step-height", key);
-        let height = ui.local(id, || 0.);
-        let mut clip = ui.column().w_fill().opacity(shown);
-        if shown < 1. {
-            clip = clip.h(height * shown).overflow_hidden();
-        }
-        let (_, content) = clip.children(|ui| ui.column().w_fill().children_with_response(body));
-        ui.local_mut(id, || 0., |h| *h = content.rect().h);
-    });
+pub(super) fn details(panel: cpui::Reveal<'_, '_>, key: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    panel
+        .children(|ui, shown| {
+            let id = ("step-height", key);
+            let height = ui.local(id, || 0.);
+            let mut clip = ui.column().w_fill().opacity(shown);
+            if shown < 1. {
+                clip = clip.h(height * shown).overflow_hidden();
+            }
+            let (_, content) =
+                clip.children(|ui| ui.column().w_fill().children_with_response(body));
+            // Closing panels are inert, so CPUI stops reporting their children's bounds.
+            // Keep the last measured height until the animation has finished.
+            let measured = content.rect().h;
+            if measured > 0. && measured != height {
+                ui.local_mut(id, || 0., |h| *h = measured);
+            }
+            shown < 1.
+        })
+        .unwrap_or(false)
 }
 
 impl Chat {
@@ -686,14 +699,6 @@ impl Chat {
                 .is_some_and(|i| {
                     i.turn_id == first.turn_id && is_reply(i) && i.state == State::Streaming
                 });
-        let count = group.len();
-        let title = if failures > 0 {
-            tr!("steps-with-failures", count = count, failures = failures)
-        } else if interrupted {
-            tr!("steps", count = count)
-        } else {
-            elapsed_title(ui, group, writing).unwrap_or_else(|| completed_title(group))
-        };
         // A steer splits the steps into groups that share the same final reply.
         let unanswered_failure = failures > 0
             && (active_turn.is_none() || active_turn != first.turn_id.as_deref())
@@ -714,24 +719,30 @@ impl Chat {
                         && item.meta["phase"] != "commentary"
                         && !item.meta["questions"].is_array()
                 });
-        let expanded = fold(
+        let count = group.len();
+        let title = if unanswered_failure {
+            tr!("steps-with-failures", count = count, failures = failures)
+        } else if interrupted {
+            tr!("steps", count = count)
+        } else {
+            elapsed_title(ui, group, writing).unwrap_or_else(|| completed_title(group))
+        };
+        self.opening_step |= fold(
             ui,
             user,
             &key,
             unanswered_failure,
             StepLabel {
                 title: &title,
-                state: if failures > 0 {
+                state: if unanswered_failure {
                     State::Failed
                 } else {
                     State::Done
                 },
                 glyph: None,
             },
+            |ui, user| self.step_history(ui, group, user, size, false),
         );
-        details(expanded, &key, |ui| {
-            self.step_history(ui, group, user, size, false);
-        });
     }
 
     fn step_history(
@@ -794,8 +805,7 @@ impl Chat {
                     state,
                     glyph,
                 };
-                let panel = fold(ui, user, &key, false, label);
-                details(panel, &key, |ui| {
+                self.opening_step |= fold(ui, user, &key, false, label, |ui, user| {
                     ui.column()
                         .w_fill()
                         .pl(STEP_INDENT)
@@ -976,8 +986,7 @@ impl Chat {
             state: if failed { State::Failed } else { i.state },
             glyph: Some(glyph),
         };
-        let panel = fold(ui, user, &key, show, label);
-        details(panel, &key, |ui| {
+        self.opening_step |= fold(ui, user, &key, show, label, |ui, user| {
             ui.column()
                 .w_fill()
                 .pl(STEP_INDENT)
@@ -1059,7 +1068,8 @@ impl Chat {
                     } else if i.kind == Kind::Plan {
                         self.document(ui, i, size);
                     } else if i.kind == Kind::Diff {
-                        super::review::card(ui, &[i], user, &mut self.media, false);
+                        self.opening_step |=
+                            super::review::card(ui, &[i], user, &mut self.media, false);
                     } else if !i.text.is_empty() {
                         let label = if ty == "commandExecution"
                             || (ty.is_empty() && i.kind == Kind::ToolCall)
@@ -1086,7 +1096,8 @@ impl Chat {
                         literal(ui, label, &i.text);
                     }
                     if let Some(change) = step.change {
-                        super::review::card(ui, &[change], user, &mut self.media, false);
+                        self.opening_step |=
+                            super::review::card(ui, &[change], user, &mut self.media, false);
                     }
                     if !output.is_empty() {
                         literal(ui, if failed { Code::Error } else { Code::Output }, output);

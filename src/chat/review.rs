@@ -203,7 +203,7 @@ pub(super) fn card(
     expanded: &mut HashSet<String>,
     media: &mut Media,
     summary: bool,
-) {
+) -> bool {
     let first = items[0];
     let key = format!("review/{}/{}/{}", first.session, first.id, summary);
     let seq = items
@@ -216,9 +216,10 @@ pub(super) fn card(
         if !first.text.is_empty() {
             super::literal(ui, crate::markdown::Code::Fence("diff", false), &first.text);
         }
-        return;
+        return false;
     }
     let t = ui.theme();
+    let mut opening = false;
     let total = files.len();
     let limit = if expanded.contains(&key) { total } else { 3 };
     let multiple = files.iter().any(|f| f.patches.len() > 1);
@@ -277,7 +278,7 @@ pub(super) fn card(
             for (index, file) in files.iter().take(limit).enumerate() {
                 ui.key(index, |ui| {
                     let id = format!("{key}/{index}/{}", file.path);
-                    let open = if !summary && total == 1 {
+                    let mut open = if !summary && total == 1 {
                         !expanded.contains(&id)
                     } else {
                         expanded.contains(&id)
@@ -334,9 +335,12 @@ pub(super) fn card(
                                     file = &file.path
                                 ))
                                 .clicked()
-                                && !expanded.remove(&id)
                             {
-                                expanded.insert(id.clone());
+                                if !expanded.remove(&id) {
+                                    expanded.insert(id.clone());
+                                }
+                                open = !open;
+                                opening |= open;
                             }
                             let folder = &file.path[..file.path.len() - name.len()];
                             ui.text(folder.trim_end_matches(['/', '\\']))
@@ -353,9 +357,9 @@ pub(super) fn card(
                                 media.file_button(ui, std::path::Path::new(&file.path), None);
                             }
                         });
-                    let shown = crate::motion::state(ui, "changes", open && available);
-                    if open && available {
-                        ui.column().w_fill().opacity(shown).children(|ui| {
+                    if available {
+                        let panel = ui.reveal(("changes", &id), open);
+                        opening |= super::steps::details(panel, &id, |ui| {
                             if let Some(old) = &file.previous {
                                 ui.text(format!("{old} → {}", file.path))
                                     .type_style(d::CAPTION)
@@ -400,6 +404,7 @@ pub(super) fn card(
                     .text_color(t.warning);
             }
         });
+    opening
 }
 
 #[test]
