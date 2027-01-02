@@ -25,7 +25,7 @@ pub(super) fn code(
     ui: &mut Ui,
     kind: Code<'_>,
     text: &str,
-    runs: &[Span],
+    highlight: Option<&super::Highlight>,
     style: d::TypeStyle,
     media: &mut Media,
 ) {
@@ -199,28 +199,38 @@ pub(super) fn code(
                 .px(space::XS)
                 .pb(space::XS)
                 .children(|ui| {
+                    let runs = highlight.map_or(&[][..], |h| {
+                        let language = match kind {
+                            Code::Command => "sh",
+                            Code::Arguments => "json",
+                            _ => &lang,
+                        };
+                        h.get(ui, language, body, std::convert::identity)
+                            .map_or(&[], Vec::as_slice)
+                    });
                     let mut draw = |ui: &mut Ui| {
                         if view.wrap {
                             source(ui, body, runs, style, view.numbers, &mut media.selection);
                         } else {
-                            let cols = body
-                                .lines()
-                                .map(|line| {
-                                    line.chars()
-                                        .map(|c| {
-                                            if c == '\t' {
-                                                4
-                                            } else if c.is_ascii() {
-                                                1
-                                            } else {
-                                                2
-                                            }
-                                        })
-                                        .sum::<usize>()
-                                })
-                                .max()
-                                .unwrap_or_default()
-                                .min(1400);
+                            let cols = ui.local(("columns", body), || {
+                                body.lines()
+                                    .map(|line| {
+                                        line.chars()
+                                            .map(|c| {
+                                                if c == '\t' {
+                                                    4
+                                                } else if c.is_ascii() {
+                                                    1
+                                                } else {
+                                                    2
+                                                }
+                                            })
+                                            .sum::<usize>()
+                                    })
+                                    .max()
+                                    .unwrap_or_default()
+                                    .min(1400)
+                            });
                             let gutter = if view.numbers { 64. } else { 0. };
                             let width = (cols as f32 * style.size as f32 * 0.63 + 8. + gutter)
                                 .max(ui.available_width());

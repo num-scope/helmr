@@ -10,7 +10,8 @@ use cpui::{Align, Color, IconName as Icon, Ui};
 use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd,
 };
-use std::sync::OnceLock;
+use std::cell::OnceCell;
+use std::sync::{Arc, LazyLock, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet};
 
@@ -47,7 +48,7 @@ enum Block {
     Code {
         lang: String,
         source: String,
-        runs: Vec<Span>,
+        highlight: Option<Highlight>,
     },
     Table(Vec<Vec<Vec<Span>>>, Vec<Alignment>),
     Attachment {
@@ -87,6 +88,66 @@ struct Stream {
 }
 
 const TEXT_FADE: Duration = Duration::from_millis(680);
+const MAX_SYNTAX_BYTES: usize = 32_000;
+
+// Loading a grammar and compiling its patterns can take several frames. Draw
+// selectable plain text immediately and add colors when the worker finishes.
+type HighlightJob = Box<dyn FnOnce() + Send>;
+
+struct Highlight<T = Vec<Span>> {
+    dark: bool,
+    colors: OnceCell<Arc<OnceLock<T>>>,
+}
+
+static HIGHLIGHTER: LazyLock<mpsc::SyncSender<HighlightJob>> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::sync_channel::<HighlightJob>(16);
+    let _ = std::thread::Builder::new()
+        .name("helmr-syntax".into())
+        .spawn(move || {
+            for highlight in rx {
+                highlight();
+            }
+        });
+    tx
+});
+
+impl<T: Send + Sync + 'static> Highlight<T> {
+    fn new(dark: bool) -> Self {
+        Self {
+            dark,
+            colors: OnceCell::new(),
+        }
+    }
+
+    fn get(&self, ui: &mut Ui, lang: &str, source: &str, format: fn(Vec<Span>) -> T) -> Option<&T> {
+        if let Some(colors) = self.colors.get() {
+            return colors.get();
+        }
+        if lang.is_empty()
+            || source.is_empty()
+            || (source.len() > MAX_SYNTAX_BYTES && !matches!(lang, "diff" | "patch"))
+        {
+            return None;
+        }
+        let colors = Arc::new(OnceLock::new());
+        let target = Arc::downgrade(&colors);
+        let (lang, source, dark) = (lang.to_owned(), source.to_owned(), self.dark);
+        let wake = ui.waker();
+        let job = Box::new(move || {
+            if let Some(target) = target.upgrade() {
+                let runs =
+                    std::panic::catch_unwind(|| syntax(&lang, &source, dark)).unwrap_or_default();
+                let _ = target.set(format(runs));
+                wake.wake();
+            }
+        });
+        if let Err(mpsc::TrySendError::Full(_)) = HIGHLIGHTER.try_send(job) {
+            ui.request_repaint_after(Duration::from_millis(100));
+            return None;
+        }
+        self.colors.get_or_init(|| colors).get()
+    }
+}
 
 fn syntax(lang: &str, source: &str, dark: bool) -> Vec<Span> {
     if matches!(lang, "diff" | "patch") {
@@ -106,9 +167,6 @@ fn syntax(lang: &str, source: &str, dark: bool) -> Vec<Span> {
                 }
             })
             .collect();
-    }
-    if lang.is_empty() || source.len() > 32000 {
-        return vec![];
     }
     static THEMES: OnceLock<ThemeSet> = OnceLock::new();
     static SYNTAX: OnceLock<SyntaxSet> = OnceLock::new();
@@ -230,11 +288,7 @@ impl Document {
             self.blocks.push(Block::Code {
                 lang: lang.into(),
                 source: text.to_owned(),
-                runs: if highlight {
-                    syntax(lang, text.trim_end_matches('\n'), dark)
-                } else {
-                    vec![]
-                },
+                highlight: highlight.then(|| Highlight::new(dark)),
             });
             return checkpoint;
         }
@@ -453,15 +507,10 @@ impl Document {
                         if lang == "html" && source.trim_start().starts_with("<svg") {
                             lang = "svg".into();
                         }
-                        let highlighted = if highlight {
-                            syntax(&lang, source.trim_end_matches('\n'), dark)
-                        } else {
-                            vec![]
-                        };
                         blocks.push(Block::Code {
                             lang,
                             source: std::mem::take(&mut source),
-                            runs: highlighted,
+                            highlight: highlight.then(|| Highlight::new(dark)),
                         });
                     }
                     TagEnd::TableCell => {
@@ -773,11 +822,15 @@ impl Document {
                                     });
                             });
                     }
-                    Block::Code { source, lang, runs } => code(
+                    Block::Code {
+                        source,
+                        lang,
+                        highlight,
+                    } => code(
                         ui,
                         Code::Fence(lang, !streaming),
                         source,
-                        runs,
+                        highlight.as_ref(),
                         scale(d::CODE),
                         media,
                     ),
@@ -1054,7 +1107,7 @@ fn styled<'a>(
     clicked
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash)]
 pub enum Code<'a> {
     Fence(&'a str, bool),
     Arguments,
@@ -1064,17 +1117,20 @@ pub enum Code<'a> {
 }
 
 pub fn literal(ui: &mut Ui, kind: Code<'_>, text: &str) {
-    let lang = match kind {
-        Code::Arguments => "json",
-        Code::Command => "sh",
-        Code::Fence(lang, _) => lang,
-        _ => "",
-    };
     let dark = ui.theme().is_dark();
-    let runs = ui.local((lang, text, dark), || {
-        std::rc::Rc::new(syntax(lang, text.trim_end_matches('\n'), dark))
+    let highlight = (!matches!(kind, Code::Output | Code::Error)).then(|| {
+        ui.local((kind, text, dark), || {
+            std::rc::Rc::new(Highlight::new(dark))
+        })
     });
-    code(ui, kind, text, &runs, d::CODE, &mut Media::default());
+    code(
+        ui,
+        kind,
+        text,
+        highlight.as_deref(),
+        d::CODE,
+        &mut Media::default(),
+    );
 }
 
 fn is_file_link(s: &Span) -> bool {
@@ -1341,14 +1397,26 @@ mod tests {
         assert!(
             matches!(&doc.blocks[0], Block::Quote(Some(BlockQuoteKind::Tip), parts) if parts.len() == 2)
         );
-        assert!(matches!(&doc.blocks[2], Block::Code { runs, .. } if runs.is_empty()));
+        assert!(matches!(
+            &doc.blocks[2],
+            Block::Code {
+                highlight: None,
+                ..
+            }
+        ));
         text.push_str("\n~~~\n\n[doc]: ./doc.md");
         doc.update(&text, true, false);
         assert!(
             matches!(&doc.blocks[1], Block::Para { runs, .. } if runs.iter().any(|s| s.link.as_deref() == Some("./doc.md")))
         );
         doc.update(&text, true, true);
-        assert!(matches!(&doc.blocks[2], Block::Code { runs, .. } if !runs.is_empty()));
+        assert!(matches!(
+            &doc.blocks[2],
+            Block::Code {
+                highlight: Some(_),
+                ..
+            }
+        ));
         doc.update("重新生成 $x^2$", false, false);
         assert!(matches!(&doc.blocks[..], [Block::Para { runs, .. }] if runs[1].formula));
         let mixed = r"计算 \(x^2\) 和 `\(x^2\)`

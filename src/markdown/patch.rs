@@ -1,5 +1,5 @@
 //! Unified diff with separate source locations and intraline highlights.
-use super::{Align, Color, Icon, Media, Span, Typography, Ui, d, space, syntax};
+use super::{Align, Color, Highlight, Icon, Media, Span, Typography, Ui, d, space};
 use std::{ops::Range, rc::Rc};
 
 #[derive(Default)]
@@ -9,12 +9,13 @@ struct Line {
     sign: char,
     text: String,
     mark: Range<usize>,
-    colors: Vec<Span>,
 }
 
 struct Patch {
     lines: Vec<Line>,
     width: usize,
+    source: String,
+    highlight: Highlight<Vec<Vec<Span>>>,
 }
 
 fn hunk(line: &str) -> Option<(usize, usize)> {
@@ -47,7 +48,7 @@ fn changed(a: &str, b: &str) -> (Range<usize>, Range<usize>) {
     (prefix..a.len() - suffix, prefix..b.len() - suffix)
 }
 
-fn parse(path: &str, kind: &str, text: &str, dark: bool) -> Patch {
+fn parse(kind: &str, text: &str, dark: bool) -> Patch {
     let mut lines = vec![];
     let mut old = (kind == "delete").then_some(1);
     let mut new = (kind == "add").then_some(1);
@@ -117,25 +118,34 @@ fn parse(path: &str, kind: &str, text: &str, dark: bool) -> Patch {
                 .map(|c| if c.is_ascii() { 1 } else { 2 })
                 .sum::<usize>(),
         );
-        if row.sign != '@' {
-            source.push_str(&row.text);
+        if source.len() <= super::MAX_SYNTAX_BYTES {
+            if row.sign != '@' {
+                source.push_str(&row.text);
+            }
+            source.push('\n');
         }
-        source.push('\n');
         lines.push(row);
     }
-    let lang = path.rsplit_once('.').map_or("", |(_, lang)| lang);
-    let colors = super::code::split_lines(&syntax(lang, &source, dark));
-    for (row, colors) in lines.iter_mut().zip(colors) {
-        row.colors = colors;
+    if source.len() > super::MAX_SYNTAX_BYTES {
+        source = String::new();
     }
-    Patch { lines, width }
+    Patch {
+        lines,
+        width,
+        source,
+        highlight: Highlight::new(dark),
+    }
 }
 
 pub(crate) fn show(ui: &mut Ui, path: &str, kind: &str, text: &str, media: &mut Media) {
     let theme = ui.theme();
     let dark = theme.is_dark();
     let patch = ui.local(("patch", path, kind, text, dark), || {
-        Rc::new(parse(path, kind, text, dark))
+        Rc::new(parse(kind, text, dark))
+    });
+    let lang = path.rsplit_once('.').map_or("", |(_, lang)| lang);
+    let colors = patch.highlight.get(ui, lang, &patch.source, |runs| {
+        super::code::split_lines(&runs)
     });
     let target = patch
         .lines
@@ -248,12 +258,14 @@ pub(crate) fn show(ui: &mut Ui, path: &str, kind: &str, text: &str, media: &mut 
                                     }
                                     offset = end;
                                 };
-                                if row.colors.is_empty() {
-                                    piece(&row.text, None);
-                                } else {
-                                    for span in &row.colors {
+                                if let Some(colors) = colors.and_then(|lines| lines.get(index))
+                                    && !colors.is_empty()
+                                {
+                                    for span in colors {
                                         piece(&span.text, span.color);
                                     }
+                                } else {
+                                    piece(&row.text, None);
                                 }
                             })
                             .w_fill()
