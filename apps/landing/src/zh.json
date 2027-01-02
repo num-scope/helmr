@@ -1,6 +1,6 @@
 {
   "title": "Helmr · 多智能体编程桌面应用",
-  "description": "在 Helmr 的同一个窗口中使用 Codex、Claude Code、Pi 和 Grok。按项目和 Git 工作树组织对话，跟进本机和 SSH 远程主机上的任务。",
+  "description": "在 Helmr 的同一个窗口中使用 Codex、Claude Code、Antigravity、Pi 和 Grok。按项目和 Git 工作树组织对话，跟进本机和 SSH 远程主机上的任务。",
   "home": "Helmr 首页",
   "nav": "主导航",
   "features": "功能概览",
@@ -45,7 +45,7 @@
   "install": "下载适用于 macOS、Windows 或 Linux 的 Helmr。安装包已包含 Helmr Core 和命令行工具。",
   "installGuide": "安装指南",
   "supportedQ": "Helmr 支持哪些编程智能体？",
-  "supportedA": "可以使用 Codex、Claude Code、Pi 和 Grok。在执行任务的主机上安装并配置你要使用的智能体，Helmr 会读取可用模型，不会改写已有配置。",
+  "supportedA": "可以使用 Codex、Claude Code、Antigravity、Pi 和 Grok。在执行任务的主机上安装并配置你要使用的智能体，Helmr 会读取可用模型，不会改写已有配置。",
   "firstQ": "如何开始第一次对话？",
   "firstA": "在「空间」视图添加项目目录，选择项目或工作树，按 <kbd>⌘ N</kbd> 新建对话。点击「选择模型」，输入任务后按 <kbd>Enter</kbd> 发送。",
   "remoteQ": "必须连接远程主机吗？",

@@ -32,6 +32,7 @@ export const t = {
   permissions: text("权限", "Permissions"),
   onRequest: text("按需审批", "On request"),
   autoApprove: text("自动审批", "Auto-approve"),
+  alwaysApprove: text("始终批准", "Always approve"),
   denyPrompts: text("拒绝需审批的操作", "Deny prompts"),
   useConfig: text("跟随配置", "Use configuration"),
   readOnly: text("只读", "Read only"),

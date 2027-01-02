@@ -212,7 +212,7 @@ h1 span {
   align-items: center;
   gap: 10px;
 }
-.providers ul { justify-content: center; gap: 44px; margin-top: 24px; }
+.providers ul { flex-wrap: wrap; justify-content: center; gap: 24px 44px; margin-top: 24px; }
 .providers li { font-size: 18px; letter-spacing: -.02em; font-weight: 550; }
 
 .section { width: var(--container); margin: clamp(100px, 11vw, 168px) auto; }
@@ -478,7 +478,7 @@ dialog button {
 }
 
 @media (max-width: 520px) {
-  .providers ul { display: grid; grid-template-columns: max-content max-content; gap: 20px 40px; }
+  .providers ul { gap: 18px 26px; }
   .back-top span { display: none; }
   .back-top { width: 36px; justify-content: center; border: 1px solid var(--line); border-radius: 50%; }
   .back-top svg { width: 17px; height: 17px; }

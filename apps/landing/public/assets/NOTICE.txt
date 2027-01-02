@@ -1,4 +1,4 @@
-Helmr uses Codex, Grok, Pi, Claude, OpenAI, DeepSeek, MiniMax and Qwen icons from Lobe Icons.
+Helmr uses Codex, Grok, Pi, Claude, Antigravity, OpenAI, DeepSeek, MiniMax and Qwen icons from Lobe Icons.
 https://github.com/lobehub/lobe-icons/tree/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-png
 The marks belong to their respective owners and identify the corresponding agents and models.
 

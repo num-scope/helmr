@@ -15,6 +15,7 @@ const examples = Object.fromEntries(featured.map(s => [s.key, s]));
 const models = {
   Codex: ["GPT-5.4", "GPT-5.4 mini"],
   "Claude Code": ["Claude Sonnet", "Claude Opus", "Claude Haiku", "Claude Fable"],
+  Antigravity: ["Gemini Flash", "Gemini Pro"],
   Pi: ["Claude Sonnet 4.6", "GPT-5.4"],
   Grok: ["Grok Build"],
 };
@@ -25,6 +26,10 @@ const focusControl = node => node?.focus({ preventScroll: true });
 const titles = {
   review: t.reviewTitle, execution: t.executionTitle, decision: t.decisionTitle, report: t.reportTitle,
 };
+function defaultPermission(agent) {
+  return ["Claude Code", "Antigravity"].includes(agent) ? t.onRequest : t.acceptEdits;
+}
+
 function session(id, project, agent = "Codex") {
   const sample = examples[id];
   const turns = [];
@@ -35,7 +40,7 @@ function session(id, project, agent = "Codex") {
   if (sample) turns.at(-1).sample = sample;
   return {
     id, project, agent, model: models[agent][0], title: titles[id] ?? t.newChatTitle,
-    draft: "", effort: "High", permission: agent === "Claude Code" ? t.onRequest : t.acceptEdits, turns,
+    draft: "", effort: "High", permission: defaultPermission(agent), turns,
     status: sample?.status ?? (id === "report" ? "completed" : "idle"), queue: sample?.queue?.map(q => q.text) ?? [],
   };
 }
@@ -143,7 +148,7 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
           options={Object.entries(models).flatMap(([agent, list]) => list.map(m => agent + " · " + m))}
           choose={name => {
             const [agent, model] = name.split(" · ");
-            const permission = agent === chat.agent ? chat.permission : agent === "Claude Code" ? t.onRequest : t.acceptEdits;
+            const permission = agent === chat.agent ? chat.permission : defaultPermission(agent);
             update({ agent, model, permission });
           }}>
           <Mark chat={chat} model/>
@@ -153,6 +158,8 @@ function Composer({ chat, update, send, stop, projects, changeFolder }) {
         {chat.agent !== "Pi" && <Picker label={t.permissions} value={chat.permission}
           options={chat.agent === "Claude Code"
             ? [t.onRequest, t.readOnly, t.plan, t.acceptEdits, t.autoApprove, t.denyPrompts, t.fullAccess, t.useConfig]
+            : chat.agent === "Antigravity"
+            ? [t.onRequest, t.plan, t.acceptEdits, t.autoApprove, t.alwaysApprove, t.useConfig]
             : [t.readOnly, t.acceptEdits, t.fullAccess]} choose={permission => update({ permission })}>
           {chat.permission === t.acceptEdits ? <Pencil/> : <ShieldCheck/>}
         </Picker>}

@@ -1,6 +1,6 @@
 {
   "title": "Helmr · One desktop for your coding agents",
-  "description": "Run Codex, Claude Code, Pi, and Grok in one window. Organize chats by project and Git worktree, then follow tasks on your computer or over SSH.",
+  "description": "Run Codex, Claude Code, Antigravity, Pi, and Grok in one window. Organize chats by project and Git worktree, then follow tasks on your computer or over SSH.",
   "home": "Helmr home",
   "nav": "Main navigation",
   "features": "Features",
@@ -45,7 +45,7 @@
   "install": "Download Helmr for macOS, Windows, or Linux. The installer includes Helmr Core and the command-line tools.",
   "installGuide": "Installation guide",
   "supportedQ": "Which coding agents can I use?",
-  "supportedA": "Helmr works with Codex, Claude Code, Pi, and Grok. Install and configure your agents on the host where they’ll run. Helmr reads the available models and leaves the configuration intact.",
+  "supportedA": "Helmr works with Codex, Claude Code, Antigravity, Pi, and Grok. Install and configure your agents on the host where they’ll run. Helmr reads the available models and leaves the configuration intact.",
   "firstQ": "How do I start a chat?",
   "firstA": "In Spaces, add a project folder. Select a project or worktree and click New chat. Choose a model, describe the task, and press <kbd>Enter</kbd>.",
   "remoteQ": "Do I need a remote host?",
