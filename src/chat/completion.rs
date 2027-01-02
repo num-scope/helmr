@@ -496,7 +496,6 @@ pub(super) struct Menu {
     selected: usize,
     rows: Vec<Row>,
     revision: Option<Instant>,
-    loading: bool,
     scroll: bool,
     changed: Option<Instant>,
     panel: Option<cpui::Rect>,
@@ -507,6 +506,10 @@ impl Menu {
         self.panel.is_some() && !self.dismissed
     }
 
+    pub(super) fn has_candidates(&self) -> bool {
+        self.panel.is_some() && !self.rows.is_empty()
+    }
+
     pub(super) fn keys(&mut self, ui: &mut Ui, input: &Response) -> bool {
         if !self.is_open() || !input.focused() {
             return false;
@@ -515,27 +518,21 @@ impl Menu {
             self.dismissed = true;
             return false;
         }
-        if ui.input().shift || ui.input().command {
+        if ui.input().shift || ui.input().command || !self.has_candidates() {
             return false;
         }
         let count = self.rows.len();
-        if count > 0 {
-            for (key, letter, step) in [(Key::Up, 'p', count - 1), (Key::Down, 'n', 1)] {
-                if (ui.key_pressed_on(input, key) && ui.take_key(key))
-                    || ui.shortcut_pressed(Shortcut::new(letter).ctrl())
-                {
-                    self.selected = (self.selected + step) % count;
-                    self.scroll = true;
-                }
+        for (key, letter, step) in [(Key::Up, 'p', count - 1), (Key::Down, 'n', 1)] {
+            if (ui.key_pressed_on(input, key) && ui.take_key(key))
+                || ui.shortcut_pressed(Shortcut::new(letter).ctrl())
+            {
+                self.selected = (self.selected + step) % count;
+                self.scroll = true;
             }
         }
-        if count == 0 && !self.loading {
-            return false;
-        }
-        let pick = [Key::Enter, Key::Tab]
+        [Key::Enter, Key::Tab]
             .into_iter()
-            .any(|key| ui.key_pressed_on(input, key) && ui.take_key(key));
-        pick && count > 0
+            .any(|key| ui.key_pressed_on(input, key) && ui.take_key(key))
     }
 
     pub(super) fn show(
@@ -566,7 +563,6 @@ impl Menu {
             self.revision = None;
             self.rows.clear();
             self.panel = None;
-            self.loading = false;
         }
         let Some(active) = &self.active else {
             self.panel = None;
@@ -601,15 +597,15 @@ impl Menu {
             .get(self.selected)
             .filter(|row| accept && matches!(row.kind, Kind::Bot(_)))
             .map(|row| row.value.clone());
-        self.loading = false;
+        let mut loading = false;
         match m.candidates(ui, active, opened, elapsed) {
             Err(e) => hint = e.to_owned(),
             Ok((req, searching)) => match &req.result {
-                None => self.loading = true,
+                None => loading = true,
                 Some(Err(e)) => hint = e.clone(),
                 Some(Ok(result)) => {
                     revision = Some(req.at);
-                    self.loading = searching;
+                    loading = searching;
                     if self.revision != revision {
                         self.rows = match result {
                             Completions::Commands(commands) => command_rows(
@@ -661,7 +657,7 @@ impl Menu {
         }
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         if self.rows.is_empty() && hint.is_empty() {
-            if !self.loading {
+            if !loading {
                 self.panel = None;
                 return;
             }

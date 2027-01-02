@@ -666,10 +666,13 @@ impl Chat {
         // same frame as the commit, before the textarea applies the committed text.
         let enter = !modal
             && !ime
-            && self
-                .input
-                .as_ref()
-                .is_some_and(|r| ui.key_pressed_on(r, Key::Enter));
+            && self.input.as_ref().is_some_and(|r| {
+                ui.key_pressed_on(r, Key::Enter)
+                    // A click and Enter can arrive together, before the textarea gains focus.
+                    || (ui.input().pressed
+                        && ui.key_pressed(Key::Enter)
+                        && ui.input().pointer.is_some_and(|(x, y)| r.rect().contains(x, y)))
+            });
         let modified = if enter {
             // Prefer the modifiers at key-down, even if released before this frame.
             let input = ui.input();
@@ -715,7 +718,11 @@ impl Chat {
             }
             _ => !m.prefs.settings.command_enter,
         };
-        let entered = enter && send_key && (!working || queue || local) && ui.take_key(Key::Enter);
+        // The menu may have taken Enter before the textarea applies this frame's edits.
+        let entered = enter
+            && send_key
+            && (!working || queue || local)
+            && (accept || ui.take_key(Key::Enter));
         let wants_steer = if entered {
             binding == Some(actions::SEND_OR_STEER)
         } else {
@@ -824,12 +831,13 @@ impl Chat {
                     if !modal && !typing && !disabled {
                         recall::ctrl_c(ui, &r, draft);
                     }
-                    let pasted = r.pasted();
                     if self.input.is_some_and(|previous| previous.id() != r.id()) {
                         self.menu = Default::default();
                     }
                     self.input = Some(r);
+                    let entered = entered && (r.focused() || r.pressed() || r.clicked());
                     if entered
+                        && !accept
                         && m.online
                         && (needs_agent || model_error.is_some())
                         && (!draft.trim().is_empty() || has_input)
@@ -842,7 +850,7 @@ impl Chat {
                             model_error.unwrap_or(tr!("select-a-model-first"))
                         });
                     }
-                    let has_draft = !draft.trim().is_empty() || has_input || quoted;
+                    let mut has_draft = !draft.trim().is_empty() || has_input || quoted;
                     if r.changed() {
                         if self.recall.is_some() {
                             self.accept_recall(m);
@@ -850,12 +858,13 @@ impl Chat {
                             aliases.retain_matches(&m.drafts[&self.editor]);
                         }
                     }
+                    if r.pasted() && !modal {
+                        self.media.paste(ui, m);
+                        has_draft |= m.has_content(&self.editor);
+                    }
                     let can_send =
                         (ready && has_draft && !steering && !(mode == SendMode::Queue && full))
                             || (bot_command && m.online && !m.pending.contains(&key));
-                    if pasted && !modal {
-                        self.media.paste(ui, m);
-                    }
                     ui.row()
                         .w_fill()
                         .items_center()
@@ -986,8 +995,7 @@ impl Chat {
                 });
             if modal
                 || typing
-                || entered
-                || send
+                || ((entered || send) && !accept)
                 || self.recall.is_some()
                 || !m.online
                 || (fresh && m.pending.contains(""))
@@ -995,6 +1003,9 @@ impl Chat {
                 self.menu = Default::default();
             } else if let Some(input) = &self.input {
                 self.menu.show(ui, m, input, &card, accept);
+                if accept && self.menu.has_candidates() {
+                    send = false;
+                }
             }
             git.branch_picker(ui, m);
         });
