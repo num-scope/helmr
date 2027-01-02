@@ -526,17 +526,18 @@ current-reading-position = Current reading position
 view-question-and-reply = View question and reply
 
 ## Chat
-mods-tooltip = Mods · Agent activity
+mods-tooltip = Agent activity
 mods-waiting = Awaiting confirmation
 mods-tasks = Delegated tasks
 mods-checklist = Plan
-mods-plan = View full plan
 mods-tool = Tool call
 mods-tools = Tool calls
 mods-tools-failed = { $failures } failed
-mods-latest-call = Go to the latest tool call
-mods-failed-call = Go to the latest failed tool call
-mods-close = Close Mods
+mods-all = All
+mods-count = { $count } total
+mods-copy = Copy full text
+mods-locate = Show in chat
+mods-run = Run
 reconnect = Reconnect
 dismiss = Dismiss
 what-would-you-like-to-do = What would you like to do today?

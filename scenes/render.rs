@@ -922,7 +922,7 @@ fn mods_waits_for_a_reply_in_the_current_chat() {
             .accessibility()
             .nodes
             .iter()
-            .any(|(_, node)| node.label() == Some("Mods"));
+            .any(|(_, node)| node.label() == Some(tr!("mods-tooltip")));
         assert_eq!(visible, remaining >= 3, "{remaining} items");
         let m = app.desktop.model.as_mut().unwrap();
         m.timelines.get_mut("demo").unwrap().items.pop();

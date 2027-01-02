@@ -39,7 +39,7 @@ impl Panel<'_> {
                 theme.foreground = theme.muted_foreground;
                 theme.control_height = theme.control_height_sm;
                 let trigger = ui.with_theme(theme, |ui| {
-                    ui.button("Mods")
+                    ui.button(tr!("mods-tooltip"))
                         .ghost()
                         .icon(I::Cube)
                         .icon_only()
@@ -49,87 +49,98 @@ impl Panel<'_> {
                 });
                 let mut panel = ui.theme();
                 panel.radius_lg = radius::BUBBLE as f32;
-                panel.spacing = 9.;
+                panel.spacing = 5.;
                 ui.with_theme(panel, |ui| {
-                    ui.popover(&trigger).align(Align::End).children(|ui| {
-                        // Mid-turn instructions share the original plan and tool calls.
-                        let request = messages
-                            .rfind(|(_, item)| {
-                                item.kind == Kind::User && item.meta["steer"] != true
-                            })
-                            .unwrap_or(first);
-                        let jump = self.activity(ui, rows, request, expanded);
-                        if jump.is_some() {
-                            ui.close_popover();
-                        }
-                        jump
-                    })
+                    ui.popover(&trigger)
+                        .align(Align::End)
+                        .w(344)
+                        .children(|ui| {
+                            // Mid-turn instructions share the original plan and tool calls.
+                            let request = messages
+                                .rfind(|(_, item)| {
+                                    item.kind == Kind::User && item.meta["steer"] != true
+                                })
+                                .unwrap_or(first);
+                            let jump = self.activity(ui, rows, request, expanded);
+                            if jump.is_some() {
+                                ui.close_popover();
+                            }
+                            jump
+                        })
                 })
                 .flatten()
             })
     }
 }
 
-fn status(ui: &mut Ui, session: &Summary, prefs: &Prefs, primary: bool) {
-    let level = group(session, prefs);
-    sidebar::compact_status(ui, level);
-    let label = if session.status == Status::Blocked {
+const LINE: i32 = d::SMALL_CONTROL;
+
+#[derive(Default, Clone)]
+struct View {
+    folded: [bool; 3],
+    list: Option<usize>,
+    // Keep the selected item stable as new calls arrive at the top.
+    detail: Option<(usize, String, usize)>,
+}
+
+#[derive(Clone, Copy)]
+enum Entry<'a> {
+    Plan(&'a Step<'a>, usize, &'a serde_json::Value),
+    Tool(&'a Step<'a>),
+    Task(&'a Summary),
+}
+
+struct Section<'a> {
+    title: &'static str,
+    limit: usize,
+    entries: Vec<(usize, Entry<'a>)>,
+}
+
+impl<'a> Entry<'a> {
+    fn key(self) -> (&'a str, usize) {
+        match self {
+            Self::Plan(step, index, _) => (&step.item.id, index),
+            Self::Tool(step) => (&step.item.id, 0),
+            Self::Task(task) => (&task.id, 0),
+        }
+    }
+
+    fn full(self) -> &'a str {
+        match self {
+            Self::Plan(_, _, part) => part["step"].as_str().unwrap_or_default(),
+            Self::Tool(step) => {
+                let item = step.item;
+                if item.text.trim().is_empty() {
+                    item.meta["path"]
+                        .as_str()
+                        .or_else(|| item.meta["title"].as_str())
+                        .unwrap_or(tr!("mods-tool"))
+                } else {
+                    &item.text
+                }
+            }
+            Self::Task(task) => session_title(task),
+        }
+    }
+
+    fn failed(self) -> bool {
+        matches!(self, Self::Tool(step) if step.failed())
+    }
+
+    fn done(self) -> bool {
+        matches!(self, Self::Plan(_, _, part) if part["status"] == "completed")
+    }
+}
+
+fn status(session: &Summary, prefs: &Prefs) -> &'static str {
+    if session.status == Status::Blocked {
         tr!("mods-waiting")
     } else {
         sidebar::groups()
-            .get(level)
+            .get(group(session, prefs))
             .copied()
             .unwrap_or(tr!("closed"))
-    };
-    if primary {
-        ui.text(label).type_style(d::CONTROL).font_semibold();
-    } else {
-        ui.text(label).muted().type_style(d::CAPTION);
     }
-}
-
-fn action(ui: &mut Ui, glyph: I, label: &str) -> bool {
-    let mut t = ui.theme();
-    t.foreground = t.muted_foreground;
-    ui.with_theme(t, |ui| icon(ui, glyph, label))
-}
-
-fn section(ui: &mut Ui, key: &str, title: &str, count: impl std::fmt::Display) -> bool {
-    let roomy = ui.window_size().1 >= 720.;
-    let open = ui.local(key, || roomy);
-    let toggle = if open { tr!("collapse") } else { tr!("expand") };
-    let t = ui.theme();
-    let (arrow, header) = ui
-        .row()
-        .items_center()
-        .gap(space::XS)
-        .children_with_response(|ui| {
-            ui.text(title).type_style(d::CONTROL).font_semibold();
-            ui.row()
-                .ml(space::XS)
-                .px(6)
-                .h(d::LABEL.line)
-                .rounded_full()
-                .bg(t.muted)
-                .items_center()
-                .children(|ui| {
-                    ui.text(count)
-                        .type_style(d::CAPTION)
-                        .text_color(t.foreground.mix(t.muted_foreground, 0.8));
-                });
-            let glyph = if open {
-                I::ChevronDown
-            } else {
-                I::ChevronRight
-            };
-            action(ui, glyph, &format!("{toggle} · {title}"))
-        });
-    ui.spacer();
-    if arrow || crate::click(ui, &header) {
-        ui.local_mut(key, || roomy, |value| *value = !open);
-        return !open;
-    }
-    open
 }
 
 impl Panel<'_> {
@@ -140,12 +151,12 @@ impl Panel<'_> {
         (start, question): (usize, &Item),
         expanded: &mut HashSet<String>,
     ) -> Option<usize> {
-        let mut plan = None;
+        let mut plan = Vec::new();
         let mut calls = Vec::new();
         let mut tasks = Vec::new();
         for (row, entry) in rows.iter().enumerate() {
             match entry {
-                Row::Task(task) => tasks.push((row, *task)),
+                Row::Task(task) => tasks.push((row, Entry::Task(task))),
                 Row::Steps(steps) if row > start && steps[0].item.turn_id == question.turn_id => {
                     for step in steps {
                         let item = step.item;
@@ -153,10 +164,16 @@ impl Panel<'_> {
                             && let Some(parts) =
                                 item.meta["plan"].as_array().filter(|p| !p.is_empty())
                         {
-                            plan = Some((row, step, parts));
+                            plan.clear();
+                            plan.extend(
+                                parts
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, part)| (row, Entry::Plan(step, index, part))),
+                            );
                         }
                         if item.kind == Kind::ToolCall {
-                            calls.push((row, step));
+                            calls.push((row, Entry::Tool(step)));
                         }
                     }
                 }
@@ -164,221 +181,409 @@ impl Panel<'_> {
             }
         }
 
-        let has_details = plan.is_some() || !calls.is_empty() || !tasks.is_empty();
-        ui.row()
-            .w(if has_details { 328 } else { 212 })
-            .items_center()
-            .gap(space::SM)
-            .children(|ui| {
-                status(ui, self.session, self.prefs, true);
-                ui.spacer();
-                if action(ui, I::Close, tr!("mods-close")) {
-                    ui.close_popover();
-                }
+        if plan.is_empty() && calls.is_empty() && tasks.is_empty() {
+            ui.row().items_center().gap(space::SM).children(|ui| {
+                sidebar::compact_status(ui, group(self.session, self.prefs));
+                ui.text(status(self.session, self.prefs))
+                    .type_style(d::LABEL);
             });
-        if !has_details {
             return None;
         }
-
-        ui.separator();
-        let mut jump = None;
-        if let Some((row, step, parts)) = plan
-            && checklist(ui, parts)
-        {
-            rows[row].reveal(step, expanded);
-            jump = Some(row);
-        }
-        if !calls.is_empty()
-            && tools(ui, &calls)
-            && let Some(&(row, step)) = calls
+        calls.reverse();
+        let sections = [
+            Section {
+                title: tr!("mods-checklist"),
+                limit: 4,
+                entries: plan,
+            },
+            Section {
+                title: tr!("mods-tools"),
+                limit: 4,
+                entries: calls,
+            },
+            Section {
+                title: tr!("mods-tasks"),
+                limit: 2,
+                entries: tasks,
+            },
+        ];
+        let key = (&question.session, &question.id);
+        let mut view = ui.local(key, View::default);
+        let selected = view.detail.as_ref().and_then(|(section, id, part)| {
+            sections[*section]
+                .entries
                 .iter()
-                .rfind(|(_, step)| step.failed())
-                .or_else(|| calls.last())
-        {
-            rows[row].reveal(step, expanded);
-            jump = Some(row);
-        }
-        if !tasks.is_empty() {
-            ui.column().w_fill().gap(space::XS).children(|ui| {
-                let open = ui
-                    .row()
-                    .w_fill()
-                    .items_center()
-                    .children(|ui| section(ui, "tasks", tr!("mods-tasks"), tasks.len()));
-                if open {
-                    for (row, task) in tasks {
-                        ui.row()
-                            .w_fill()
-                            .gap(space::SM)
-                            .items_center()
-                            .children(|ui| {
-                                if let Some(bot) = task
-                                    .bot_id
-                                    .as_ref()
-                                    .and_then(|id| self.bots.iter().find(|bot| &bot.id == id))
-                                {
-                                    crate::bot::avatar(ui, bot, d::BODY.line);
-                                } else {
-                                    agent::mark(ui, &task.provider);
-                                }
-                                ui.text(self.prefs.agent_name(task))
-                                    .type_style(d::LABEL)
-                                    .truncate();
-                                let title = session_title(task);
-                                ui.text(title)
-                                    .type_style(d::LABEL)
-                                    .muted()
-                                    .w_fill()
-                                    .truncate()
-                                    .tooltip(title);
-                                status(ui, task, self.prefs, false);
-                                if action(ui, I::ArrowUpRight, tr!("open-task")) {
-                                    jump = Some(row);
-                                }
-                            });
-                    }
+                .copied()
+                .find(|(_, e)| e.key() == (id.as_str(), *part))
+        });
+        if let Some((row, entry)) = selected {
+            if ui.key(("detail", entry.key()), |ui| detail(ui, entry, &mut view)) {
+                if let Entry::Tool(step) | Entry::Plan(step, _, _) = entry {
+                    rows[row].reveal(step, expanded);
                 }
+                return Some(row);
+            }
+        } else if let Some(index) = view.list.filter(|&i| !sections[i].entries.is_empty()) {
+            view.detail = None;
+            let entries = &sections[index].entries;
+            let height = (ui.window_size().1 - 200.)
+                .clamp(84., 308.)
+                .min(entries.len() as f32 * LINE as f32);
+            ui.key(("list", index), |ui| {
+                ui.list(entries.len())
+                    .row_height(LINE)
+                    .h(height)
+                    .scrollbar_gutter()
+                    .show(|ui, i| {
+                        self.line(ui, index, entries[i].1, &mut view);
+                    });
+                ui.row().w_fill().items_center().children(|ui| {
+                    if back(ui) {
+                        view.list = None;
+                    }
+                    ui.spacer();
+                    ui.text(tr!("mods-count", count = entries.len()))
+                        .muted()
+                        .type_style(d::CAPTION);
+                });
             });
+        } else {
+            view.list = None;
+            view.detail = None;
+            for (index, section) in sections.iter().enumerate() {
+                if !section.entries.is_empty() {
+                    ui.key(("section", index), |ui| {
+                        ui.column().w_fill().children(|ui| {
+                            section.header(ui, index, &mut view);
+                            if !view.folded[index] {
+                                let first = section
+                                    .entries
+                                    .iter()
+                                    .take_while(|(_, e)| e.done())
+                                    .count()
+                                    .saturating_sub(1)
+                                    .min(section.entries.len().saturating_sub(section.limit));
+                                for &(_, entry) in
+                                    section.entries.iter().skip(first).take(section.limit)
+                                {
+                                    ui.key(entry.key(), |ui| {
+                                        self.line(ui, index, entry, &mut view)
+                                    });
+                                }
+                            }
+                        });
+                    });
+                }
+            }
         }
-        jump
+        ui.local_mut(key, View::default, |slot| *slot = view);
+        None
+    }
+
+    fn line(&self, ui: &mut Ui, index: usize, entry: Entry<'_>, view: &mut View) {
+        let t = ui.theme();
+        let (verb, text) = match entry {
+            Entry::Tool(step) => tool_label(step, entry.full()),
+            Entry::Task(task) => (
+                self.prefs.agent_name(task),
+                preview(entry.full()).to_owned(),
+            ),
+            Entry::Plan(..) => ("", preview(entry.full()).to_owned()),
+        };
+        let label = format!("{} {text}", preview(verb));
+        ui.stack().w_fill().h(LINE).children(|ui| {
+            if ui
+                .button("")
+                .small()
+                .ghost()
+                .w_fill()
+                .aria_label(label.trim())
+                .clicked()
+            {
+                view.select(index, entry);
+            }
+            ui.row()
+                .fill()
+                .px(space::XS)
+                .gap(space::SM)
+                .items_center()
+                .children(|ui| {
+                    match entry {
+                        Entry::Task(task) => {
+                            if let Some(bot) = task
+                                .bot_id
+                                .as_ref()
+                                .and_then(|id| self.bots.iter().find(|bot| &bot.id == id))
+                            {
+                                crate::bot::avatar(ui, bot, d::BODY.line);
+                            } else {
+                                agent::mark(ui, &task.provider);
+                            }
+                        }
+                        Entry::Plan(_, _, part) => {
+                            let (glyph, ink) = match part["status"].as_str() {
+                                Some("completed") => (I::Success, t.success),
+                                Some("inProgress") => (I::Clock, t.accent),
+                                _ => (I::Circle, t.muted_foreground),
+                            };
+                            ui.icon(glyph).size(d::ICON).text_color(ink);
+                        }
+                        Entry::Tool(step) => {
+                            let (glyph, ink) = if step.failed() {
+                                (I::Alert, t.danger)
+                            } else {
+                                match step.item.state {
+                                    State::Streaming | State::Pending => (I::Clock, t.accent),
+                                    State::Cancelled => (I::Ban, t.muted_foreground),
+                                    _ => (step.glyph(), t.muted_foreground),
+                                }
+                            };
+                            ui.icon(glyph).size(d::ICON).text_color(ink);
+                        }
+                    }
+                    if !verb.is_empty() {
+                        ui.row().max_w(96).children(|ui| {
+                            ui.text(preview(verb))
+                                .type_style(d::LABEL)
+                                .muted()
+                                .truncate();
+                        });
+                    }
+                    ui.text(text).type_style(d::LABEL).w_fill().truncate();
+                    if let Entry::Task(task) = entry {
+                        ui.text(status(task, self.prefs))
+                            .muted()
+                            .type_style(d::CAPTION);
+                    } else {
+                        duration(ui, entry, false);
+                    }
+                });
+        });
     }
 }
 
-fn checklist(ui: &mut Ui, parts: &[serde_json::Value]) -> bool {
-    let t = ui.theme();
-    let done = parts.iter().filter(|p| p["status"] == "completed").count();
-    ui.column().w_fill().gap(space::XS).children(|ui| {
-        let (open, jump) = ui
-            .row()
-            .w_fill()
-            .items_center()
-            .gap(space::SM)
-            .children(|ui| {
-                let open = section(
-                    ui,
-                    "plan",
-                    tr!("mods-checklist"),
-                    format!("{done}/{}", parts.len()),
-                );
-                let segments = parts.len().min(8);
-                ui.row().w(64).gap(space::XXS).children(|ui| {
-                    for i in 0..segments {
-                        let ink = if (i + 1) * parts.len() <= done * segments {
-                            t.success
-                        } else {
-                            t.border_strong
-                        };
-                        ui.row()
-                            .w_fill()
-                            .h(space::XS)
-                            .rounded_full()
-                            .bg(ink)
-                            .children(|_| {});
-                    }
-                });
-                (open, action(ui, I::ArrowUpRight, tr!("mods-plan")))
-            });
-        if !open {
-            return jump;
-        }
-        let first = parts
-            .iter()
-            .position(|p| p["status"] != "completed")
-            .unwrap_or(parts.len())
-            .saturating_sub(1)
-            .min(parts.len().saturating_sub(4));
-        for part in parts.iter().skip(first).take(4) {
-            let Some(text) = part["step"].as_str() else {
-                continue;
-            };
-            let (glyph, ink) = match part["status"].as_str() {
-                Some("completed") => (I::Success, t.success),
-                Some("inProgress") => (I::Clock, t.accent),
-                _ => (I::Circle, t.muted_foreground),
-            };
-            ui.row()
-                .h(d::BODY.line)
-                .w_fill()
-                .items_center()
-                .gap(space::SM)
-                .children(|ui| {
-                    ui.icon(glyph).size(d::ICON).text_color(ink);
-                    ui.text(text)
-                        .w_fill()
-                        .type_style(d::LABEL)
-                        .truncate()
-                        .tooltip(text);
-                });
-        }
-        jump
-    })
+impl View {
+    fn select(&mut self, index: usize, entry: Entry<'_>) {
+        let (id, part) = entry.key();
+        self.detail = Some((index, id.to_owned(), part));
+    }
 }
 
-fn tools(ui: &mut Ui, calls: &[(usize, &Step<'_>)]) -> bool {
-    let t = ui.theme();
-    let failures = calls.iter().filter(|(_, step)| step.failed()).count();
-    ui.column().w_fill().gap(space::XS).children(|ui| {
-        let (open, jump) = ui
-            .row()
+impl Section<'_> {
+    fn header(&self, ui: &mut Ui, index: usize, view: &mut View) {
+        let t = ui.theme();
+        let plan = matches!(self.entries[0].1, Entry::Plan(..));
+        let count = self.entries.len();
+        let done = self.entries.iter().filter(|(_, e)| e.done()).count();
+        let failures = self.entries.iter().filter(|(_, e)| e.failed()).count();
+        let folded = view.folded[index];
+        ui.row()
             .w_fill()
+            .h(LINE)
+            .gap(space::XS)
             .items_center()
-            .gap(space::SM)
             .children(|ui| {
-                let open = section(ui, "tools", tr!("mods-tools"), calls.len());
-                let target = if failures > 0 {
-                    ui.text(tr!("mods-tools-failed", failures = failures))
-                        .type_style(d::CAPTION)
-                        .text_color(t.danger);
-                    tr!("mods-failed-call")
-                } else {
-                    tr!("mods-latest-call")
-                };
-                (open, action(ui, I::ArrowUpRight, target))
-            });
-        if !open {
-            return jump;
-        }
-        for (_, step) in calls.iter().rev().take(4) {
-            let item = step.item;
-            let name = item.meta["title"]
-                .as_str()
-                .or_else(|| item.text.lines().next())
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(tr!("mods-tool"));
-            let (glyph, ink) = if step.failed() {
-                (I::Alert, t.danger)
-            } else {
-                match item.state {
-                    State::Streaming | State::Pending => (I::Clock, t.accent),
-                    State::Cancelled => (I::Ban, t.muted_foreground),
-                    _ => (step.glyph(), t.muted_foreground),
-                }
-            };
-            ui.row()
-                .h(d::BODY.line)
-                .w_fill()
-                .items_center()
-                .gap(space::SM)
-                .children(|ui| {
-                    ui.icon(glyph).size(d::ICON).text_color(ink);
-                    ui.text(name)
-                        .type_style(d::LABEL)
-                        .w_fill()
-                        .truncate()
-                        .tooltip(name);
-                    if let Some(ms) = item.meta["duration_ms"].as_u64() {
-                        let label = if ms < 1000 {
-                            format!("{ms} ms")
+                let (toggle, area) = ui
+                    .row()
+                    .items_center()
+                    .gap(space::XS)
+                    .children_with_response(|ui| {
+                        ui.text(self.title).type_style(d::CONTROL).font_semibold();
+                        ui.row()
+                            .px(6)
+                            .h(d::LABEL.line)
+                            .rounded_full()
+                            .bg(t.muted)
+                            .items_center()
+                            .children(|ui| {
+                                let label = if plan {
+                                    format!("{done}/{count}")
+                                } else {
+                                    count.to_string()
+                                };
+                                ui.text(label).type_style(d::CAPTION).muted();
+                            });
+                        let (glyph, action) = if folded {
+                            (I::ChevronRight, tr!("expand"))
                         } else {
-                            tr!(
-                                "elapsed-seconds",
-                                seconds = format!("{:.1}", ms as f32 / 1000.)
-                            )
+                            (I::ChevronDown, tr!("collapse"))
                         };
-                        ui.text(label).type_style(d::CAPTION).muted();
+                        icon(ui, glyph, &format!("{action} · {}", self.title))
+                    });
+                if toggle || crate::click(ui, &area) {
+                    view.folded[index] = !folded;
+                }
+                ui.spacer();
+                if plan {
+                    let segments = count.min(8);
+                    ui.row().w(60).gap(space::XXS).children(|ui| {
+                        for i in 0..segments {
+                            let ink = if (i + 1) * count <= done * segments {
+                                t.success
+                            } else {
+                                t.border_strong
+                            };
+                            ui.row()
+                                .w_fill()
+                                .h(space::XS)
+                                .rounded_full()
+                                .bg(ink)
+                                .children(|_| {});
+                        }
+                    });
+                }
+                if failures > 0 {
+                    let mut fail_theme = t;
+                    fail_theme.foreground = t.danger;
+                    if ui.with_theme(fail_theme, |ui| {
+                        ui.button(tr!("mods-tools-failed", failures = failures))
+                            .small()
+                            .ghost()
+                            .clicked()
+                    }) && let Some((_, entry)) = self.entries.iter().find(|(_, e)| e.failed())
+                    {
+                        view.select(index, *entry);
                     }
-                });
+                }
+                if count > self.limit
+                    && ui
+                        .button(tr!("mods-all"))
+                        .small()
+                        .ghost()
+                        .aria_label(format!("{} {}", tr!("mods-all"), self.title))
+                        .clicked()
+                {
+                    view.list = Some(index);
+                }
+            });
+    }
+}
+
+// Limit shaping and accessibility labels even for a single, very long argument.
+fn preview(text: &str) -> &str {
+    let end = text
+        .char_indices()
+        .nth(80)
+        .map_or(text.len(), |(end, _)| end);
+    text[..end].lines().next().unwrap_or_default().trim()
+}
+
+fn tool_label(step: &Step<'_>, full: &str) -> (&'static str, String) {
+    let item = step.item;
+    let title = item.meta["title"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(full);
+    let path = item.meta["path"].as_str().filter(|s| !s.trim().is_empty());
+    let (verb, source) = match step.glyph() {
+        I::Terminal => {
+            let command = preview(full.trim_start())
+                .split_whitespace()
+                .take(3)
+                .enumerate()
+                .filter(|(i, arg)| *i == 0 || !arg.starts_with('-'))
+                .map(|(_, word)| word)
+                .collect::<Vec<_>>()
+                .join(" ");
+            return (tr!("mods-run"), command);
         }
-        jump
-    })
+        I::FileText => (tr!("read"), path.unwrap_or(title)),
+        I::FileDiff => (tr!("edit"), path.unwrap_or(title)),
+        I::Search | I::Globe => (tr!("search"), title),
+        I::Folder => (tr!("list-directory"), path.unwrap_or(title)),
+        _ => ("", title),
+    };
+    let mut summary = source.trim();
+    if path.is_none()
+        && let Some(rest) = summary
+            .strip_prefix(verb)
+            .filter(|s| s.starts_with(char::is_whitespace))
+            .map(str::trim_start)
+            .filter(|s| !s.is_empty())
+    {
+        summary = rest;
+    }
+    if matches!(step.glyph(), I::FileText | I::FileDiff | I::Folder) {
+        summary = summary
+            .trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(summary);
+    }
+    (verb, preview(summary).to_owned())
+}
+
+fn duration(ui: &mut Ui, entry: Entry<'_>, detail: bool) {
+    let Entry::Tool(step) = entry else { return };
+    let Some(ms) = step.item.meta["duration_ms"].as_u64() else {
+        return;
+    };
+    let time = match ms {
+        ..1000 => format!("{ms} ms"),
+        1000..60000 => tr!(
+            "elapsed-seconds",
+            seconds = format!("{:.1}", ms as f32 / 1000.)
+        ),
+        _ => format!("{}:{:02}", ms / 60000, ms / 1000 % 60),
+    };
+    if step.failed() {
+        let label = if detail {
+            format!("{}{time}", tr!("failed-prefix"))
+        } else {
+            time
+        };
+        let color = ui.theme().danger;
+        ui.text(label).type_style(d::CAPTION).text_color(color);
+    } else {
+        ui.text(time).type_style(d::CAPTION).muted();
+    }
+}
+
+fn back(ui: &mut Ui) -> bool {
+    ui.button(tr!("back"))
+        .small()
+        .ghost()
+        .icon(I::ChevronLeft)
+        .clicked()
+}
+
+fn detail(ui: &mut Ui, entry: Entry<'_>, view: &mut View) -> bool {
+    let text = entry.full();
+    ui.scroll()
+        .w_fill()
+        .max_h(180)
+        .scrollbar_gutter()
+        .children(|ui| {
+            let content = ui.text(text).type_style(d::LABEL).w_fill();
+            if matches!(entry, Entry::Tool(_)) {
+                content.mono().selectable();
+            } else {
+                content.selectable();
+            }
+        });
+    ui.row()
+        .w_fill()
+        .items_center()
+        .gap(space::XS)
+        .children(|ui| {
+            if back(ui) {
+                view.detail = None;
+            }
+            ui.spacer();
+            duration(ui, entry, true);
+            if icon(ui, I::Copy, tr!("mods-copy")) {
+                ui.copy_text(text);
+                ui.toast(tr!("copied"));
+            }
+            let jump = if matches!(entry, Entry::Task(_)) {
+                tr!("open-task")
+            } else {
+                tr!("mods-locate")
+            };
+            ui.button(jump)
+                .small()
+                .ghost()
+                .icon(I::ArrowUpRight)
+                .clicked()
+        })
 }
