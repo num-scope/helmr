@@ -489,6 +489,7 @@ activity-editing = Editing files
 activity-running = Running a command
 activity-browsing = Searching the web
 activity-generating = Generating an image
+generated-image = Generated image
 activity-viewing = Viewing an image
 activity-tool = Using a tool
 answered = Answered

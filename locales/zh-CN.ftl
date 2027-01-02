@@ -438,6 +438,7 @@ activity-editing = 正在修改文件
 activity-running = 正在运行命令
 activity-browsing = 正在搜索网页
 activity-generating = 正在生成图片
+generated-image = 已生成图片
 activity-viewing = 正在查看图片
 activity-tool = 正在调用工具
 answered = 已答复

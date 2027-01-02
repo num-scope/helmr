@@ -85,6 +85,7 @@ impl Step<'_> {
         match i.kind {
             Kind::Plan => I::Checklist,
             Kind::Diff => I::FileDiff,
+            Kind::Attachment => I::Image,
             Kind::Progress => I::Sparkle,
             Kind::Question | Kind::Approval => I::Shield,
             _ => match activity {
@@ -293,11 +294,22 @@ pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: boo
     }
     let mut rows = Vec::new();
     for turn in items.chunk_by(|a, b| a.turn_id == b.turn_id) {
+        // Image generation ends as a standalone attachment. Only a completed
+        // turn's trailing images can be the reply themselves.
+        let live = active.is_some() && turn[0].turn_id.as_deref() == active;
+        let last_content = turn.iter().rposition(|i| match i.kind {
+            Kind::Attachment | Kind::Notice => false,
+            Kind::Diff => i.meta["aggregate"] != true,
+            Kind::Progress | Kind::Assistant => {
+                !i.text.trim().is_empty() || !i.blocks.is_empty() || i.meta["questions"].is_array()
+            }
+            _ => true,
+        });
         let mut review = vec![];
         let mut stopped = interrupted
             && active.is_none()
             && turn.last().map(|i| &i.id) == items.last().map(|i| &i.id);
-        for i in turn {
+        for (index, i) in turn.iter().enumerate() {
             stopped |= i.state == State::Cancelled
                 && matches!(
                     i.kind,
@@ -343,6 +355,13 @@ pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: boo
                 Kind::Approval | Kind::Question if i.state == State::Pending => continue,
                 Kind::Approval => true,
                 Kind::ToolResult => true,
+                Kind::Attachment => {
+                    (live
+                        || stopped
+                        || i.state != State::Done
+                        || last_content.is_some_and(|last| index < last))
+                        && i.blocks.iter().any(|block| block["type"] == "image")
+                }
                 // Some providers send a blank reply before the first chunk arrives.
                 Kind::Assistant
                     if i.state == State::Streaming
@@ -379,7 +398,7 @@ pub(super) fn rows<'a>(items: &'a [Item], active: Option<&str>, interrupted: boo
                 rows.push(Row::Steps(vec![entry]));
             }
         }
-        if stopped && (active.is_none() || active != turn[0].turn_id.as_deref()) {
+        if stopped && !live {
             if let Some(Row::Message { item, stopped }) = rows.last_mut()
                 && item.turn_id == turn[0].turn_id
                 && item.kind == Kind::Assistant
@@ -827,6 +846,7 @@ impl Chat {
             match i.kind {
                 Kind::Plan => tr!("plan").into(),
                 Kind::Diff => tr!("file-changes").into(),
+                Kind::Attachment => tr!("generated-image").into(),
                 Kind::ToolResult => tr!("output").into(),
                 Kind::ToolCall => tr!(
                     "run-command",
