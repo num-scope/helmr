@@ -30,6 +30,8 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes build-server 'whoami && pwd'
 
 Release builds include remote service packages for ARM64 and x86_64 on macOS and Linux. If a development build lacks a package, connect from a [packaged app](./install.mdx) or build Core from source on the remote host.
 
+After adding a host, choose a layout for **Spaces** in **Settings → Appearance → Sidebar**. **By computer** groups each computer’s bots and projects together. **Flat** lists bots first, then projects, with the host beside each name. Click a project on a connected host to switch to it.
+
 ## Check where a task runs
 
 Check the host and project below the input before sending a task. Models, file suggestions, and skills come from that host. For example, `@README` searches the remote project and `/` lists commands and skills from the remote agent.

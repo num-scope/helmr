@@ -10,7 +10,7 @@ Helmr 是一款原生桌面应用，支持 macOS、Windows 和 Linux。你可以
 
 1. 安装 Helmr。桌面安装包已包含 [`helmr` 命令行工具](https://helmr.wu-clan.cc/docs/cli/)和后台服务。
 2. 在执行任务的主机上配置 Git 和至少一个智能体（Codex、[Claude Code](https://code.claude.com/docs/en/quickstart)、Grok 或 Pi）。
-3. 在侧栏顶部选择「聊天」即可开始聊天。要在已有项目中工作，选择「空间」并添加项目文件夹。
+3. 在左侧选择「聊天」即可开始聊天。要在已有项目中工作，选择「空间」并添加项目文件夹。
 
 第一次发送消息时，Helmr 在执行主机的文档目录下创建 `Helmr/YYYY-MM-DD`。同一天新建的项目外聊天共用这个目录。可在「设置 → 通用 → 项目外聊天文件夹」更改根目录，已有聊天继续使用原目录。
 
