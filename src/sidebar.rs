@@ -8,13 +8,16 @@ use crate::{
 };
 use cpui::{Color, FileDialog, LineCap, LineJoin, Path, StrokeStyle, Ui};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod activity;
 pub(crate) mod close;
+mod layout;
 mod manager;
+mod overview;
 
 use activity::{SpaceActivity, agent_menu, toggle_agent_pin};
 
@@ -236,12 +239,9 @@ pub(crate) enum Selector {
 impl Selector {
     pub(crate) fn label(self, ui: &mut Ui, label: &str) {
         let compact = d::narrow_sidebar(ui);
-        let heading = matches!(self, Self::View(_));
         let ink = ui.theme().foreground;
         let style = if compact || matches!(self, Self::Filter) {
             d::CAPTION
-        } else if heading {
-            d::CONTROL
         } else {
             d::LABEL
         };
@@ -269,7 +269,7 @@ impl Selector {
                         if !label.is_empty() {
                             ui.text(label)
                                 .type_style(style)
-                                .when(heading, |text| text.font_medium())
+                                .when(matches!(self, Self::View(_)), |text| text.font_medium())
                                 .truncate();
                         }
                         d::overlay_icon(ui, I::ChevronDown, caret, ink);
@@ -342,35 +342,7 @@ pub(crate) fn empty_view_icon(ui: &mut Ui, view: View) {
         .children(|ui| ui.with_theme(theme, |ui| view_icon(ui, view)));
 }
 
-fn agents_button(ui: &mut Ui, back: Option<View>) -> bool {
-    let mut theme = ui.theme();
-    let hint = back.map(|view| tr!("back-to-view", view = view.name()));
-    let label = hint.as_deref().unwrap_or(tr!("view-agents"));
-    ui.stack()
-        .size(d::SMALL_CONTROL, d::SMALL_CONTROL)
-        .justify_center()
-        .items_center()
-        .when(back.is_some(), |stack| {
-            stack.rounded(radius::ROW).bg(theme.accent.alpha(0.12))
-        })
-        .children(|ui| {
-            let clicked = ui
-                .button("")
-                .small()
-                .w(d::SMALL_CONTROL)
-                .ghost()
-                .aria_label(label)
-                .tooltip(label)
-                .clicked();
-            if back.is_some() {
-                theme.foreground = theme.accent;
-            }
-            ui.with_theme(theme, |ui| view_icon(ui, View::Agents));
-            clicked
-        })
-}
-
-fn new_chat_button(ui: &mut Ui, m: &mut Model) {
+fn new_chat_button(ui: &mut Ui, m: &Model) -> bool {
     let key = crate::actions::key(&m.prefs.settings, 0);
     let empty = !m.prefs.can_compose();
     let hint = if m.prefs.in_chat {
@@ -383,13 +355,9 @@ fn new_chat_button(ui: &mut Ui, m: &mut Model) {
     } else {
         hint.as_str()
     };
-    if ui
-        .row()
+    ui.row()
         .disabled(empty)
         .children(|ui| d::Glyph::Compose.button(ui, label))
-    {
-        m.new_chat();
-    }
 }
 
 pub(crate) fn groups() -> [&'static str; 5] {
@@ -621,13 +589,52 @@ fn space_item(ui: &mut Ui, name: &str, selected: bool, stats: SpaceStats) -> boo
     })
 }
 
-fn scrolling_list<'u, 'a>(ui: &'u mut Ui<'a>) -> cpui::Container<'u, 'a> {
-    ui.scroll()
-        .fill()
-        .scrollbar(cpui::Scrollbar::Scroll)
-        .mr(-space::SM)
-        .pl(d::SIDEBAR_LIST_INSET - space::SM)
-        .scrollbar_gutter()
+// Project and date sections share a single scroll area. Preserve the extent of
+// long sections without building a widget and context menu for every session.
+fn session_rows<T>(
+    ui: &mut Ui,
+    rows: &[T],
+    height: i32,
+    reveal: Option<usize>,
+    mut draw: impl FnMut(&mut Ui, &T),
+) {
+    let screen = (ui.window_size().1 / height as f32).ceil().max(1.) as usize;
+    if rows.len() <= 2 * screen {
+        for row in rows {
+            draw(ui, row);
+        }
+        return;
+    }
+    // A reveal may take more than one layout pass in a frame. Keep its target
+    // available until the new scroll position is reflected in the bounds.
+    let (target, top) = ui.column().w_fill().h(0).children_with_response(|ui| {
+        let now = ui.elapsed();
+        ui.local_mut(
+            "reveal",
+            || None,
+            |pending| {
+                if let Some(index) = reveal {
+                    *pending = Some((now, index));
+                }
+                pending
+                    .filter(|&(time, _)| time == now)
+                    .map(|(_, index)| index)
+            },
+        )
+    });
+    let offset = (-top.rect().y / height as f32).max(0.) as usize;
+    let center = target.unwrap_or(offset + screen / 2);
+    let start = center.saturating_sub(screen).min(rows.len());
+    let end = (center + screen + 1).min(rows.len());
+    ui.column()
+        .w_fill()
+        .h(rows.len() as f32 * height as f32)
+        .pt(start as f32 * height as f32)
+        .children(|ui| {
+            for (index, row) in rows[start..end].iter().enumerate() {
+                ui.key(start + index, |ui| draw(ui, row));
+            }
+        });
 }
 
 // The native thumb widens beyond the 8 px margin. Keep scrolling in CPUI and
@@ -810,7 +817,6 @@ impl Navigation {
         settings: &mut Panel,
         peers: &mut HashMap<String, Model>,
     ) {
-        let t = ui.theme();
         let (blocked, has_agents) = std::iter::once(&*m)
             .chain(peers.values().filter(|p| p.online))
             .flat_map(|p| p.summaries.values())
@@ -820,8 +826,7 @@ impl Navigation {
                     any || s.status != Status::Closed,
                 )
             });
-        let collapsed = m.prefs.collapsed;
-        let mut switch = None;
+        let rail = m.prefs.settings.activity_bar;
         ui.column().w(width).h_fill().px(space::SM).children(|ui| {
             ui.row()
                 .w_fill()
@@ -830,104 +835,42 @@ impl Navigation {
                 .justify_end()
                 .items_center()
                 .children(|ui| {
-                    if !collapsed
-                        && icon(
-                            ui,
-                            I::Sidebar,
-                            &tr!(
-                                "collapse-sidebar-shortcut",
-                                key = crate::actions::key(&m.prefs.settings, 2)
-                            ),
-                        )
-                    {
-                        m.prefs.collapsed = true;
-                        m.prefs.save();
-                    }
+                    self.view_actions(ui, m);
+                    self.sidebar_controls(ui, m);
                 });
-            if collapsed {
-                ui.column()
-                    .fill()
-                    .items_center()
-                    .gap(space::SM)
-                    .children(|ui| {
-                        if icon(ui, I::SidebarCollapsed, tr!("expand-sidebar")) {
-                            m.prefs.collapsed = false;
-                            m.prefs.save();
-                        }
-                        if m.prefs.settings.view != View::Agents || has_agents {
-                            new_chat_button(ui, m);
-                        }
-                        let open_agents = if blocked > 0 {
-                            ui.button(blocked)
-                                .icon(I::Bell)
-                                .aria_label(tr!("waiting-blocked", blocked = blocked))
-                                .tooltip(tr!("view-chats-needing-attention"))
-                                .small()
-                                .ghost()
-                                .clicked()
-                        } else {
-                            agents_button(ui, None)
-                        };
-                        if open_agents {
-                            self.select_view(m, View::Agents);
-                            if blocked > 0 {
-                                self.set_agent_filter(Some(0));
-                            }
-                        }
-                        scrolling_list(ui).children(|ui| {
-                            for s in m.prefs.workspace.root_projects() {
-                                if !m.prefs.workspace.includes(s) {
-                                    continue;
-                                }
-                                let selected = s.folder == m.prefs.workspace.root(&m.prefs.folder);
-                                let focus = crate::motion::state(ui, &s.folder, selected);
-                                let (_, r) = ui
-                                    .row()
-                                    .h(d::ROW)
-                                    .w_fill()
-                                    .justify_center()
-                                    .items_center()
-                                    .rounded(radius::ROW)
-                                    .bg(t.foreground.alpha(0.1 * focus))
-                                    .hover(|s| s.bg(t.foreground.alpha(0.05 + 0.05 * focus)))
-                                    .children_with_response(|ui| dot(ui, s.color));
-                                ui.tooltip(&r, s.name());
-                                if selected && self.shown_project != m.prefs.folder {
-                                    self.shown_project.clone_from(&m.prefs.folder);
-                                    ui.scroll_into_view(&r);
-                                }
-                                if click(ui, &r) {
-                                    switch = Some(s.folder.clone());
-                                }
-                            }
+            if rail {
+                ui.row().fill().gap(space::MD).children(|ui| {
+                    ui.column()
+                        .w(d::ROW)
+                        .h_fill()
+                        .pb(space::SM)
+                        .gap(space::XS)
+                        .items_center()
+                        .children(|ui| {
+                            self.pages(ui, m, blocked, has_agents);
+                            ui.spacer();
+                            self.machines.selector(ui, m, peers);
+                            settings.sidebar_button(ui);
                         });
+                    ui.column()
+                        .fill()
+                        .children(|ui| self.view_panel(ui, m, peers));
+                });
+            } else {
+                self.pages(ui, m, blocked, has_agents);
+                self.view_panel(ui, m, peers);
+                ui.row()
+                    .w_fill()
+                    .h(d::TITLE_BAR)
+                    .gap(space::XS)
+                    .items_center()
+                    .children(|ui| {
                         self.machines.selector(ui, m, peers);
+                        ui.spacer();
                         settings.sidebar_button(ui);
                     });
-                return;
             }
-            self.toolbar(ui, m, blocked, has_agents);
-            let view = m.prefs.settings.view;
-            crate::motion::page(ui, ("sidebar", &m.prefs.host, view))
-                .fill()
-                .gap(0)
-                .children(|ui| self.content(ui, m, peers, view));
-            ui.separator();
-            ui.row()
-                .w_fill()
-                .h(d::TITLE_BAR)
-                .gap(space::XS)
-                .items_center()
-                .children(|ui| {
-                    self.machines.selector(ui, m, peers);
-                    ui.spacer();
-                    settings.sidebar_button(ui);
-                });
         });
-        if let Some(folder) = switch {
-            m.prefs.settings.view = View::Spaces;
-            m.open_project(folder);
-        }
     }
 
     fn search_control(&mut self, ui: &mut Ui, m: &Model) {
@@ -946,6 +889,14 @@ impl Navigation {
         }
     }
 
+    fn view_panel(&mut self, ui: &mut Ui, m: &mut Model, peers: &mut crate::machines::Peers) {
+        let view = m.prefs.settings.view;
+        crate::motion::page(ui, ("sidebar", &m.prefs.host, view))
+            .fill()
+            .gap(0)
+            .children(|ui| self.content(ui, m, peers, view));
+    }
+
     fn content(
         &mut self,
         ui: &mut Ui,
@@ -955,7 +906,7 @@ impl Navigation {
     ) {
         ui.key(view, |ui| match view {
             View::Spaces => {
-                if let Some(folder) = self.spaces(ui, m) {
+                if let Some(folder) = self.spaces(ui, m, peers) {
                     m.open_checkout(folder);
                 }
             }
@@ -1026,126 +977,17 @@ impl Navigation {
         self.select_view(m, next);
     }
 
-    fn view_menu(&mut self, ui: &mut Ui, m: &mut Model, icon_only: bool) {
-        let view = m.prefs.settings.view;
-        let primary = self.primary_view(view);
-        let label = if icon_only { "" } else { primary.name() };
-        let trigger = Selector::View(primary).button(ui, label, Some(primary.name()));
-        if icon_only {
-            ui.tooltip(&trigger, primary.name());
-        }
-        ui.dropdown_menu(&trigger).children(|ui| {
-            for item in [View::Spaces, View::Chats, View::Bots] {
-                let current = item == view;
-                let hit = ui.stack().w(d::VIEW_MENU_WIDTH).h(d::ROW).children(|ui| {
-                    let response = ui
-                        .menu_item("")
-                        .aria_label(item.name())
-                        .aria_description(if current {
-                            tr!("current-view")
-                        } else {
-                            tr!("switch-view")
-                        })
-                        .response();
-                    ui.row()
-                        .fill()
-                        .pl(space::SM)
-                        .pr(space::MD)
-                        .gap(space::SM)
-                        .items_center()
-                        .children(|ui| {
-                            view_icon(ui, item);
-                            ui.text(item.name()).type_style(d::LABEL).w_fill();
-                            if current {
-                                let color = ui.theme().accent;
-                                ui.icon(I::Check).size(d::STATUS_ICON).text_color(color);
-                            }
-                        });
-                    response.clicked()
-                });
-                if hit && !current {
-                    self.select_view(m, item);
-                    ui.request_repaint();
-                }
-            }
-        });
-    }
-
-    fn toolbar(&mut self, ui: &mut Ui, m: &mut Model, blocked: usize, has_agents: bool) {
-        let t = ui.theme();
-        let width = ui.available_width();
-        let show_alert = blocked > 0 && width >= 240.;
-        let room = width
-            - if show_alert {
-                d::ROW as f32 + space::SM as f32
-            } else {
-                0.
-            };
-        ui.row()
-            .w_fill()
-            .h(d::SIDEBAR_HEADER)
-            .items_center()
-            .gap(if room < 240. { 0 } else { space::XS })
-            .children(|ui| {
-                self.view_menu(ui, m, room < 216.);
-                if show_alert {
-                    let mut warn = t;
-                    warn.foreground = ink(ui, 0);
-                    warn.spacing = space::XS as f32;
-                    if ui.with_theme(warn, |ui| {
-                        ui.button(blocked)
-                            .icon(I::Bell)
-                            .small()
-                            .ghost()
-                            .aria_label(tr!("waiting-blocked", blocked = blocked))
-                            .tooltip(tr!("view-chats-needing-attention"))
-                            .clicked()
-                    }) {
-                        self.select_view(m, View::Agents);
-                        self.set_agent_filter(Some(0));
-                    }
-                }
-                ui.spacer();
-                let back = (m.prefs.settings.view == View::Agents).then_some(self.before_agents);
-                if agents_button(ui, back) {
-                    self.select_view(m, back.unwrap_or(View::Agents));
-                }
-                self.search_control(ui, m);
-                if m.prefs.settings.view == View::Bots {
-                    if m.online
-                        && m.bots_enabled
-                        && m.prefs.settings.show_bots
-                        && !m.bots.is_empty()
-                    {
-                        if icon(ui, I::Layers, tr!("browse-bot-templates")) {
-                            m.bot_pick = Some(crate::bot::Intent::Templates);
-                        }
-                        if crate::sized_icon_button(ui, I::Plus, tr!("new-bot"), space::XL, None)
-                            .clicked()
-                        {
-                            m.bot_pick = Some(crate::bot::Intent::Edit(Default::default()));
-                        }
-                    }
-                    return;
-                }
-                if m.prefs.settings.view != View::Chats
-                    && icon(ui, I::FolderPlus, tr!("add-project"))
-                {
-                    self.add_project(ui, m);
-                }
-                if m.prefs.settings.view != View::Agents || has_agents {
-                    new_chat_button(ui, m);
-                }
-            });
-    }
-
-    fn spaces(&mut self, ui: &mut Ui, m: &mut Model) -> Option<String> {
+    fn spaces(
+        &mut self,
+        ui: &mut Ui,
+        m: &mut Model,
+        peers: &mut crate::machines::Peers,
+    ) -> Option<String> {
         let t = ui.theme();
         let mut activity = SpaceActivity::new(m);
-        let current_agent = m
-            .summaries
-            .get(&m.prefs.selected)
-            .filter(|s| s.status != Status::Closed && s.cwd == m.prefs.folder);
+        let current_agent = m.summaries.get(&m.prefs.selected).filter(|s| {
+            !s.chat && s.bot_id.is_none() && s.status != Status::Closed && s.cwd == m.prefs.folder
+        });
         let current_id = current_agent.map_or("", |s| s.id.as_str());
         let follow = self.shown_project != m.prefs.folder || self.shown_chat != current_id;
         if follow {
@@ -1159,6 +1001,8 @@ impl Navigation {
         let mut toggle = None;
         let mut checkout = None;
         let w = &m.prefs.workspace;
+        let mut compose = false;
+        let rail = m.prefs.settings.activity_bar;
         let projects = w.visible_projects();
         let active_root = w.root(&m.prefs.folder);
         if follow {
@@ -1185,7 +1029,27 @@ impl Navigation {
             .items_center()
             .gap(space::XXS)
             .children(|ui| {
-                let trigger = Selector::Space.button(ui, w.scope_name(), None);
+                let width = ui.available_width()
+                    - if rail {
+                        (2 * d::SMALL_CONTROL + space::MD) as f32
+                    } else {
+                        0.
+                    };
+                let compact = width < 104.;
+                let trigger = ui
+                    .row()
+                    .max_w(width.max(44.))
+                    .overflow_hidden()
+                    .children(|ui| {
+                        Selector::Space.button(
+                            ui,
+                            if compact { "" } else { w.scope_name() },
+                            Some(w.scope_name()),
+                        )
+                    });
+                if compact {
+                    ui.tooltip(&trigger, w.scope_name());
+                }
                 ui.dropdown_menu(&trigger).children(|ui| {
                     scope = space_items(ui, m, &activity.levels);
                     ui.menu_separator();
@@ -1199,9 +1063,15 @@ impl Navigation {
                 });
 
                 ui.spacer();
-                project_count(ui, projects.len());
+                if rail {
+                    compose = self.compose_actions(ui, m);
+                }
             });
-        self.project_scroll.show(ui, |ui| {
+        let current_projects = |ui: &mut Ui| {
+            let settings = &m.prefs.settings;
+            let host = (!settings.group_by_host && !settings.hosts.is_empty())
+                .then_some(m.prefs.host.as_str());
+            let stacked = host.is_some() && ui.available_width() < overview::INLINE_HOST_MIN;
             if projects.is_empty() {
                 let label = w.empty_label();
                 ui.column()
@@ -1218,17 +1088,8 @@ impl Navigation {
                 if w.all_spaces {
                     space_heading(ui, &section[0].space, section.len());
                 }
-                let mut was_pinned = false;
                 for &project in section {
                     let pinned = w.pinned_projects.contains(&project.folder);
-                    if was_pinned && !pinned {
-                        ui.row()
-                            .w_fill()
-                            .py(space::XS)
-                            .px(space::SM)
-                            .children(|ui| ui.separator());
-                    }
-                    was_pinned = pinned;
                     let active = project.folder == active_root;
                     let target = &project.folder;
                     let expandable =
@@ -1246,7 +1107,7 @@ impl Navigation {
                     let (menu_open, r) = ui
                         .row()
                         .w_fill()
-                        .h(d::ROW)
+                        .h(if stacked { d::SIDEBAR_HEADER } else { d::ROW })
                         .gap(space::SM)
                         .items_center()
                         .rounded(radius::ROW)
@@ -1265,15 +1126,12 @@ impl Navigation {
                                     .size(d::ICON)
                                     .text_color(t.muted_foreground);
                             }
-                            ui.text(project.name())
-                                .type_style(d::LABEL)
-                                .w_fill()
-                                .truncate()
-                                .text_color(if active {
-                                    t.foreground
-                                } else {
-                                    t.foreground.mix(t.background, 0.23)
-                                });
+                            let tint = if active {
+                                t.foreground
+                            } else {
+                                t.foreground.mix(t.background, 0.23)
+                            };
+                            overview::entry_name(ui, project.name(), tint, host, stacked);
                             if pinned {
                                 ui.icon(I::Pin)
                                     .size(d::STATUS_ICON)
@@ -1335,7 +1193,6 @@ impl Navigation {
                                     .bg(t.accent.alpha(0.11 * focus))
                                     .hover(|s| s.bg(t.accent.alpha(0.06 + 0.07 * focus)))
                                     .children_with_response(|ui| {
-                                        activity::draw_guides(ui, 1);
                                         if project_toggle(ui, activity.has_sessions(cwd), folded) {
                                             toggle = Some(cwd);
                                         }
@@ -1399,7 +1256,15 @@ impl Navigation {
                     }
                 }
             }
+        };
+        let mut jump = None;
+        self.project_scroll.show(ui, |ui| {
+            jump = overview::show(ui, m, peers, projects.len(), current_projects);
         });
+        if let Some(jump) = jump {
+            jump.open(ui, m, peers);
+            return None;
+        }
         if let Some(folder) = toggle {
             if !self.folded_projects.remove(folder) {
                 self.folded_projects.insert(folder.clone());
@@ -1416,6 +1281,10 @@ impl Navigation {
             select,
             ..
         } = activity;
+        if compose {
+            m.new_chat();
+            return None;
+        }
         if let Some((folder, expanded)) = expand {
             if expanded {
                 m.expanded_history.insert(folder);
@@ -1585,6 +1454,14 @@ impl Navigation {
                         !by_status || a.level == b.level
                     }
                 }) {
+                    let target = if reveal {
+                        section.iter().position(|row| {
+                            row.machine.prefs.host == m.prefs.host
+                                && row.session.id == m.prefs.selected
+                        })
+                    } else {
+                        None
+                    };
                     if by_space || by_status {
                         let first = &section[0];
                         let group = if by_space {
@@ -1596,12 +1473,7 @@ impl Navigation {
                             AgentSection::Status(first.level)
                         };
                         let key = (filter, group);
-                        if reveal
-                            && section.iter().any(|row| {
-                                row.machine.prefs.host == m.prefs.host
-                                    && row.session.id == m.prefs.selected
-                            })
-                        {
+                        if target.is_some() {
                             self.folded.remove(&key);
                         }
                         let folded = self.folded.contains(&key);
@@ -1654,7 +1526,7 @@ impl Navigation {
                             continue;
                         }
                     }
-                    for agent in section {
+                    session_rows(ui, section, d::DETAIL_ROW, target, |ui, agent| {
                         let s = agent.session;
                         let p = &agent.machine.prefs;
                         let w = &p.workspace;
@@ -1738,7 +1610,7 @@ impl Navigation {
                         if click(ui, &row) {
                             selected = Some((p.host.clone(), s.id.clone()));
                         }
-                    }
+                    });
                 }
             });
         }
@@ -2210,7 +2082,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
     struct Tab<'a> {
         id: &'a str,
         order: TabOrder,
-        title: String,
+        title: Cow<'a, str>,
         session: Option<&'a Summary>,
         provider: Option<&'a str>,
     }
@@ -2261,7 +2133,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
                     tabs.push(Tab {
                         id: &draft.id,
                         order: draft.order,
-                        title,
+                        title: Cow::Owned(title),
                         session: None,
                         provider: draft
                             .choice(m)
@@ -2273,7 +2145,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
             tabs.extend(sessions.map(|s| Tab {
                 id: &s.id,
                 order: m.session_order(s),
-                title: session_title(s).to_owned(),
+                title: Cow::Borrowed(session_title(s)),
                 session: Some(s),
                 provider: Some(&s.provider),
             }));
@@ -2396,7 +2268,7 @@ pub fn tabs(ui: &mut Ui, m: &mut Model, closing: &mut close::CloseAgent) -> bool
                             let item = ui
                                 .menu_item("")
                                 .icon(mark)
-                                .aria_label(&tab.title)
+                                .aria_label(tab.title.as_ref())
                                 .aria_description(state.map_or(tr!("draft"), TabStatus::label))
                                 .response();
                             ui.row()

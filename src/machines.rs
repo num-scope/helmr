@@ -35,6 +35,12 @@ fn glyph(host: &str) -> I {
     }
 }
 
+pub(crate) fn status_dot(ui: &mut Ui, model: Option<&Model>) {
+    let status = Status::of(model);
+    let (_, dot) = ui.row().children_with_response(|ui| status.dot(ui));
+    ui.tooltip(&dot, status.label());
+}
+
 pub(crate) fn hosts(m: &Model) -> impl Iterator<Item = &str> {
     std::iter::once("").chain(m.prefs.settings.hosts.iter().map(String::as_str))
 }
@@ -92,7 +98,7 @@ impl Panel {
     pub fn selector(&mut self, ui: &mut Ui, m: &mut Model, peers: &Peers) {
         let host = &m.prefs.host;
         let state = Status::of(Some(m));
-        let collapsed = m.prefs.collapsed;
+        let collapsed = m.prefs.collapsed || m.prefs.settings.activity_bar;
         let trigger = ui
             .stack()
             .h(d::SMALL_CONTROL)

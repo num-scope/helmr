@@ -58,12 +58,10 @@ pub const SIDEBAR_HEADER: i32 = 40;
 pub const SIDEBAR_ICON_INSET: i32 = (SMALL_CONTROL - ICON) / 2;
 pub const PROJECT_INDENT: i32 = ICON + space::SM;
 pub const SIDEBAR_LABEL_INSET: i32 = SIDEBAR_ICON_INSET + PROJECT_INDENT;
-pub const SIDEBAR_COLLAPSED: i32 = 78;
 pub const SIDEBAR_MIN: i32 = 190;
 pub const SIDEBAR_WIDTH: i32 = 302;
 // CPUI reserves the expanded scrollbar and an inset on each side.
 pub const SCROLLBAR_GUTTER: i32 = 14;
-pub const SIDEBAR_LIST_INSET: i32 = SCROLLBAR_GUTTER;
 pub const CHAT_MIN: i32 = 462;
 pub const HOST_BRANCH_MIN: i32 = 264;
 pub const VIEW_MENU_WIDTH: i32 = 184;

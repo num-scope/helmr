@@ -122,6 +122,8 @@ pub struct Settings {
     pub command_enter: bool,
     pub steer_followups: bool,
     pub hosts: Vec<String>,
+    pub activity_bar: bool,
+    pub group_by_host: bool,
     pub accent: usize,
     pub reduce_motion: Option<bool>,
     pub full_width: bool,
@@ -151,6 +153,8 @@ impl Default for Settings {
             command_enter: false,
             steer_followups: false,
             hosts: Vec::new(),
+            activity_bar: true,
+            group_by_host: true,
             accent: 0,
             reduce_motion: None,
             full_width: false,
@@ -598,6 +602,9 @@ mod tests {
         .unwrap();
         prefs.init_workspace();
         assert_eq!(prefs.settings.view, View::Agents);
+        assert!(prefs.settings.activity_bar && prefs.settings.group_by_host);
+        prefs.settings.activity_bar = false;
+        prefs.settings.group_by_host = false;
         assert!(!prefs.settings.full_width);
         assert!(prefs.settings.ui_font.is_empty());
         assert_eq!(prefs.settings.agent_order, AgentOrder::Recent);
@@ -635,6 +642,7 @@ mod tests {
         assert!(w.visible_projects().is_empty());
         assert_eq!(restored.settings.body_size, 14);
         assert!(restored.settings.full_width);
+        assert!(!restored.settings.activity_bar && !restored.settings.group_by_host);
         assert_eq!(restored.settings.ui_font, "Menlo");
         assert_eq!(restored.settings.view, View::Bots);
     }

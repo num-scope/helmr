@@ -4,6 +4,7 @@ use cpui::{Appearance, Color, Key, KeyCode, Options, Place, Shortcut, Theme, Ui,
 pub(crate) mod agents;
 mod fonts;
 mod network;
+mod sidebar;
 
 #[derive(Default, PartialEq, Eq, Hash, Clone, Copy)]
 enum Section {
@@ -897,6 +898,7 @@ fn appearance(ui: &mut Ui, m: &mut Model, fonts: &mut fonts::Picker) {
             });
         });
     });
+    sidebar::options(ui, s);
     heading(ui, tr!("layout-and-text"));
     block(ui, |ui| {
         row(ui, tr!("full-width"), |ui| {

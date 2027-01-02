@@ -244,14 +244,29 @@ fn chat_panel(
     nav: &mut sidebar::Navigation,
     chat: &mut chat::Chat,
     modal: bool,
+    collapsed: bool,
 ) {
     let t = ui.theme();
     ui.column()
         .fill()
         .pr(space::SM)
+        .pl(if collapsed { space::SM } else { 0 })
         .pb(space::SM)
         .children(|ui| {
-            let first_tab_active = sidebar::tabs(ui, m, &mut nav.close_agent);
+            let bar = ui.title_bar_insets();
+            let first_tab_active = ui
+                .row()
+                .w_fill()
+                .h(d::TITLE_BAR)
+                .drag_window()
+                .items_center()
+                .when(collapsed, |row| row.pl(bar.left).gap(space::MD))
+                .children(|ui| {
+                    if collapsed {
+                        nav.sidebar_controls(ui, m);
+                    }
+                    sidebar::tabs(ui, m, &mut nav.close_agent)
+                });
             if m.work.visible && !m.installing && m.install_request.is_none() {
                 bot::work::page(ui, m);
                 return;
@@ -263,7 +278,11 @@ fn chat_panel(
             .fill()
             .bg(t.background)
             .rounded(radius::PANEL)
-            .rounded_tl(if first_tab_active { 0 } else { radius::PANEL })
+            .rounded_tl(if first_tab_active && !collapsed {
+                0
+            } else {
+                radius::PANEL
+            })
             .children(|ui| {
                 if m.install_request.is_some() || m.installing {
                     machines::setup(ui, m);
@@ -305,20 +324,22 @@ fn chat_panel(
                                     m.next_host = Some(String::new());
                                 }
                             } else {
-                                ui.text(tr!("add-a-project"))
-                                    .type_style(d::DISPLAY)
-                                    .font_semibold();
-                                if ui
-                                    .button(if remote {
-                                        tr!("remote-path-prompt")
-                                    } else {
-                                        tr!("select-project-folder")
-                                    })
-                                    .icon(I::FolderPlus)
-                                    .primary()
-                                    .clicked()
-                                {
-                                    nav.add_project(ui, m);
+                                if m.prefs.settings.view == workspace::View::Spaces {
+                                    ui.text(tr!("add-a-project"))
+                                        .type_style(d::DISPLAY)
+                                        .font_semibold();
+                                    if ui
+                                        .button(if remote {
+                                            tr!("remote-path-prompt")
+                                        } else {
+                                            tr!("select-project-folder")
+                                        })
+                                        .icon(I::FolderPlus)
+                                        .primary()
+                                        .clicked()
+                                    {
+                                        nav.add_project(ui, m);
+                                    }
                                 }
                                 if ui.button(tr!("start-personal-chat")).ghost().clicked() {
                                     nav.select_view(m, workspace::View::Chats);
@@ -522,31 +543,17 @@ impl Desktop {
         }
 
         let chrome = Color::hex(if t.is_dark() { 0x101115 } else { 0xf5f5f7 });
-        let expanded =
-            (ui.window_size().0 as i32 - d::CHAT_MIN).clamp(d::SIDEBAR_MIN, d::SIDEBAR_WIDTH);
-        let open = ui.animate_with(
-            "sidebar",
-            if m.prefs.collapsed { 0. } else { 1. },
-            cpui::Motion::new(0.20).ease_in_out(),
-        );
-        let width =
-            d::SIDEBAR_COLLAPSED as f32 + ((expanded - d::SIDEBAR_COLLAPSED) as f32 * open).round();
-        // Clip the full-size navigation while opening so its labels never reflow.
-        let layout = if m.prefs.collapsed {
-            width
-        } else {
-            expanded as f32
-        };
+        let collapsed = m.prefs.collapsed;
         ui.row().fill().gap(0).bg(chrome).children(|ui| {
-            ui.column()
-                .w(width)
-                .h_fill()
-                .overflow_hidden()
-                .children(|ui| {
-                    self.nav
-                        .show(ui, m, layout, &mut self.settings, &mut self.inactive)
-                });
-            chat_panel(ui, m, &mut self.nav, &mut self.chat, modal);
+            if !collapsed {
+                let width = (ui.window_size().0 as i32 - d::CHAT_MIN)
+                    .clamp(d::SIDEBAR_MIN, d::SIDEBAR_WIDTH);
+                self.nav
+                    .show(ui, m, width as f32, &mut self.settings, &mut self.inactive);
+            }
+            ui.key("workspace", |ui| {
+                chat_panel(ui, m, &mut self.nav, &mut self.chat, modal, collapsed)
+            });
         });
         if preferences {
             self.settings.backdrop(ui);

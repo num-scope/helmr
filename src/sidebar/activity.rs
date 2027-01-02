@@ -18,19 +18,6 @@ pub(super) struct SpaceActivity<'a> {
     pub expand: Option<(String, bool)>,
 }
 
-pub(super) fn draw_guides(ui: &mut Ui, depth: i32) {
-    let color = ui.theme().foreground.alpha(0.1);
-    for n in 0..depth {
-        ui.column()
-            .absolute()
-            .left(d::SMALL_CONTROL / 2 + n * d::PROJECT_INDENT)
-            .inset_y(0)
-            .w(1)
-            .bg(color)
-            .children(|_| {});
-    }
-}
-
 impl<'a> SpaceActivity<'a> {
     pub fn new(m: &'a Model) -> Self {
         let mut activity = Self::default();
@@ -38,7 +25,7 @@ impl<'a> SpaceActivity<'a> {
         for s in m
             .summaries
             .values()
-            .filter(|s| !s.chat && s.status != Status::Closed)
+            .filter(|s| !s.chat && s.bot_id.is_none() && s.status != Status::Closed)
         {
             let level = group(s, &m.prefs);
             // Only status rolls up to the project. Each conversation belongs to one checkout.
@@ -95,19 +82,24 @@ impl<'a> SpaceActivity<'a> {
         };
         let p = &m.prefs;
         let t = ui.theme();
+        let selected = if follow {
+            sessions.iter().position(|(s, _)| s.id == p.selected)
+        } else {
+            None
+        };
         let mut expanded = depth == 0 || m.expanded_history.contains(folder);
-        if follow
-            && !expanded
-            && sessions
-                .iter()
-                .skip(RECENT)
-                .any(|(s, _)| s.id == p.selected)
-        {
+        if !expanded && selected.is_some_and(|i| i >= RECENT) {
             expanded = true;
             self.expand = Some((folder.into(), true));
         }
-        let count = if expanded { sessions.len() } else { RECENT };
-        for &(s, level) in sessions.iter().take(count) {
+        let visible = if expanded {
+            sessions.as_slice()
+        } else {
+            &sessions[..RECENT.min(sessions.len())]
+        };
+        let compact = ui.available_width() < d::SIDEBAR_MIN as f32;
+        let indent = d::PROJECT_INDENT * depth + if compact { 0 } else { d::SIDEBAR_LABEL_INSET };
+        super::session_rows(ui, visible, d::ROW, selected, |ui, &(s, level)| {
             ui.key(("space-agent", &s.id), |ui| {
                 let active = p.selected == s.id;
                 let focus = crate::motion::state(ui, "selected", active);
@@ -116,7 +108,7 @@ impl<'a> SpaceActivity<'a> {
                     .row()
                     .w_fill()
                     .h(d::ROW)
-                    .pl(d::SIDEBAR_LABEL_INSET + d::PROJECT_INDENT * depth)
+                    .pl(indent)
                     .pr(d::SIDEBAR_ICON_INSET)
                     .gap(space::SM)
                     .items_center()
@@ -124,7 +116,6 @@ impl<'a> SpaceActivity<'a> {
                     .bg(t.accent.alpha(0.11 * focus))
                     .hover(|r| r.bg(t.accent.alpha(0.06 + 0.07 * focus)))
                     .children_with_response(|ui| {
-                        draw_guides(ui, depth);
                         agent::mark(ui, &s.provider);
                         let label = ui.text(title).type_style(d::LABEL).w_fill().truncate();
                         if active || matches!(level, 0 | 3) {
@@ -151,21 +142,20 @@ impl<'a> SpaceActivity<'a> {
                     self.select = Some(s.id.clone());
                 }
             });
-        }
+        });
         if depth > 0 && sessions.len() > RECENT {
             ui.key(("history-more", folder), |ui| {
                 let (_, row) = ui
                     .row()
                     .w_fill()
                     .h(d::ROW)
-                    .pl(d::SIDEBAR_LABEL_INSET + d::PROJECT_INDENT * depth)
+                    .pl(indent)
                     .pr(d::SIDEBAR_ICON_INSET)
                     .gap(space::SM)
                     .items_center()
                     .rounded(radius::ROW)
                     .hover(|r| r.bg(t.foreground.alpha(0.06)))
                     .children_with_response(|ui| {
-                        draw_guides(ui, depth);
                         ui.icon(if expanded {
                             I::ChevronUp
                         } else {
