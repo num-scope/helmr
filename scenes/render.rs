@@ -493,6 +493,46 @@ fn composer_sends_on_the_first_enter_after_composition() {
 }
 
 #[test]
+fn composer_only_gives_enter_to_an_active_completion() {
+    use cpui::{Key, Shortcut};
+
+    let mut app = Preview {
+        desktop: desktop(&json!({}), false),
+        preferences: false,
+    };
+    let m = app.desktop.model.as_mut().unwrap();
+    m.focus = true;
+    m.client.accept_sends = true;
+    m.bots_enabled = true;
+    m.prefs.settings.show_bots = true;
+    let mut ctx = cpui::Context::new(theme(false, 0));
+    let mut surface = cpui::Offscreen::new(900., 640., 1.).unwrap();
+    for _ in 0..3 {
+        ctx.frame(&mut surface, &mut app);
+    }
+
+    ctx.input.text.push_str("/auto");
+    ctx.frame(&mut surface, &mut app);
+    ctx.input.push_shortcut(Shortcut::new(Key::Enter));
+    ctx.frame(&mut surface, &mut app);
+    let m = app.desktop.model.as_ref().unwrap();
+    assert!(m.client.message.take().is_none());
+
+    ctx.input.push_shortcut(Shortcut::command('a'));
+    ctx.frame(&mut surface, &mut app);
+    ctx.input.text.push('/');
+    ctx.frame(&mut surface, &mut app);
+    ctx.input.text.push_str("tmp/log");
+    ctx.input.push_shortcut(Shortcut::new(Key::Enter));
+    ctx.frame(&mut surface, &mut app);
+    let m = app.desktop.model.as_ref().unwrap();
+    assert!(matches!(
+        m.client.message.take(),
+        Some(helmr_protocol::Command::Send { text, .. }) if text == "/tmp/log"
+    ));
+}
+
+#[test]
 fn follow_up_shortcuts_work_independently_of_the_send_button() {
     use cpui::{Key, Shortcut};
 
