@@ -1065,6 +1065,77 @@ fn quote_and_cancel_delegation_preserves_draft() {
 }
 
 #[test]
+fn generated_images_stay_in_steps_and_reply_previews_toggle_independently() {
+    let mut app = Preview {
+        desktop: desktop(
+            &json!({"items":[
+                {"kind":"tool_call", "text":"render"},
+                {"kind":"attachment", "blocks":[{"type":"image", "path":"exec-temp.png"}]},
+                {"kind":"tool_call", "text":"check"},
+                {"kind":"assistant", "text":"![A](latency.png)\n\n![B](latency.png)"}
+            ]}),
+            false,
+        ),
+        preferences: false,
+    };
+    let mut theme = theme(false, 0);
+    theme.motion = 0.;
+    let mut ctx = cpui::Context::new(theme);
+    let mut surface = cpui::Offscreen::new(960., 960., 1.).unwrap();
+    for (expected, click) in [
+        ([false, false], 0),
+        ([true, false], 1),
+        ([true, true], 0),
+        ([false, true], 1),
+    ] {
+        let start = std::time::Instant::now();
+        loop {
+            for _ in 0..5 {
+                ctx.frame(&mut surface, &mut app);
+            }
+            if !ctx
+                .accessibility()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some(tr!("reading-image")))
+            {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+        }
+        let tree = ctx.accessibility();
+        let mut buttons = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| {
+                let open = match node.label()? {
+                    s if s == tr!("preview-image") => false,
+                    s if s == tr!("collapse-image") => true,
+                    _ => return None,
+                };
+                Some((open, node.bounds()?))
+            })
+            .collect::<Vec<_>>();
+        buttons.sort_by(|a, b| a.1.y0.total_cmp(&b.1.y0));
+        assert_eq!(buttons.iter().map(|b| b.0).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            ["A", "B"].map(|name| tree.nodes.iter().any(|(_, node)| {
+                node.role() == cpui::accesskit::Role::Image && node.label() == Some(name)
+            })),
+            expected
+        );
+        let b = buttons[click].1;
+        ctx.input.pointer = Some((((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32));
+        ctx.frame(&mut surface, &mut app);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        ctx.frame(&mut surface, &mut app);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        ctx.frame(&mut surface, &mut app);
+        ctx.input.pointer = None;
+    }
+}
+
+#[test]
 fn clicking_a_quote_reveals_the_original_paragraph_across_repeated_messages() {
     let original = format!(
         "{}原文中的 **这一句**\n\n{}",
