@@ -42,8 +42,9 @@ impl Project {
         #[cfg(target_os = "macos")]
         {
             use std::sync::LazyLock;
-            static EDITORS: [std::sync::OnceLock<Option<cpui::Bitmap>>; 3] =
-                [const { std::sync::OnceLock::new() }; 3];
+            const COUNT: usize = crate::editor::Kind::ALL.len();
+            static EDITORS: [std::sync::OnceLock<Option<cpui::Bitmap>>; COUNT] =
+                [const { std::sync::OnceLock::new() }; COUNT];
             static FINDER: LazyLock<Option<cpui::Bitmap>> =
                 LazyLock::new(|| app_icon("com.apple.finder"));
             let bitmap = match self {
@@ -60,8 +61,11 @@ impl Project {
                 return image.into();
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = prefs;
+        if matches!(self, Self::Editor)
+            && prefs.settings.editor.kind == crate::editor::Kind::Antigravity
+        {
+            return crate::agent::icon("antigravity", false);
+        }
         match self {
             Self::Editor => I::ExternalLink,
             Self::Folder => I::FolderOpen,

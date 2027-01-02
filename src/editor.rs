@@ -10,7 +10,21 @@ pub enum Kind {
     #[serde(alias = "cursor", alias = "custom")]
     Winc,
     Code,
+    Antigravity,
     Zed,
+}
+
+impl Kind {
+    pub const ALL: [Self; 4] = [Self::Winc, Self::Code, Self::Antigravity, Self::Zed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Winc => "WinC",
+            Self::Code => "VS Code",
+            Self::Antigravity => "Antigravity IDE",
+            Self::Zed => "Zed",
+        }
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -68,11 +82,7 @@ pub fn location(target: &str) -> (&str, Option<Position>) {
 
 impl Editor {
     pub fn name(&self) -> &str {
-        match self.kind {
-            Kind::Winc => "WinC",
-            Kind::Code => "VS Code",
-            Kind::Zed => "Zed",
-        }
+        self.kind.name()
     }
 
     pub fn label(&self) -> String {
@@ -84,6 +94,7 @@ impl Editor {
         match self.kind {
             Kind::Winc => "com.deeix.winc",
             Kind::Code => "com.microsoft.VSCode",
+            Kind::Antigravity => "com.google.antigravity-ide",
             Kind::Zed => "dev.zed.Zed",
         }
     }
@@ -115,6 +126,13 @@ impl Editor {
             let scheme = match self.kind {
                 Kind::Winc => "winc",
                 Kind::Code => "vscode",
+                Kind::Antigravity => {
+                    let cli = Path::new(
+                        "/Applications/Antigravity IDE.app/Contents/Resources/app/bin/antigravity-ide",
+                    );
+                    return self.launch_cli(cli, path, Some(pos))
+                        || self.launch_cli(Path::new("agy-ide"), path, Some(pos));
+                }
                 Kind::Zed => "zed",
             };
             cmd.arg(file_url(scheme, path, pos));
@@ -130,7 +148,13 @@ impl Editor {
             Kind::Winc => "winc",
             Kind::Code => "code",
             Kind::Zed => "zed",
+            Kind::Antigravity => "antigravity-ide",
         };
+        self.launch_cli(Path::new(program), path, pos)
+            || (self.kind == Kind::Antigravity && self.launch_cli(Path::new("agy-ide"), path, pos))
+    }
+
+    fn launch_cli(&self, program: &Path, path: &Path, pos: Option<Position>) -> bool {
         let mut cmd = Command::new(program);
         if let Some(position) = pos {
             if self.kind != Kind::Zed {
@@ -197,11 +221,15 @@ fn file_positions_accept_markdown_anchors_and_cli_suffixes() {
 }
 
 #[test]
-fn removed_editors_load_as_default_while_zed_round_trips() {
-    for kind in ["cursor", "custom", "zed"] {
+fn removed_editors_load_as_default_while_supported_editors_round_trip() {
+    for kind in ["cursor", "custom", "zed", "antigravity"] {
         let value = serde_json::json!({"kind": kind, "program": "/old/editor", "format": "goto"});
         let editor: Editor = serde_json::from_value(value).unwrap();
-        let expected = if kind == "zed" { "zed" } else { "winc" };
+        let expected = if matches!(kind, "cursor" | "custom") {
+            "winc"
+        } else {
+            kind
+        };
         assert_eq!(
             serde_json::to_value(editor).unwrap(),
             serde_json::json!({"kind": expected})

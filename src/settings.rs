@@ -662,16 +662,9 @@ fn general(ui: &mut Ui, m: &mut Model) {
     use crate::editor::Kind;
     block(ui, |ui| {
         detail_row(ui, tr!("open-with"), tr!("editor-hint"), |ui| {
-            ui.select(
-                &mut editor.kind,
-                &[
-                    (Kind::Winc, "WinC"),
-                    (Kind::Code, "VS Code"),
-                    (Kind::Zed, "Zed"),
-                ],
-            )
-            .w(170)
-            .aria_label(tr!("external-editor"));
+            ui.select(&mut editor.kind, &Kind::ALL.map(|kind| (kind, kind.name())))
+                .w(170)
+                .aria_label(tr!("external-editor"));
         });
     });
 }
