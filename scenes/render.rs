@@ -1588,15 +1588,23 @@ fn chats_keep_drafts_across_views_and_group_different_days() {
     };
     let m = app.desktop.model.as_mut().unwrap();
     m.select("demo".into());
-    app.desktop.nav.select_view(m, View::Chats);
+    let project = m.prefs.folder.clone();
+    for view in [View::Chats, View::Agents, View::Spaces, View::Chats] {
+        app.desktop.nav.select_view(m, view);
+        assert_eq!(m.prefs.settings.view, view);
+        assert_eq!(m.prefs.selected, "demo");
+        assert_eq!(m.prefs.folder, project);
+        assert!(!m.prefs.in_chat);
+    }
+    m.new_sidebar_chat();
     assert!(m.prefs.in_chat && m.prefs.folder.is_empty());
     let draft = m.compose_key().to_string();
     assert!(!draft.is_empty());
     m.drafts.insert(draft.clone(), "hello".into());
-    app.desktop.nav.select_view(m, View::Spaces);
-    assert_eq!(m.prefs.selected, "demo");
-    app.desktop.nav.select_view(m, View::Chats);
-    assert_eq!(m.compose_key(), draft);
+    for view in [View::Spaces, View::Bots, View::Agents, View::Chats] {
+        app.desktop.nav.select_view(m, view);
+        assert_eq!(m.compose_key(), draft);
+    }
     for day in ["2026-12-29", "2026-12-30"] {
         m.summaries.insert(
             day.into(),
@@ -1612,9 +1620,14 @@ fn chats_keep_drafts_across_views_and_group_different_days() {
     assert!(m.prefs.includes_tab(&m.summaries["2026-12-30"]));
     assert!(!m.prefs.includes_tab(&m.summaries["demo"]));
     app.desktop.nav.select_view(m, View::Spaces);
-    app.desktop.nav.select_view(m, View::Chats);
+    assert_eq!(m.prefs.selected, "2026-12-29");
     assert_eq!(m.prefs.folder, "/tmp/Helmr/2026-12-29");
-    m.new_chat();
+    m.new_sidebar_chat();
+    assert!(!m.prefs.in_chat);
+    assert_eq!(m.prefs.folder, project);
+    assert!(m.current_draft().is_some());
+    app.desktop.nav.select_view(m, View::Chats);
+    m.new_sidebar_chat();
     assert!(m.prefs.folder.is_empty());
     assert_ne!(m.compose_key(), draft);
     assert_eq!(m.drafts[&draft], "hello");
