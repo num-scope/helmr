@@ -155,7 +155,9 @@
     {"key": "dense", "label": "长对话时间线", "title": "使用体验检查"}
   ],
   "侧栏视图": [
-    {"key": "viewmenu", "label": "空间与机器人", "press": ["空间"], "messages": "steps"},
+    {"key": "viewmenu", "label": "经典侧边栏", "classic": true, "messages": "steps"},
+    {"key": "activity-bar", "label": "活动栏", "activity": true, "messages": "steps"},
+    {"key": "sidebar-layout", "label": "侧边栏布局", "preferences": true, "w": 818, "h": 878, "press": ["外观"]},
     {"key": "agentlist", "label": "查看智能体", "press": ["查看智能体"], "messages": "steps"}
   ],
   "窗口与字号": [

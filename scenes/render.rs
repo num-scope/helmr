@@ -113,6 +113,9 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
         ..Default::default()
     };
     let english = s["english"] == true;
+    if s["classic"] == true {
+        prefs.settings.activity_bar = false;
+    }
     prefs.settings.language = if english {
         crate::i18n::Language::English
     } else {
@@ -1447,9 +1450,12 @@ fn render() {
                 draw(&mut ctx, &mut surface, &mut app);
             }
             if let Some(menu) = s["menu"].as_str() {
+                let headers = if s["classic"] == true { 2 } else { 1 };
+                let project_y =
+                    d::TITLE_BAR + headers * d::SIDEBAR_HEADER + d::SMALL_CONTROL + d::ROW / 2;
                 ctx.input.pointer = Some(match menu {
-                    "agent" => (110., 209.),
-                    "project" => (110., 143.),
+                    "agent" => (110., (project_y + 2 * d::ROW) as f32),
+                    "project" => (110., project_y as f32),
                     _ => panic!("{id}: unknown menu {menu}"),
                 });
                 ctx.frame(&mut surface, &mut app);
