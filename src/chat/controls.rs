@@ -243,8 +243,7 @@ impl Controls {
         let ready = m.online && !busy;
         let can_change = ready
             && (fresh
-                || m.capabilities
-                    .get(&provider)
+                || m.composer_capabilities(&provider)
                     .is_some_and(|c| c.turn_options));
         let current = m.composer_model().cloned();
         let settings = m.composer_settings(current.as_ref()).unwrap_or_default();
@@ -334,7 +333,7 @@ impl Controls {
                                     m.submit(helmr_protocol::Command::Providers {});
                                     for agent in m.providers.clone() {
                                         if fresh || agent == provider {
-                                            m.request_models(&agent, &m.prefs.folder.clone());
+                                            m.refresh_models(&agent, &m.prefs.folder.clone());
                                         }
                                     }
                                 }
@@ -399,6 +398,10 @@ impl Controls {
         };
         let mut changes = RunSettings::default();
         let controls = &model.controls;
+        if controls.needs_probe {
+            ui.text(tr!("agent-config-loading")).muted();
+            return;
+        }
         if !controls.effort_levels.is_empty() || !controls.service_tiers.is_empty() {
             let effort_title = tr!("reasoning-effort");
             let effort = settings
@@ -543,14 +546,14 @@ impl Controls {
         let fresh = m.prefs.selected.is_empty();
         let bot = m.is_bot_chat();
         if let Some(caps) = m
-            .capabilities
-            .get(provider)
+            .composer_capabilities(provider)
+            .cloned()
             .filter(|c| !c.permission_modes.is_empty())
         {
             let modes = &caps.permission_modes;
             let mode = current.unwrap_or(&modes[0]);
             let (icon, title, description) = permission_info(provider, mode);
-            let locked = !fresh && !caps.permission_change && provider == "grok";
+            let locked = !fresh && !caps.permission_change;
             let enabled = can_change && !locked;
             let tip = if locked {
                 tr!("permissions-need-core")

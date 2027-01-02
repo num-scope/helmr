@@ -65,6 +65,7 @@ impl ChatDefaults {
 #[derive(Default)]
 pub struct Catalog {
     pub loading: bool,
+    pub probing: Option<String>,
     pub models: Vec<ModelOption>,
     pub error: Option<String>,
 }
@@ -202,7 +203,12 @@ impl Model {
                 .map(|o| o.settings.clone());
         }
         let defaults = &draft.defaults;
-        let modes = &self.capabilities.get(&choice.provider)?.permission_modes;
+        let modes = &model
+            .controls
+            .capabilities
+            .as_ref()
+            .or_else(|| self.capabilities.get(&choice.provider))?
+            .permission_modes;
         Some(RunSettings {
             effort: defaults
                 .effort
@@ -230,6 +236,44 @@ impl Model {
             .models
             .iter()
             .find(|model| &model.id == id && &model.source == source)
+    }
+
+    pub fn composer_capabilities(&self, provider: &str) -> Option<&helmr_protocol::Capabilities> {
+        let selected = &self.prefs.selected;
+        if let Some(session) = self.summaries.get(selected)
+            && session.provider == provider
+            && self.options.get(selected).is_none_or(|o| {
+                Some(&o.model) == session.model.as_ref()
+                    && Some(&o.source) == session.model_source.as_ref()
+            })
+            && let Some(caps) = self
+                .timelines
+                .get(selected)
+                .and_then(|t| t.capabilities.as_ref())
+            && caps.history.is_some()
+        {
+            return Some(caps);
+        }
+        let owner = self
+            .summaries
+            .get(&self.prefs.selected)
+            .map(|s| &s.provider)
+            .or_else(|| self.choice().map(|c| &c.provider));
+        if owner.is_some_and(|v| v == provider)
+            && let Some(caps) = self
+                .composer_model()
+                .and_then(|m| m.controls.capabilities.as_ref())
+        {
+            return Some(caps);
+        }
+        self.capabilities.get(provider)
+    }
+
+    pub fn preset_capabilities(&self, bot: &Preset) -> Option<&helmr_protocol::Capabilities> {
+        self.catalog(&bot.provider, &bot.folder)
+            .and_then(|catalog| catalog.models.iter().find(|m| matches_choice(bot, m)))
+            .and_then(|model| model.controls.capabilities.as_ref())
+            .or_else(|| self.capabilities.get(&bot.provider))
     }
 
     pub fn catalog(&self, agent: &str, cwd: &str) -> Option<&Catalog> {
@@ -285,6 +329,52 @@ impl Model {
     }
 
     pub fn request_models(&mut self, agent: &str, cwd: &str) {
+        self.load_models(agent, cwd, false);
+    }
+
+    pub fn refresh_models(&mut self, agent: &str, cwd: &str) {
+        self.completions.invalidate_commands();
+        self.load_models(agent, cwd, self.live_models.contains(agent));
+    }
+
+    // Only the selected ACP model needs a second probe. Keep the rest of the picker usable.
+    pub fn request_model_controls(&mut self) {
+        let Some(model) = self.composer_model().filter(|m| m.controls.needs_probe) else {
+            return;
+        };
+        let id = model.id.clone();
+        let Some(agent) = self
+            .summaries
+            .get(&self.prefs.selected)
+            .map(|s| s.provider.clone())
+            .or_else(|| self.choice().map(|c| c.provider.clone()))
+        else {
+            return;
+        };
+        let cwd = self.prefs.folder.clone();
+        if !self.online
+            || !self.live_models.contains(&agent)
+            || !self
+                .catalog(&agent, &cwd)
+                .is_some_and(|c| c.probing.is_none() && !c.loading)
+        {
+            return;
+        }
+        if self.submit(Command::Models {
+            provider: agent.clone(),
+            cwd: (!cwd.is_empty()).then(|| cwd.clone()),
+            model: Some(id.clone()),
+            refresh: false,
+        }) && let Some(catalog) = self
+            .catalogs
+            .get_mut(&agent)
+            .and_then(|all| all.get_mut(&cwd))
+        {
+            catalog.probing = Some(id);
+        }
+    }
+
+    fn load_models(&mut self, agent: &str, cwd: &str, refresh: bool) {
         if !self.online
             || !self.catalogs.contains_key(agent)
             || self.catalog(agent, cwd).is_some_and(|c| c.loading)
@@ -293,6 +383,8 @@ impl Model {
         }
         let sent = self.submit(Command::Models {
             provider: agent.into(),
+            model: None,
+            refresh,
             cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
         });
         if let Some(all) = self.catalogs.get_mut(agent) {

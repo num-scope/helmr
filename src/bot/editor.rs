@@ -327,10 +327,7 @@ impl Form {
             }
         });
         self.project(ui, m, bot);
-        if m.capabilities
-            .get(&bot.provider)
-            .is_none_or(|c| c.instructions)
-            || !bot.instructions.is_empty()
+        if m.preset_capabilities(bot).is_none_or(|c| c.instructions) || !bot.instructions.is_empty()
         {
             field(ui, tr!("instructions"), |ui| {
                 ui.textarea(&mut bot.instructions)
@@ -535,7 +532,7 @@ fn models(ui: &mut Ui, m: &mut Model, bot: &mut Preset, query: &mut String) -> b
                 .w_fill();
             if m.catalogs.contains_key(&bot.provider) && icon(ui, I::Refresh, tr!("refresh-models"))
             {
-                m.request_models(&bot.provider, &bot.folder);
+                m.refresh_models(&bot.provider, &bot.folder);
             }
         });
     let catalog = m.catalog(&bot.provider, &bot.folder);

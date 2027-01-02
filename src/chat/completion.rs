@@ -29,6 +29,10 @@ struct Request {
 }
 
 impl Cache {
+    pub(crate) fn invalidate_commands(&mut self) {
+        self.commands = None;
+    }
+
     fn slot(&mut self, source: &CompletionSource) -> &mut Option<Request> {
         match source {
             CompletionSource::Files { query, .. } if query.is_empty() => &mut self.files,

@@ -393,8 +393,7 @@ impl Chat {
                                             {
                                                 let ready = m.online && !m.pending.contains(&key);
                                                 if let Some(s) = m.summaries.get(&key)
-                                                    && m.capabilities
-                                                        .get(&s.provider)
+                                                    && m.composer_capabilities(&s.provider)
                                                         .is_some_and(|c| c.permission_change)
                                                 {
                                                     let provider = s.provider.clone();
@@ -641,8 +640,14 @@ impl Chat {
                 }
             }
         }
+        m.request_model_controls();
         let model_error = if let Some(target) = m.delegate_target() {
             m.delegation_issue(target)
+        } else if m
+            .composer_model()
+            .is_some_and(|model| model.controls.needs_probe)
+        {
+            Some(tr!("agent-config-loading"))
         } else if fresh {
             m.choice().and_then(|c| m.draft_model(c).err())
         } else {

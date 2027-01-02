@@ -203,6 +203,7 @@ pub struct Model {
     pub(crate) pending_changes: HashMap<String, crate::models::SelectionChange>,
     pub choices: HashMap<String, crate::bot::Preset>,
     pub capabilities: HashMap<String, helmr_protocol::Capabilities>,
+    pub live_models: HashSet<String>,
     pub catalogs: HashMap<String, HashMap<String, crate::models::Catalog>>,
     pub completions: crate::chat::completion::Cache,
     pub providers: Vec<String>,
@@ -258,6 +259,7 @@ impl Model {
             options: HashMap::new(),
             pending_changes: HashMap::new(),
             capabilities: HashMap::new(),
+            live_models: HashSet::new(),
             catalogs: HashMap::new(),
             completions: Default::default(),
             providers: Vec::new(),
@@ -404,6 +406,14 @@ impl Model {
             return;
         }
         let follow_up = mode != SendMode::Start;
+        if !follow_up
+            && self
+                .composer_model()
+                .is_some_and(|m| m.controls.needs_probe)
+        {
+            self.error = tr!("agent-config-loading").into();
+            return;
+        }
         let key = self.prefs.selected.clone();
         let text = self
             .drafts
@@ -995,6 +1005,7 @@ impl Model {
                     self.online = false;
                     self.connection_error = Some(message.clone());
                     self.catalogs.clear();
+                    self.live_models.clear();
                     self.completions = Default::default();
                     self.native = Default::default();
                     if self.saving_bot {
@@ -1140,15 +1151,45 @@ impl Model {
                         }
                         continue;
                     }
-                    if let Cmd::Models { provider, cwd } = cmd {
+                    if let Cmd::Models {
+                        provider,
+                        cwd,
+                        model,
+                        ..
+                    } = cmd
+                    {
                         if let Some(catalog) = self
                             .catalogs
                             .get_mut(&provider)
                             .and_then(|c| c.get_mut(cwd.as_deref().unwrap_or_default()))
                         {
-                            catalog.loading = false;
-                            catalog.models =
+                            let rows: Vec<helmr_protocol::ModelOption> =
                                 serde_json::from_value(v["models"].clone()).unwrap_or_default();
+                            if let Some(target) = model {
+                                if catalog.probing.as_ref() == Some(&target) {
+                                    catalog.probing = None;
+                                    if let Some(row) =
+                                        catalog.models.iter_mut().find(|m| m.id == target)
+                                    {
+                                        if let Some(updated) = rows.into_iter().find(|m| {
+                                            m.id == target
+                                                && m.source == row.source
+                                                && !m.controls.needs_probe
+                                        }) {
+                                            row.controls = updated.controls;
+                                        } else {
+                                            row.controls.needs_probe = false;
+                                            self.error =
+                                                r.error.map(|e| e.message).unwrap_or_else(|| {
+                                                    tr!("check-agent-config").into()
+                                                });
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                            catalog.loading = false;
+                            catalog.models = rows;
                             catalog.error = r.error.map(|e| e.message).or_else(|| {
                                 catalog
                                     .models
@@ -1201,6 +1242,13 @@ impl Model {
                             self.completions.codex_commands = v["codex_commands"] == true;
                             self.completions.native_history = v["native_history"] == true;
                             let mut prior = std::mem::take(&mut self.catalogs);
+                            self.live_models = v["providers"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|p| p["available"] == true && p["live_models"] == true)
+                                .filter_map(|p| p["id"].as_str().map(str::to_owned))
+                                .collect();
                             self.catalogs = v["providers"]
                                 .as_array()
                                 .into_iter()

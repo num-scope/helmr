@@ -81,7 +81,9 @@ impl Model {
     }
     pub fn can_attach(&self) -> bool {
         let agent = if let Some(target) = self.delegate_target() {
-            Some(&target.bot.provider)
+            return self
+                .preset_capabilities(&target.bot)
+                .is_some_and(|c| c.images);
         } else if self.prefs.selected.is_empty() {
             self.choice().map(|b| &b.provider)
         } else {
@@ -90,7 +92,7 @@ impl Model {
                 .map(|s| &s.provider)
         };
         agent
-            .and_then(|a| self.capabilities.get(a))
+            .and_then(|a| self.composer_capabilities(a))
             .is_some_and(|c| c.images)
     }
 }

@@ -54,10 +54,7 @@ pub fn check(bot: &Preset, m: &Model) -> Result<(), &'static str> {
     if bot.provider.is_empty() {
         return Err(tr!("select-an-agent-first"));
     }
-    let caps = m
-        .capabilities
-        .get(&bot.provider)
-        .ok_or(tr!("agent-unavailable"))?;
+    let caps = m.preset_capabilities(bot).ok_or(tr!("agent-unavailable"))?;
     if !bot.instructions.is_empty() && !caps.instructions {
         return Err(tr!("bot-role-unsupported"));
     }

@@ -172,7 +172,7 @@ impl Model {
     pub(super) fn can_browse_history(&self) -> bool {
         self.completions.native_history
             && matches!(completion::agent_source(self), Some(CompletionSource::Agent{provider,..})
-            if self.capabilities.get(&provider).is_some_and(|c|c.resume))
+            if self.composer_capabilities(&provider).is_some_and(|c| c.history.unwrap_or(c.resume)))
     }
 
     pub(super) fn open_history(&mut self, ui: &mut Ui, query: String) {
@@ -440,15 +440,14 @@ impl Model {
                 return false;
             }
             let op_id = Uuid::new_v4().to_string();
-            let permission_mode = self
-                .capabilities
-                .get(&self.native.provider)
-                .and_then(|caps| {
-                    self.prefs
-                        .settings
-                        .chat
-                        .permission(&self.native.provider, &caps.permission_modes)
-                });
+            let permission_mode =
+                self.composer_capabilities(&self.native.provider)
+                    .and_then(|caps| {
+                        self.prefs
+                            .settings
+                            .chat
+                            .permission(&self.native.provider, &caps.permission_modes)
+                    });
             let model = self.composer_model();
             let cmd = Command::OpenThread {
                 op_id: op_id.clone(),
