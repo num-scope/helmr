@@ -1509,6 +1509,11 @@ impl Model {
                                         Some(tr!("bot-task-failed"))
                                     }
                                     Status::Idle
+                                        if settings.notify_failed && d["turn_failed"] == true =>
+                                    {
+                                        Some(tr!("bot-task-failed"))
+                                    }
+                                    Status::Idle
                                         if s.bot_id.is_none()
                                             && settings.notify_done
                                             && s.last_completed_seq != old.last_completed_seq =>
