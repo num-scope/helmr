@@ -9,10 +9,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT.parent / "helmr-core"
 MACOS_MIN_VERSION = "13.0"
+MACOS_BUNDLE_ID = "com.numscope.helmr"
 TARGETS = {
     "osx-arm64": "aarch64-apple-darwin",
     "osx-x64": "x86_64-apple-darwin",
@@ -45,6 +47,24 @@ def build_windows_desktop(flags, resources):
             "cargo", "rustc", *flags, "--bin", "helmr-desktop", "--",
             "-C", f"link-arg={work / 'Helmr.res'}",
         ], cwd=ROOT, check=True)
+
+
+def verify_macos_app(app, out):
+    subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
+    binaries = app / "Contents/MacOS"
+    for path, identifier in [(app, MACOS_BUNDLE_ID),
+                             (binaries / "helmr", MACOS_BUNDLE_ID + ".helmr"),
+                             (binaries / "helmr-core", MACOS_BUNDLE_ID + ".helmr-core")]:
+        rule = f'identifier "{identifier}"'
+        subprocess.run(["codesign", "--verify", "--strict", f"-R={rule}", path], check=True)
+    # Check that the in-app update preserves the signed app, including its metadata.
+    with zipfile.ZipFile(next(out.glob("*-full.nupkg"))) as update:
+        for file in app.rglob("*"):
+            if file.is_symlink() or not file.is_file():
+                continue
+            name = file.relative_to(app).as_posix()
+            if update.read(f"lib/app/{name}") != file.read_bytes():
+                sys.exit(f"macOS update differs from packaged app at {name}")
 
 
 def main():
@@ -85,7 +105,7 @@ def main():
             shutil.copy2(resources / "Helmr.icns", data)
             (stage / "Contents/Info.plist").write_bytes(plistlib.dumps({
                 "CFBundleExecutable": "helmr-desktop", "CFBundleName": "Helmr",
-                "CFBundleIdentifier": "com.numscope.helmr", "CFBundlePackageType": "APPL",
+                "CFBundleIdentifier": MACOS_BUNDLE_ID, "CFBundlePackageType": "APPL",
                 "CFBundleIconFile": "Helmr.icns", "CFBundleShortVersionString": release,
                 "CFBundleVersion": release, "NSHighResolutionCapable": True,
                 "LSMinimumSystemVersion": MACOS_MIN_VERSION, "NSPrincipalClass": "NSApplication",
@@ -110,7 +130,10 @@ def main():
         ]
         env = os.environ.copy()
         if sys.platform == "darwin":
-            cmd += ["--bundleId", "com.numscope.helmr", "--signAppIdentity=-"]
+            identity = env.get("HELMR_MACOS_SIGN_IDENTITY") or "-"
+            subprocess.run(["sh", ROOT / "scripts/macos/sign-helpers.sh", stage], check=True)
+            # Velopack adds UpdateMac, then signs it and the outer bundle.
+            cmd += ["--bundleId", MACOS_BUNDLE_ID, f"--signAppIdentity={identity}", "--signDisableDeep"]
             # Velopack 1.2.161 has no option for pkgbuild's payload compression.
             env["PATH"] = str(ROOT / "scripts/macos") + os.pathsep + env["PATH"]
             env["HELMR_MIN_MACOS"] = MACOS_MIN_VERSION
@@ -124,7 +147,7 @@ def main():
         check = Path(tmp) / "check"
         if sys.platform == "darwin":
             subprocess.run(["ditto", "-x", "-k", next(out.glob("*Portable.zip")), check], check=True)
-            subprocess.run(["codesign", "--verify", "--strict", "--deep", check / "Helmr.app"], check=True)
+            verify_macos_app(check / "Helmr.app", out)
             installer = Path(tmp) / "installer"
             subprocess.run(["pkgutil", "--expand-full", next(out.glob("*Setup.pkg")), installer], check=True)
             payload = next(installer.glob("*.pkg/Payload/Helmr.app"))

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+identity=${HELMR_MACOS_SIGN_IDENTITY:--}
 case ${1:-} in
     --dev)
         profile=debug
@@ -42,7 +43,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>com.numscope.helmr</string>
 <key>CFBundleExecutable</key><string>helmr-desktop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>46</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleIconFile</key><string>Helmr</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -53,13 +54,16 @@ if [ "$profile" = debug ]; then
 fi
 mkdir "$tmp/MacOS"
 cp "$out/helmr-desktop" "../helmr-core/target/$profile/helmr" "../helmr-core/target/$profile/helmr-core" "$tmp/MacOS/"
-codesign --force --sign - "$tmp/MacOS/helmr"
-codesign --force --sign - "$tmp/MacOS/helmr-core"
+sh scripts/macos/sign-helpers.sh "$app" "$tmp/MacOS"
 if [ -d "$app/Contents/MacOS" ]; then
     mv "$app/Contents/MacOS" "$tmp/previous"
 fi
 mv "$tmp/MacOS" "$app/Contents/MacOS"
-codesign --force --sign - "$app"
+set -- --force --sign "$identity"
+if [ "$profile" = release ]; then
+    set -- "$@" --options runtime
+fi
+codesign "$@" "$app"
 codesign --verify --deep --strict "$app"
 touch "$app"
 echo "$app"
