@@ -36,7 +36,7 @@ icon: MessageSquareText
 
 点击音频或视频卡片上的播放按钮，或点击对话中的媒体链接，在 Helmr 播放窗口里播放、暂停和拖动进度。支持的编码取决于系统。网络媒体在点击后才加载。SSH 主机上的文件路径仍可复制，无法直接在本机预览。
 
-在「设置 → 通用 → 外部编辑器」中选择 WinC、VS Code 或 Zed。点击普通文件链接时，Helmr 会用所选编辑器打开本地文件。路径带有行列号时，例如 `src/main.rs:18:4`，会尝试跳到对应位置。
+在「设置 → 通用 → 外部编辑器」中选择 WinC、VS Code、Antigravity IDE 或 Zed。点击普通文件链接时，Helmr 会用所选编辑器打开本地文件。路径带有行列号时，例如 `src/main.rs:18:4`，会尝试跳到对应位置。
 
 ## 在默认浏览器中预览 HTML
 
@@ -54,6 +54,7 @@ icon: MessageSquareText
 | --- | --- | --- |
 | Codex | `$audit` | 当前项目和配置下启用的技能 |
 | Claude Code | `/audit` | Claude Code 返回的命令、用户技能和项目技能 |
+| Antigravity | `/audit` | 当前 ACP 会话公布的命令和技能，包括查看用量的 `/usage` |
 | Pi | `/skill:audit` | Pi 返回的技能和命令 |
 | Grok | `/audit` | 可由用户调用的技能和当前会话公布的命令 |
 
@@ -68,7 +69,7 @@ Helmr 只列出当前接入方式可用的项目。某些命令仅在智能体�
 ### 从终端接着聊
 
 1. 选择原来使用的主机、项目和智能体。在输入框选择 `/resume`，列表会直接显示当前目录里该智能体保存的历史对话，无需输入搜索词。
-2. 如果之前在其他目录工作，切换到「全部目录」。Codex 和 Claude Code 还可以在「同一仓库」里查看 Helmr 已知的关联工作树。
+2. 如果之前在其他目录工作，切换到「全部目录」。Codex、Claude Code 和 Antigravity 还可以在「同一仓库」里查看 Helmr 已知的关联工作树。
 3. 输入标题、路径或会话 ID，筛选已加载的对话。还有更早的记录时，点击左下角的「加载更早的对话」，筛选条件会保留。
 4. 点击一条对话即可继续，也可以用上下方向键选中后按 <kbd>Enter</kbd>。按 <kbd>Esc</kbd> 退出列表。恢复的对话会出现在原项目或工作树下，重复打开会切换到已有会话。
 
@@ -101,7 +102,7 @@ Helmr 只列出当前接入方式可用的项目。某些命令仅在智能体�
 默认情况下，没有任务在运行时，<kbd>Enter</kbd> 和 <kbd>⌘ Enter</kbd> 都能发送消息。任务进行时，按键决定如何处理这条消息。Windows 和 Linux 使用 <kbd>Ctrl + Enter</kbd> 代替 <kbd>⌘ Enter</kbd>。
 
 - **<kbd>Enter</kbd> 排队**，等当前任务结束后依次发送。也可以用 <kbd>⌥ Enter</kbd>（Windows 和 Linux 使用 <kbd>Alt + Enter</kbd>）排队。
-- **<kbd>⌘ Enter</kbd> 引导**，把补充要求直接发给当前任务。Codex 和 Pi 支持引导。使用 Claude Code、Grok、旧版 Core 或等待审批与回答时，消息会自动排队。
+- **<kbd>⌘ Enter</kbd> 引导**，把补充要求直接发给当前任务。Codex 和 Pi 支持引导。使用 Claude Code、Antigravity、Grok、旧版 Core 或等待审批与回答时，消息会自动排队。
 
 在「设置 → 快捷键 → 输入与发送」中，可以把 Enter 键改为「换行」，也可以修改[发送、引导和排队的组合键](/shortcuts#输入和发送)。在「设置 → 通用 → 对话」中，单独设置任务进行时点击发送按钮的动作。按钮默认排队，改成「引导」也不会改变快捷键。
 

@@ -6,7 +6,7 @@ icon: Cpu
 
 ## Check the host configuration
 
-Go to **Settings → Agents** and select the host. Click **Check again** to see versions and executable paths for Codex, Claude Code, Pi, and Grok. Detection only finds the executable. Verify sign-in from a terminal on that host.
+Go to **Settings → Agents** and select the host. Click **Check again** to see versions and executable paths for Codex, Claude Code, Antigravity, Pi, and Grok. Detection only finds the executable. Verify sign-in from a terminal on that host.
 
 - Each switch controls whether the agent appears in new chats. Existing sessions, running tasks, and bots keep working.
 - Expand a row to specify the absolute executable path on the host. All clients using the host pick up the path the next time they start the agent. **Reset** restores automatic detection.
@@ -20,6 +20,7 @@ Start the agent in the host's terminal, sign in, and set up your models. These a
 | --- | --- | --- |
 | Codex | `codex --version` | `~/.codex/config.toml` |
 | Claude Code | `claude --version` | `~/.claude/settings.json`, plus `.claude/settings.json` and `.claude/settings.local.json` in the project |
+| Antigravity | `agy --version` | The CLI loads `~/.gemini/antigravity-cli/settings.json` |
 | Pi | `pi --version` | `~/.pi/agent/settings.json` and `models.json` |
 | Grok | `grok --version` | `~/.grok/config.toml` |
 
@@ -31,6 +32,10 @@ For custom directories, make sure the service sees `CODEX_HOME`, `CLAUDE_CONFIG_
 2. Select an agent on the left, or search by provider, model name, or model ID.
 3. If several models share a name, check their providers and profiles. Star frequently used models to save them as favorites.
 4. After changing the agent configuration, click **Reload models**. Check project-specific settings if a project has a different list.
+
+Helmr queries the CLI in a temporary directory on the execution host without sending a chat message. Host and project settings still restrict which models appear. Custom Codex providers and profiles keep their local catalogs. If a query fails, Helmr uses local configuration when available. Antigravity requires a live CLI response.
+
+Helmr can reuse model and command results for one minute within the same host, project, and agent. **Reload models** also clears cached commands and skills for that project. Active sessions take their menus and permissions from the running agent when available.
 
 In an existing chat, you can switch between models the current agent supports. Start a new chat to switch agents. Change the model for a bot in its settings.
 
@@ -73,6 +78,24 @@ New chats start in **On request**. Claude Code applies the host’s [permission 
 
 Helmr starts Claude Code in non-interactive mode. Open only trusted projects. To continue a terminal chat, select Claude Code on the original host and enter `/resume`. Helmr imports visible messages from the `projects` folder in the Claude Code configuration directory and continues the same session. Unsaved sessions cannot be resumed.
 
+### Antigravity
+
+[Install Antigravity CLI](https://antigravity.google/docs/getting-started/) on the execution host and run `agy` to sign in. Check [ACP support](https://antigravity.google/docs/ide/extensions/acp/) with `agy acp --help`, then run `helmr provider models antigravity .` to list available models. Point any custom executable path at `agy`. For SSH projects, install it and sign in on the remote host.
+
+Helmr queries models in a temporary directory. Choose **Antigravity · Default** to use the model the CLI selects when opening the session. When you choose another model, Helmr queries its reasoning effort and permission options on demand. Helmr stops before sending if the CLI cannot confirm the selected model, effort, or mode.
+
+New chats start in **On request**. Antigravity applies the host’s permission rules first. Helmr shows any remaining requests for one-time approval. Only open trusted projects because project hooks can run automatically.
+
+| Mode | Behavior |
+| --- | --- |
+| Plan | Plan before acting. This mode still allows edits. |
+| Accept edits | Automatically allow workspace file edits. |
+| Auto-approve | Allow edits and safe commands, asking about riskier actions. Requires a supported account and terminal sandbox. |
+| Always approve | Start with `--dangerously-skip-permissions`. Use only in a trusted, isolated environment. |
+| Use configuration | Keep the mode the CLI chooses when opening the session. |
+
+Use `/resume` to continue CLI sessions on the same host. The CLI excludes separate Antigravity App and IDE histories. To open files in Antigravity IDE, select it separately under **Settings → General → External editor**.
+
 ### Grok
 
 **On request** sends permission requests to you. **Auto-approve** lets Grok assess risk and ask when needed. **Always approve** allows every tool call.
@@ -94,7 +117,7 @@ If Pi is locked to **Read only**, check for a Core update on the execution host.
 
 ### Permissions for new chats
 
-Helmr remembers permissions separately for each agent across all projects. To restore the original defaults, select **Use configuration** for Codex and Grok or **On request** for Claude Code and Pi.
+Helmr remembers permissions separately for each agent across all projects. To restore the original defaults, select **Use configuration** for Codex and Grok or **On request** for Claude Code, Antigravity, and Pi.
 
 When you first import a terminal chat with `/resume`, Helmr uses the saved permissions for that agent. Chats already open in Helmr retain their own permissions.
 

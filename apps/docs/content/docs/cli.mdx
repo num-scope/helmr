@@ -78,10 +78,13 @@ export PATH="$(cd ../helmr-core/target/release && pwd):$PATH"
 helmr provider list
 helmr provider models codex .
 helmr provider models claude .
+helmr provider models antigravity .
 helmr session list
 ```
 
-`provider list` 显示可用智能体和能力。`provider models` 的最后一个参数是可选的项目目录，示例使用当前目录。`session list` 每页最多返回 100 条摘要。用 `id` 指定会话，若 `cursor` 非空，用 `helmr session list CURSOR` 继续查询。
+用 `helmr provider models codex . --refresh` 重新读取模型并清除命令缓存。查看特定 Antigravity 模型的选项时，运行 `helmr provider models antigravity . --model MODEL_ID`，将 `MODEL_ID` 替换为列表中的实际模型 ID。
+
+`provider list` 显示可用智能体和基础能力。`provider models` 的最后一个参数是可选的项目目录，示例使用当前目录。`session list` 每页最多返回 100 条摘要。用 `id` 指定会话，若 `cursor` 非空，用 `helmr session list CURSOR` 继续查询。
 
 ## 查看后台资源
 
@@ -153,7 +156,7 @@ helmr providers
 
 ## 发送任务并跟进结果
 
-下面的命令会在当前目录创建 Codex 会话。要使用 Claude Code，第一条命令改为 `helmr session create claude .`。请在项目根目录运行，并将后续命令中的 `SESSION_ID` 换成创建结果里的 `id`。
+下面的命令会在当前目录创建 Codex 会话。要使用 Claude Code，第一条命令改为 `helmr session create claude .`。使用 Antigravity 时，运行 `helmr session create antigravity .`。请在项目根目录运行，并将后续命令中的 `SESSION_ID` 换成创建结果里的 `id`。
 
 ```sh
 helmr session create codex .

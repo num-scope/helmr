@@ -36,7 +36,7 @@ Expand an image card and click the image to zoom in. An image link or a path in 
 
 Click Play on an audio or video card, or click a media link, to play, pause, and seek in the Helmr player window. Codec support depends on your system. Online media loads only after you click. File paths on SSH hosts can be copied but cannot be previewed locally.
 
-Choose WinC, VS Code, or Zed in **Settings → General → External editor**. Links to ordinary local files open in the selected editor. A path such as `src/main.rs:18:4` also asks the editor to jump to the specified line and column.
+Choose WinC, VS Code, Antigravity IDE, or Zed in **Settings → General → External editor**. Links to ordinary local files open in the selected editor. A path such as `src/main.rs:18:4` also asks the editor to jump to the specified line and column.
 
 ## Preview HTML in your default browser
 
@@ -54,6 +54,7 @@ For example, select the installed `audit` skill and describe the review. Helmr s
 | --- | --- | --- |
 | Codex | `$audit` | Skills enabled for this project and configuration |
 | Claude Code | `/audit` | Commands and user or project skills reported by Claude Code |
+| Antigravity | `/audit` | Commands and skills advertised by the ACP session, including `/usage` |
 | Pi | `/skill:audit` | Commands and skills returned by Pi |
 | Grok | `/audit` | User-invocable skills and commands advertised by the session |
 
@@ -68,7 +69,7 @@ Click **Show more** to expand one directory and **Collapse** to restore the shor
 ### Resume a terminal session
 
 1. Select the original host, project, and agent. Choose `/resume` in the input to see saved history for the current directory.
-2. Switch to all directories if necessary. For Codex and Claude Code, you can also limit the list to the same repository.
+2. Switch to all directories if necessary. For Codex, Claude Code, and Antigravity, you can also limit the list to the same repository.
 3. Filter the loaded chats by title, path, or session ID. When more are available, choose **Load older chats** at the bottom left. The filter stays in place.
 4. Click a chat to resume it, or select it with the arrow keys and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> to dismiss the list. The chat appears under its original project or worktree. Selecting an open session returns to that chat.
 
@@ -101,7 +102,7 @@ Selecting `/resume` opens history immediately. Selecting `/fast` changes speed i
 By default, both <kbd>Enter</kbd> and <kbd>⌘ Enter</kbd> send a message when the agent is idle. During a task, the shortcut determines what happens next. On Windows and Linux, use <kbd>Ctrl + Enter</kbd> in place of <kbd>⌘ Enter</kbd>.
 
 - **<kbd>Enter</kbd> queues** the message for delivery after the current task finishes. You can also queue with <kbd>⌥ Enter</kbd> on macOS or <kbd>Alt + Enter</kbd> on Windows and Linux.
-- **<kbd>⌘ Enter</kbd> steers** the active task in Codex and Pi. Messages queue when using Claude Code, Grok, an older Core, or when the agent is waiting for approval or an answer.
+- **<kbd>⌘ Enter</kbd> steers** the active task in Codex and Pi. Messages queue when using Claude Code, Antigravity, Grok, an older Core, or when the agent is waiting for approval or an answer.
 
 Open **Settings → Shortcuts → Writing and sending** to set **Enter key** to **New line** or [change the key combinations](/en/shortcuts#writing-and-sending-messages). Choose what the send button does during a task in **Settings → General → Chat**. The button defaults to **Queue**. Changing it to **Steer** leaves the shortcuts unchanged.
 

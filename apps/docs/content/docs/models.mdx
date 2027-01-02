@@ -6,7 +6,7 @@ icon: Cpu
 
 ## 检查主机上的配置
 
-打开「设置 → 智能体」，选择执行项目的主机。点击「重新检测」可以查看 Codex、Claude Code、Pi 和 Grok 的版本与可执行文件路径。检测到程序只代表找到了可执行文件，登录状态请在对应主机的终端中确认。
+打开「设置 → 智能体」，选择执行项目的主机。点击「重新检测」可以查看 Codex、Claude Code、Antigravity、Pi 和 Grok 的版本与可执行文件路径。检测到程序只代表找到了可执行文件，登录状态请在对应主机的终端中确认。
 
 - 开关控制新对话中显示哪些智能体。已有会话、运行中的任务和机器人不会因此停止。
 - 展开某一行可以指定该主机上的可执行文件绝对路径。保存后，使用该主机的客户端都会在下次启动智能体时使用新路径。点击「重置」可恢复自动检测。
@@ -20,6 +20,7 @@ Helmr 读取执行主机上已有的智能体配置。以远程项目为例，�
 | --- | --- | --- |
 | Codex | `codex --version` | `~/.codex/config.toml` |
 | Claude Code | `claude --version` | `~/.claude/settings.json`、项目内的 `.claude/settings.json` 和 `.claude/settings.local.json` |
+| Antigravity | `agy --version` | 由 CLI 加载 `~/.gemini/antigravity-cli/settings.json` |
 | Pi | `pi --version` | `~/.pi/agent/settings.json` 和 `models.json` |
 | Grok | `grok --version` | `~/.grok/config.toml` |
 
@@ -31,6 +32,10 @@ Helmr 读取执行主机上已有的智能体配置。以远程项目为例，�
 2. 在左侧选择智能体，或者在搜索框输入供应商、模型名或模型 ID。
 3. 同名模型来自不同配置时，核对供应商和配置名称。点击星标可以把常用模型加入收藏。
 4. 修改智能体配置后，点击「重新读取模型」。如果某个项目的列表不同，检查该项目自己的配置。
+
+Helmr 在执行主机的临时目录里向 CLI 查询模型和可用选项，不发送聊天消息。模型列表会应用主机和项目的配置限制。Codex 自定义供应商和独立配置文件沿用本地目录。CLI 查询失败时，Helmr 会尝试读取本地配置。Antigravity 的模型列表需要 CLI 在线返回。
+
+同一主机、项目和智能体的模型与命令查询结果可复用一分钟。「重新读取模型」会同时清除该项目的命令和技能缓存。运行中的会话优先使用智能体实际返回的菜单和权限。
 
 已有会话只能在当前智能体支持的范围内更换模型。想换另一个智能体时，请新建对话。机器人绑定的模型应在机器人设置中修改。
 
@@ -73,6 +78,24 @@ Helmr 读取执行主机上已有的智能体配置。以远程项目为例，�
 
 Helmr 以非交互模式启动 Claude Code，请只打开可信的项目。要继续终端对话，在原主机选择 Claude Code 后输入 `/resume`。Helmr 从配置目录的 `projects` 下读取本地历史，导入可见对话内容并在原会话继续。未保存到磁盘的对话无法恢复。
 
+### Antigravity（反重力）
+
+在执行主机上[安装 Antigravity CLI](https://antigravity.google/docs/getting-started/)，运行 `agy` 登录。用 `agy acp --help` 确认版本支持 [ACP](https://antigravity.google/docs/ide/extensions/acp/)，再运行 `helmr provider models antigravity .` 查看可选模型。自定义路径应指向 `agy`，使用 SSH 时请在远端安装和登录。
+
+Helmr 在临时目录中查询模型，选择 **Antigravity · Default** 可沿用 CLI 打开会话时的模型。选择其他模型后，Helmr 会单独查询该模型的思考强度和可用权限。若 CLI 无法确认你选择的模型、思考强度或模式，Helmr 会停止发送。
+
+新对话默认「按需审批」。Antigravity 先应用主机权限规则，Helmr 只对需要确认的操作显示审批卡片。审批仅对当前请求有效。项目可能包含会自动执行的钩子，请只在可信目录中使用。
+
+| 权限 | 执行方式 |
+| --- | --- |
+| 计划 | 先规划任务，再执行操作。此模式仍可修改文件。 |
+| 自动接受修改 | 自动批准工作区内的文件编辑。 |
+| 自动审批 | 自动批准编辑和安全命令，风险较高时询问。需要账号和主机沙箱支持。 |
+| 始终批准 | 启动时传入 `--dangerously-skip-permissions`，仅在可信的隔离环境中使用。 |
+| 跟随配置 | 沿用 CLI 打开会话时的模式。 |
+
+输入 `/resume` 可以继续该主机上的 CLI 会话。Antigravity App 和 IDE 的独立历史不在 CLI 列表中。如需用 Antigravity IDE 打开文件，在「设置 → 通用 → 外部编辑器」中单独选择它。
+
 ### Grok
 
 Grok 的「按需审批」会把权限请求交给你。「自动审批」由 Grok 判断风险，必要时询问你。「始终批准」允许所有工具调用。
@@ -94,7 +117,7 @@ Pi 新对话默认使用「按需审批」。已有的只读会话保持只读�
 
 ### 新对话的权限
 
-权限按智能体分别记忆，在所有项目中通用。要恢复初始权限，Codex 和 Grok 请选择「跟随配置」，Claude Code 和 Pi 请选择「按需审批」。
+权限按智能体分别记忆，在所有项目中通用。要恢复初始权限，Codex 和 Grok 请选择「跟随配置」，Claude Code、Antigravity 和 Pi 请选择「按需审批」。
 
 用 `/resume` 首次导入终端对话时，Helmr 会沿用该智能体的权限偏好。已在 Helmr 打开的对话保留各自的权限。
 

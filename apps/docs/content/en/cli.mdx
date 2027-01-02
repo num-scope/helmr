@@ -72,10 +72,13 @@ Run `helmr --version` to verify your setup.
 helmr provider list
 helmr provider models codex .
 helmr provider models claude .
+helmr provider models antigravity .
 helmr session list
 ```
 
-`provider list` shows agents and their capabilities. The last argument to `provider models` is an optional project directory, here the current directory. `session list` returns up to 100 summaries with an `id` for each session. If the response includes a non-null `cursor`, use it with `helmr session list CURSOR` to get the next page.
+Run `helmr provider models codex . --refresh` to reload the model list and clear cached commands. To inspect one Antigravity model, run `helmr provider models antigravity . --model MODEL_ID` with an ID from the list.
+
+`provider list` shows agents and their baseline capabilities. The last argument to `provider models` is an optional project directory, here the current directory. `session list` returns up to 100 summaries with an `id` for each session. If the response includes a non-null `cursor`, use it with `helmr session list CURSOR` to get the next page.
 
 ## Inspect resources
 
@@ -147,7 +150,7 @@ Check that `pid` changed and the provider reports `"completions":true` before re
 
 ## Send and follow a task
 
-Run these commands from the project root. For Claude Code, use `helmr session create claude .` as the first command. Replace `SESSION_ID` with the `id` returned by that command.
+Run these commands from the project root. For Claude Code, use `helmr session create claude .` as the first command. For Antigravity, use `helmr session create antigravity .`. Replace `SESSION_ID` with the `id` returned by that command.
 
 ```sh
 helmr session create codex .
