@@ -27,7 +27,7 @@ cargo run --locked
 
 Linux 构建需要 WebKitGTK 4.1 开发包（Ubuntu 上为 `libwebkit2gtk-4.1-dev`）。音视频播放在 Linux 上使用系统的 GStreamer 解码器，在 Windows 上使用 WebView2。
 
-macOS 上可用 `./scripts/dev-macos.sh` 开启自动重载。
+macOS 上可用 `./scripts/dev-macos.sh` 开启自动重载。打包默认使用临时签名，无需开发者证书。如果钥匙串中已有代码签名身份，可用 `HELMR_MACOS_SIGN_IDENTITY` 指定。
 
 ## 本地预览
 

@@ -43,11 +43,19 @@ Update remote hosts separately. Source builds disable updates by default. If you
 
 ### Update the desktop app
 
+When a desktop update is available to download, a download button appears to the left of Settings in the sidebar, or above it in the vertical activity bar. Click it to start the download and see a progress ring. In **Automatic** mode, background checks start the download for you. Once Helmr verifies the download, it asks whether to restart and install the update.
+
 Handle unsent drafts and attachments and wait for sends and saves to finish. When local Core runs from a separate directory and supports the new app’s protocol, only the desktop app restarts. Tasks keep running and approvals stay pending. The app reconnects to the same service when it reopens.
 
 If Core still runs from the old installation, Helmr cannot confirm it runs independently, or the update needs to switch Core, the installer can only stop the service when it is idle. Retry after local tasks, approvals, uploads and Git operations finish.
 
 The desktop package includes a CLI and Core. When you restart to install an in-app update, Helmr tries to keep your current compatible Core. If it exists only in the old app bundle, Helmr may download and verify a separate copy of that same version. If the protocols differ, compatibility information is missing, or Helmr cannot preserve that copy, it asks for confirmation before stopping the service. You can cancel and retry later.
+
+### File access prompts after a Mac update
+
+Helmr for macOS currently uses ad hoc signing. After an update, [macOS may ask for permission again](https://developer.apple.com/forums/thread/751658). If the prompt mentions Documents, check **System Settings → Privacy & Security → Files & Folders → Helmr → Documents Folder**.
+
+Local chats outside a project use `~/Documents/Helmr` by default. To keep new chats outside Documents, go to **Settings → General → Non-project chat folder**, click **Browse…**, and choose another folder in your home directory, such as `~/Helmr`. Existing files stay where they are. Helmr still needs permission to open projects or earlier chats stored in Documents.
 
 ## Run from source
 
