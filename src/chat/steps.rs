@@ -1092,13 +1092,15 @@ impl Chat {
                         literal(ui, if failed { Code::Error } else { Code::Output }, output);
                     }
                     for item in std::iter::once(i).chain(step.result) {
-                        for block in &item.blocks {
-                            if let Some(path) = block["path"].as_str() {
-                                self.media
-                                    .card(ui, path, "", block["type"] == "image", false);
-                            } else if let Some(data) = block["data"].as_str() {
-                                self.media.tool_image(ui, data, image_view);
-                            }
+                        for (index, block) in item.blocks.iter().enumerate() {
+                            ui.key((&item.id, index), |ui| {
+                                if let Some(path) = block["path"].as_str() {
+                                    self.media
+                                        .card(ui, path, "", block["type"] == "image", false);
+                                } else if let Some(data) = block["data"].as_str() {
+                                    self.media.tool_image(ui, data, image_view);
+                                }
+                            });
                         }
                         if item.meta["images_omitted"] == true {
                             ui.text(tr!("image-limit")).muted().type_style(d::CAPTION);

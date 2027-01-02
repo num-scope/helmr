@@ -156,7 +156,8 @@ pub struct Media {
     cache: HashMap<String, Option<Picture>>,
     loading: Option<(String, mpsc::Receiver<Option<Picture>>)>,
     html_files: HashMap<[u8; 32], tempfile::TempPath>,
-    opened: HashSet<String>,
+    // Keep disclosure state across virtual list scrolling, independent of the bitmap cache.
+    opened: HashSet<cpui::Id>,
 }
 impl Media {
     pub fn tool_image(&mut self, ui: &mut Ui, data: &str, inline: bool) {
@@ -253,7 +254,6 @@ impl Media {
             if self.cache.len() >= 12
                 && let Some(key) = self.cache.keys().next().cloned()
             {
-                self.opened.remove(&key);
                 self.cache.remove(&key);
             }
             self.cache.insert(path.clone(), value);
@@ -275,7 +275,15 @@ impl Media {
     }
 
     fn preview(&mut self, ui: &mut Ui, path: &str, alt: &str, small: bool) {
-        match self.picture(ui, path) {
+        // Keep visible previews alive even when there are more than 12 of them.
+        // Otherwise each completed load can evict another image still on screen.
+        let key = ("visible-picture", path);
+        let picture = ui.local(key, || None).or_else(|| {
+            let loaded = self.picture(ui, path)?;
+            ui.local_mut(key, || None, |slot| *slot = Some(loaded.clone()));
+            Some(loaded)
+        });
+        match picture {
             Some(Some(picture)) => {
                 let size = d::WELCOME_MARK as f32;
                 let (w, h) = if small {
@@ -605,7 +613,8 @@ impl Media {
         let kind = Kind::of(src).or(image.then_some(Kind::Image));
         let image = kind == Some(Kind::Image);
         let preview = image && (online || (!self.remote && path.is_some()));
-        let open = preview && ((from_user && !online) || self.opened.contains(src));
+        let automatic = preview && from_user && !online;
+        let toggleable = preview && !automatic;
         let html = path
             .as_deref()
             .filter(|p| kind.is_none() && !self.remote && html::is_html(p));
@@ -670,17 +679,23 @@ impl Media {
             .py(space::SM)
             .gap(space::SM)
             .children(|ui| {
-                if open {
+                if automatic {
                     self.preview(ui, src, name, false);
                 }
-                ui.row()
+                let open = ui
+                    .row()
                     .w_fill()
                     .items_center()
                     .gap(space::SM)
                     .children(|ui| {
-                        ui.icon(kind.map_or(I::FileText, Kind::icon))
-                            .size(d::ICON)
-                            .text_color(t.muted_foreground);
+                        // Scope the source to this card. A changed URL needs a new click.
+                        let id = ui.key(src, |ui| {
+                            ui.icon(kind.map_or(I::FileText, Kind::icon))
+                                .size(d::ICON)
+                                .text_color(t.muted_foreground)
+                                .response()
+                                .id()
+                        });
                         ui.column().w_fill().gap(space::XXS).children(|ui| {
                             ui.text(name)
                                 .type_style(d::LABEL)
@@ -721,8 +736,8 @@ impl Media {
                                 self.file_button(ui, path, location(target).1);
                             }
                         }
-                        if preview
-                            && (!from_user || online)
+                        let mut open = toggleable && self.opened.contains(&id);
+                        if toggleable
                             && icon(
                                 ui,
                                 if open { I::ChevronUp } else { I::Eye },
@@ -736,13 +751,15 @@ impl Media {
                             )
                         {
                             if open {
-                                self.opened.remove(src);
+                                self.opened.remove(&id);
                             } else {
                                 if self.cache.get(src).is_some_and(Option::is_none) {
                                     self.cache.remove(src);
                                 }
-                                self.opened.insert(src.into());
+                                self.opened.insert(id);
                             }
+                            open = !open;
+                            ui.request_repaint();
                         }
                         if icon(
                             ui,
@@ -766,7 +783,11 @@ impl Media {
                         {
                             self.reveal(ui, Path::new(src));
                         }
+                        open
                     });
+                if open {
+                    self.preview(ui, src, name, false);
+                }
             });
     }
 }
