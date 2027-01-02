@@ -96,11 +96,12 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
     let model = match agent {
         "pi" => "Claude Sonnet 4.6",
         "claude" => "Claude Sonnet",
+        "antigravity" => "Gemini Flash",
         "grok" => "Grok Build",
         _ => "GPT-5.4",
     };
     let permission = match agent {
-        "claude" => "on-request",
+        "claude" | "antigravity" => "on-request",
         "grok" => "auto",
         "pi" => "read-only",
         _ => "workspace-write",
@@ -132,6 +133,7 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
     prefs.settings.editor.kind = match s["editor"].as_str() {
         Some("zed") => crate::editor::Kind::Zed,
         Some("code") => crate::editor::Kind::Code,
+        Some("antigravity") => crate::editor::Kind::Antigravity,
         _ => crate::editor::Kind::Winc,
     };
     prefs.settings.body_size = s["size"].as_i64().unwrap_or(14) as i32;
@@ -139,7 +141,13 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
     let mut m = Model::new(client::Client::start("".into(), || {}), prefs);
     m.online = true;
     m.projectless_chats = true;
-    m.providers = vec!["codex".into(), "claude".into(), "pi".into(), "grok".into()];
+    m.providers = vec![
+        "codex".into(),
+        "claude".into(),
+        "antigravity".into(),
+        "pi".into(),
+        "grok".into(),
+    ];
     if s["preferences"] == true {
         m.providers.pop();
         m.agents.supported = Some(true);
@@ -148,16 +156,17 @@ fn desktop(s: &Value, dark: bool) -> Desktop {
             json!({
                 "codex": {"version": "0.128.0", "path": "/opt/homebrew/bin/codex"},
                 "claude": {"version": "2.1.352", "path": "/Users/demo/.local/bin/claude"},
+                "antigravity": {"version": "1.6.7", "path": "/opt/homebrew/bin/agy"},
                 "pi": {"version": "0.75.0", "path": "/Users/demo/.local/bin/pi"},
                 "grok": {}
             }),
             None,
         );
     }
-    let supplier = if agent == "claude" {
-        "Anthropic"
-    } else {
-        "OpenAI"
+    let supplier = match agent {
+        "claude" => "Anthropic",
+        "antigravity" => "Google",
+        _ => "OpenAI",
     };
     let source = ModelSource {
         model_provider: supplier.to_lowercase(),

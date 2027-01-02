@@ -970,6 +970,7 @@ fn fuzzy_files_and_selected_skills_keep_their_original_values() {
     for (agent, invocation) in [
         ("codex", "$audit"),
         ("claude", "/audit"),
+        ("antigravity", "/audit"),
         ("pi", "/skill:audit"),
         ("grok", "/audit"),
     ] {

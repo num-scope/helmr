@@ -65,6 +65,7 @@
   ],
   "智能体思考": [
     {"key": "claude", "label": "Claude Code 思考状态", "agent": "claude", "status": "working", "messages": "pi"},
+    {"key": "antigravity", "label": "Antigravity 思考状态", "agent": "antigravity", "status": "working", "messages": "pi"},
     {"key": "pi", "label": "Pi 思考状态", "agent": "pi", "status": "working"},
     {"key": "grok", "label": "Grok 思考状态", "agent": "grok", "status": "working", "messages": "pi"}
   ],
@@ -197,6 +198,7 @@
   "项目菜单": [
     {"key": "menuwinc", "label": "默认右键菜单", "menu": "project", "messages": "steps"},
     {"key": "projectmenu", "label": "项目右键菜单", "menu": "project", "editor": "code", "messages": "steps"},
+    {"key": "menuantigravity", "label": "使用 Antigravity IDE 打开", "menu": "project", "editor": "antigravity", "messages": "steps"},
     {"key": "menuzed", "label": "使用 Zed 打开", "menu": "project", "editor": "zed", "messages": "steps"}
   ]
 }
